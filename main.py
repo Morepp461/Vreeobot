@@ -1,0 +1,34 @@
+import discord
+from discord.ext import commands
+
+from config import DISCORD_TOKEN
+
+intents = discord.Intents.default()
+intents.members = True  # wajib buat baca role member & kirim DM reminder
+
+bot = commands.Bot(command_prefix="!", intents=intents)
+
+INITIAL_EXTENSIONS = [
+    "cogs.absen",
+    "cogs.settings",
+    "cogs.reminder",
+]
+
+
+@bot.event
+async def setup_hook():
+    for ext in INITIAL_EXTENSIONS:
+        await bot.load_extension(ext)
+    await bot.tree.sync()  # daftarin semua slash command /absen ... ke Discord
+
+
+@bot.event
+async def on_ready():
+    print(f"Bot login sebagai {bot.user} (ID: {bot.user.id})")
+    print(f"Aktif di {len(bot.guilds)} server.")
+
+
+if __name__ == "__main__":
+    if not DISCORD_TOKEN:
+        raise SystemExit("DISCORD_TOKEN belum diset di file .env / environment variable.")
+    bot.run(DISCORD_TOKEN)
