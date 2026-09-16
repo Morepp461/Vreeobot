@@ -31,14 +31,42 @@ cogs/reminder.py    -> reminder DM otomatis
 ## 2. Setup Google Sheets
 
 1. https://console.cloud.google.com → buat/pilih project.
-2. Aktifkan **Google Sheets API** dan **Google Drive API**.
-3. Buat **Service Account** → buat **Key** JSON → download.
-4. Buat spreadsheet baru, **Share** ke email service account (ada di file JSON,
-   formatnya `xxx@xxx.iam.gserviceaccount.com`) dengan akses **Editor**.
-5. Copy `SPREADSHEET_ID` dari URL: `.../spreadsheets/d/SPREADSHEET_ID_DISINI/edit`
+2. Aktifkan **Google Sheets API** dan **Google Drive API** (APIs & Services → Library).
+3. Buat spreadsheet baru di Google Sheets (pakai akun Google lo sendiri, gak perlu di-share
+   ke mana-mana).
+4. Copy `SPREADSHEET_ID` dari URL: `.../spreadsheets/d/SPREADSHEET_ID_DISINI/edit`
 
 Bot bakal otomatis bikin 2 tab kalau belum ada: `Absensi` (data absen) dan `Config`
 (pengaturan tiap server).
+
+### Auth ke Google: 2 opsi
+
+**Kalau muncul error "Service account key creation is disabled"** pas bikin Service
+Account Key (kebijakan security dari Google, sering muncul di project baru/organisasi),
+pakai **Cara A — OAuth akun pribadi**:
+
+1. Di **APIs & Services → OAuth consent screen**: pilih **External**, isi nama app bebas,
+   email support & developer = email lo, lanjut terus. Di step **Test users**, tambahin
+   email Google lo sendiri.
+2. Di **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
+   Application type = **Desktop app** → Create. Catat `Client ID` dan `Client Secret`-nya.
+3. Buka `get_refresh_token.py` di project ini, isi `CLIENT_ID` dan `CLIENT_SECRET`.
+4. Di terminal Codespaces:
+   ```bash
+   pip install google-auth-oauthlib --break-system-packages
+   python get_refresh_token.py
+   ```
+5. Codespaces bakal munculin notifikasi buat buka port yang di-forward di browser —
+   klik itu, login pakai akun Google pemilik spreadsheet, klik **Allow**
+   (kalau muncul warning "unverified app", klik **Advanced → Go to (nama app) (unsafe)**,
+   ini aman karena app-nya punya lo sendiri).
+6. Script bakal nge-print 3 baris: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
+   `GOOGLE_OAUTH_REFRESH_TOKEN` — copy semua ke Railway Variables nanti.
+
+**Kalau bikin Service Account Key normal aja tanpa error**, pakai **Cara B — Service
+Account** seperti biasa: buat Service Account → buat Key JSON → **Share** spreadsheet ke
+email service account-nya (format `xxx@xxx.iam.gserviceaccount.com`) dengan akses
+**Editor** → isi `GOOGLE_SERVICE_ACCOUNT_JSON` dengan isi file JSON-nya.
 
 ## 3. Konfigurasi Environment Variable
 
@@ -46,8 +74,9 @@ Copy `.env.example` → `.env` buat lokal, isi:
 
 - `DISCORD_TOKEN`
 - `SPREADSHEET_ID`
-- `GOOGLE_SERVICE_ACCOUNT_JSON` → paste seluruh isi file JSON service account jadi satu baris
-  (disarankan, terutama buat Railway). Atau pakai `GOOGLE_SERVICE_ACCOUNT_FILE` kalau testing lokal.
+- Salah satu set auth Google: `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` +
+  `GOOGLE_OAUTH_REFRESH_TOKEN` (Cara A), atau `GOOGLE_SERVICE_ACCOUNT_JSON` (Cara B) —
+  lihat bagian "Auth ke Google" di atas.
 
 ## 4. Jalanin Lokal (opsional, buat testing)
 

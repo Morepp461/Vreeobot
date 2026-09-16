@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -25,7 +26,7 @@ class Reminder(commands.Cog):
     async def reminder_loop(self):
         now = datetime.now(WIB)
         for guild in self.bot.guilds:
-            cfg = sheets.get_guild_config(str(guild.id))
+            cfg = await asyncio.to_thread(sheets.get_guild_config, str(guild.id))
             if not cfg or cfg.get("reminder_enabled") != "TRUE":
                 continue
             if cfg.get("reminder_hour", "") == "" or cfg.get("reminder_minute", "") == "":
@@ -40,7 +41,7 @@ class Reminder(commands.Cog):
                 continue
 
             absen_day = sheets.current_absen_day(now)
-            sudah_absen = sheets.get_absen_user_ids(str(guild.id), absen_day)
+            sudah_absen = await asyncio.to_thread(sheets.get_absen_user_ids, str(guild.id), absen_day)
 
             for member in role.members:
                 if member.bot or str(member.id) in sudah_absen:

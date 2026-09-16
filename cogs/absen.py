@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
 
@@ -30,6 +31,10 @@ class AbsenView(discord.ui.View):
 
     @discord.ui.button(label="✅ Absen Hadir", style=discord.ButtonStyle.success, custom_id="absen_button")
     async def absen_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Defer dulu biar gak kena limit 3 detik dari Discord, karena panggilan
+        # ke Google Sheets di bawah ini butuh waktu network yang variatif.
+        await interaction.response.defer(ephemeral=True, thinking=False)
+
         member = interaction.user
         guild_id = str(interaction.guild_id)
         user_id = str(member.id)
@@ -40,17 +45,26 @@ class AbsenView(discord.ui.View):
         role_name = member.top_role.name if isinstance(member, discord.Member) and member.top_role else "-"
 
         try:
-            sudah = sheets.already_absen(guild_id, user_id, absen_day)
+            # Jalanin panggilan gspread (blocking/sync) di thread terpisah biar
+            # gak macetin event loop bot.
+            sudah = await asyncio.to_thread(sheets.already_absen, guild_id, user_id, absen_day)
         except Exception as e:
-            await interaction.response.send_message(f"Gagal konek ke spreadsheet: `{e}`", ephemeral=True)
+            await interaction.followup.send(f"Gagal konek ke spreadsheet: `{e}`", ephemeral=True)
             return
 
         if sudah:
-            await interaction.response.send_message("Kamu sudah absen untuk periode ini ✅", ephemeral=True)
+            await interaction.followup.send("Kamu sudah absen untuk periode ini ✅", ephemeral=True)
             return
 
-        sheets.record_absen(guild_id, absen_day, nickname, username, user_id, role_name)
-        await interaction.response.send_message(f"Absen berhasil dicatat, **{nickname}**! 🎉", ephemeral=True)
+        try:
+            await asyncio.to_thread(
+                sheets.record_absen, guild_id, absen_day, nickname, username, user_id, role_name
+            )
+        except Exception as e:
+            await interaction.followup.send(f"Gagal simpan absen: `{e}`", ephemeral=True)
+            return
+
+        await interaction.followup.send(f"Absen berhasil dicatat, **{nickname}**! 🎉", ephemeral=True)
 
 
 class Absen(commands.Cog):
@@ -67,7 +81,7 @@ class Absen(commands.Cog):
     @tasks.loop(time=POST_TIME)
     async def daily_post(self):
         for guild in self.bot.guilds:
-            cfg = sheets.get_guild_config(str(guild.id))
+            cfg = await asyncio.to_thread(sheets.get_guild_config, str(guild.id))
             if not cfg or not cfg.get("channel_id"):
                 continue
             channel = guild.get_channel(int(cfg["channel_id"]))
