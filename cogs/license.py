@@ -22,7 +22,7 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 
 # Semua koordinat di bawah based on template 1080x1350. Kalau template diganti
 # dan posisinya beda, tinggal sesuaikan angka-angka ini.
-AVATAR_BOX = (30, 340, 560, 1120)         # kiri, atas, kanan, bawah (dikecilin dikit)
+AVATAR_BOX = (30, 340, 560, 1195)         # kiri, atas, kanan, bawah (nempel ke garis merah)
 LOGO_BOX = (690, 1000, 920, 1100)         # digedein + digeser ke bawah
 RACE_NUMBER_POS = (10, 560)               # anchor kiri-tengah
 RACE_NUMBER_FONT_SIZE = 720                # digedein lebih jauh lagi
@@ -33,12 +33,16 @@ TABLE_CENTER_X = 774
 TABLE_VALUE_YS = [521, 637, 751, 864]     # digeser turun dikit (urutan: WDC, Klasemen, Absen, Poster)
 TABLE_VALUE_FONT_SIZE = 46
 
-NICKNAME_POS = (130, 1120)
+# Garis merah statis di template ada di y=1191 -> nickname & nama tim dibikin
+# simetris di atas/bawah garis itu (jarak sama, 58px).
+DIVIDER_LINE_Y = 1191
+NICKNAME_TEAM_GAP = 58
+NICKNAME_POS = (130, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
 NICKNAME_MAX_WIDTH = 460
 NICKNAME_FONT_SIZE = 85
 NICKNAME_SHADOW_OFFSET = (4, 4)
 NICKNAME_SHADOW_COLOR = (0, 0, 0, 130)
-TEAM_POS = (150, 1215)
+TEAM_POS = (150, DIVIDER_LINE_Y + NICKNAME_TEAM_GAP)
 TEAM_MAX_WIDTH = 380
 TEAM_FONT_SIZE = 42
 
