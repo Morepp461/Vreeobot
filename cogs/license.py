@@ -98,8 +98,22 @@ def _fit_font(text: str, path: str, max_width: int, start_size: int, min_size: i
     return font
 
 
+def _trim_transparent(img: Image.Image) -> Image.Image:
+    """
+    Crop ruang kosong transparan di pinggir gambar (biasa ada di PNG hasil
+    remove-background), biar konten aslinya optimal ngisi box pas di-resize.
+    """
+    if img.mode != "RGBA":
+        return img
+    bbox = img.getchannel("A").getbbox()
+    if bbox:
+        return img.crop(bbox)
+    return img
+
+
 def _cover_resize(img: Image.Image, box_w: int, box_h: int) -> Image.Image:
     """Resize + center-crop biar penuh ngisi box tanpa gepeng (buat avatar)."""
+    img = _trim_transparent(img)
     src_w, src_h = img.size
     scale = max(box_w / src_w, box_h / src_h)
     new_w, new_h = int(src_w * scale) + 1, int(src_h * scale) + 1
@@ -111,6 +125,7 @@ def _cover_resize(img: Image.Image, box_w: int, box_h: int) -> Image.Image:
 
 def _fit_resize(img: Image.Image, box_w: int, box_h: int) -> Image.Image:
     """Resize biar muat semua di dalam box tanpa kepotong (buat logo)."""
+    img = _trim_transparent(img)
     src_w, src_h = img.size
     scale = min(box_w / src_w, box_h / src_h)
     new_w, new_h = max(1, int(src_w * scale)), max(1, int(src_h * scale))
