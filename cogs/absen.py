@@ -10,17 +10,14 @@ from discord.ext import commands, tasks
 import sheets
 
 WIB = ZoneInfo("Asia/Jakarta")
-POST_TIME = dtime(hour=6, minute=0, tzinfo=WIB)  # jam 06:00 WIB, tiap hari, otomatis
+POST_TIME = dtime(hour=6, minute=0, tzinfo=WIB)  # jam 06:00 WIB, tiap hari, otomatis selamanya
 
 
-def build_embed() -> discord.Embed:
+def build_embed(custom_message: str) -> discord.Embed:
     today_str = datetime.now(WIB).strftime("%A, %d %B %Y")
     return discord.Embed(
         title="📋 Absensi Harian",
-        description=(
-            f"Klik tombol di bawah untuk absen hari ini.\n**{today_str}**\n"
-            "Berlaku sampai jam 06:00 WIB besok."
-        ),
+        description=f"{custom_message}\n\n**{today_str}**\nBerlaku sampai jam 06:00 WIB besok.",
         color=discord.Color.green(),
     )
 
@@ -45,8 +42,6 @@ class AbsenView(discord.ui.View):
         role_name = member.top_role.name if isinstance(member, discord.Member) and member.top_role else "-"
 
         try:
-            # Jalanin panggilan gspread (blocking/sync) di thread terpisah biar
-            # gak macetin event loop bot.
             sudah = await asyncio.to_thread(sheets.already_absen, guild_id, user_id, absen_day)
         except Exception as e:
             await interaction.followup.send(f"Gagal konek ke spreadsheet: `{e}`", ephemeral=True)
@@ -87,7 +82,21 @@ class Absen(commands.Cog):
             channel = guild.get_channel(int(cfg["channel_id"]))
             if channel is None:
                 continue
-            await channel.send(embed=build_embed(), view=AbsenView())
+
+            content = None
+            allowed_mentions = discord.AllowedMentions.none()
+            if cfg.get("role_id"):
+                role = guild.get_role(int(cfg["role_id"]))
+                if role is not None:
+                    content = role.mention
+                    allowed_mentions = discord.AllowedMentions(roles=True)
+
+            await channel.send(
+                content=content,
+                embed=build_embed(cfg.get("absen_message", sheets.DEFAULT_MESSAGE)),
+                view=AbsenView(),
+                allowed_mentions=allowed_mentions,
+            )
 
     @daily_post.before_loop
     async def before_daily_post(self):

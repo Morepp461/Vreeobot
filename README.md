@@ -1,12 +1,15 @@
 # Bot Absen Discord
 
-Bot otomatis posting tombol **"Absen Hadir"** tiap jam **06:00 WIB** tanpa perlu ditrigger manual.
-Klik tombol → data (tanggal, waktu, nickname, username, user ID, role) langsung masuk ke Google Sheets.
-Satu member cuma bisa absen sekali per periode 24 jam (periode dimulai jam 6 pagi, bukan jam 00:00).
-Ada juga reminder DM otomatis buat member ber-role tertentu yang belum absen.
+Bot otomatis posting tombol **"Absen Hadir"** tiap jam **06:00 WIB**, selamanya, tanpa perlu
+ditrigger manual lagi. Teks pesan dan role yang di-tag bisa diatur bebas lewat command, disetting
+sekali aja terus kepake terus tiap hari.
 
-Semua pengaturan (channel, role, jam reminder) diatur lewat slash command `/absen ...` di Discord,
-nggak perlu edit kode atau redeploy tiap ganti setting.
+Klik tombol → data (tanggal, waktu, nickname, username, user ID, role) langsung masuk ke Google
+Sheets. Satu member cuma bisa absen sekali per periode 24 jam (periode dimulai jam 6 pagi, bukan
+jam 00:00). Ada juga reminder DM otomatis buat member ber-role tertentu yang belum absen.
+
+Semua pengaturan (channel, role yang di-tag, teks pesan, jam reminder) diatur lewat slash
+command `/absen ...` di Discord, nggak perlu edit kode atau redeploy tiap ganti setting.
 
 ## Struktur Project
 
@@ -14,9 +17,10 @@ nggak perlu edit kode atau redeploy tiap ganti setting.
 main.py            -> entry point, load semua cogs
 config.py          -> baca environment variable
 sheets.py          -> semua fungsi ke Google Sheets (data absen + config per server)
-cogs/absen.py       -> tombol absen + auto-post jam 6 pagi
+cogs/absen.py       -> tombol absen + auto-post jam 6 pagi (pesan custom + tag role)
 cogs/settings.py    -> semua slash command /absen ...
 cogs/reminder.py    -> reminder DM otomatis
+cogs/autoreact.py   -> auto-react emoji per channel, lewat /autoreact ...
 ```
 
 ## 1. Buat Bot di Discord
@@ -104,15 +108,24 @@ Semua diatur lewat `/absen`, cukup jalanin sekali di server (butuh permission Ad
 | Command | Fungsi |
 |---|---|
 | `/absen set-channel #channel` | Channel tempat tombol absen otomatis muncul tiap jam 6 pagi |
-| `/absen set-role @role` | Role yang wajib absen (dipakai buat reminder) |
+| `/absen set-role @role` | Role yang bakal di-tag tiap absen muncul (juga dipakai buat reminder) |
+| `/absen set-message pesan:...` | Custom teks yang muncul di atas tombol absen |
 | `/absen set-reminder jam:12 menit:0` | Aktifkan reminder DM jam 12:00 WIB buat yang belum absen |
 | `/absen reminder-off` | Matikan reminder |
 | `/absen status` | Lihat pengaturan saat ini |
 | `/absen post-now` | (Testing) munculin tombol absen langsung, gak perlu nunggu jam 6 pagi |
 
 > Catatan: setelah bot pertama kali online, slash command butuh waktu sampai ±1 jam buat
-> muncul di semua server (batasan dari Discord kalau sync-nya global). Kalau mau instan
-> pas development, bisa kabarin ke gw, nanti gw ubah `bot.tree.sync()` jadi sync per-server.
+> muncul di semua server (batasan dari Discord kalau sync-nya global).
+
+**Setup sekali di awal, jalan selamanya:**
+```
+/absen set-channel #absensi
+/absen set-role @Member
+/absen set-message pesan:Jangan lupa absen sebelum jam 8 ya guys!
+```
+Setelah 3 command itu, bot bakal otomatis posting tombol absen tiap jam 6 pagi WIB ke channel
+itu, nge-tag role itu, pakai pesan itu — tanpa perlu disentuh lagi kecuali mau ganti settingnya.
 
 ## Format Data di Sheet "Absensi"
 
@@ -125,6 +138,23 @@ Semua diatur lewat `/absen`, cukup jalanin sekali di server (butuh permission Ad
 ## Yang Perlu Lo Putusin/Isi Sendiri
 
 - Isi `.env` / Railway variables sesuai langkah di atas.
-- Jalanin `/absen set-channel` dan `/absen set-role` sekali di server biar bot langsung aktif.
+- Jalanin `/absen set-channel`, `/absen set-role`, dan `/absen set-message` sekali di server
+  biar bot langsung aktif selamanya.
 - Kalau mau nambah fitur lain nanti (misal rekap mingguan, export, dsb), gampang tinggal
   nambah cog baru di folder `cogs/`.
+
+## 7. Fitur Auto-React
+
+Bot bisa otomatis kasih reaksi emoji ke **setiap** pesan yang masuk di channel tertentu.
+Tiap channel bisa punya daftar emoji sendiri-sendiri, dan gak ada batas jumlah emoji dari
+sisi bot (batas max reaksi per pesan tetap ngikutin limit Discord, sekitar 20).
+
+| Command | Fungsi |
+|---|---|
+| `/autoreact set channel:#chat emojis:🔥 😂 <:pepehype:123...>` | Set/ganti daftar emoji buat 1 channel (pisah pakai spasi) |
+| `/autoreact add-emoji channel:#chat emoji:🎉` | Tambah 1 emoji ke daftar yang udah ada di channel itu |
+| `/autoreact remove-channel channel:#chat` | Matiin auto-react di channel itu |
+| `/autoreact list` | Lihat semua channel yang lagi aktif auto-react-nya |
+
+Buat emoji custom server, ketik `:namaemoji` terus pilih dari daftar autocomplete Discord
+biar otomatis kekonversi jadi format `<:nama:id>` yang valid.

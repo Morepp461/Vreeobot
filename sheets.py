@@ -17,6 +17,7 @@ from config import (
     GOOGLE_SERVICE_ACCOUNT_FILE,
     ABSEN_SHEET_NAME,
     CONFIG_SHEET_NAME,
+    AUTOREACT_SHEET_NAME,
 )
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -27,7 +28,19 @@ SCOPES = [
 ]
 
 ABSEN_HEADER = ["Guild ID", "Absen Day", "Tanggal", "Waktu", "Nickname", "Username", "User ID", "Role"]
-CONFIG_HEADER = ["Guild ID", "Absen Channel ID", "Target Role ID", "Reminder Hour", "Reminder Minute", "Reminder Enabled"]
+CONFIG_HEADER = [
+    "Guild ID",
+    "Absen Channel ID",
+    "Target Role ID",
+    "Reminder Hour",
+    "Reminder Minute",
+    "Reminder Enabled",
+    "Absen Message",
+]
+
+DEFAULT_MESSAGE = "Klik tombol di bawah untuk absen hari ini."
+
+AUTOREACT_HEADER = ["Guild ID", "Channel ID", "Emojis"]
 
 _client = None
 
@@ -38,7 +51,6 @@ def get_client():
         return _client
 
     if GOOGLE_OAUTH_REFRESH_TOKEN and GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET:
-        # Auth pakai akun Google pribadi (lihat get_refresh_token.py)
         creds = UserCredentials(
             None,
             refresh_token=GOOGLE_OAUTH_REFRESH_TOKEN,
@@ -134,6 +146,7 @@ def get_guild_config(guild_id: str) -> dict | None:
                 "reminder_hour": row[3] if len(row) > 3 else "",
                 "reminder_minute": row[4] if len(row) > 4 else "",
                 "reminder_enabled": row[5] if len(row) > 5 else "FALSE",
+                "absen_message": row[6] if len(row) > 6 and row[6] else DEFAULT_MESSAGE,
             }
     return None
 
@@ -142,7 +155,7 @@ def upsert_guild_config(guild_id: str, **fields):
     ws = get_config_sheet()
     cfg = get_guild_config(guild_id)
     if cfg is None:
-        ws.append_row([guild_id, "", "", "", "", "FALSE"])
+        ws.append_row([guild_id, "", "", "", "", "FALSE", ""])
         cfg = get_guild_config(guild_id)
 
     col_map = {
@@ -151,7 +164,47 @@ def upsert_guild_config(guild_id: str, **fields):
         "reminder_hour": 4,
         "reminder_minute": 5,
         "reminder_enabled": 6,
+        "absen_message": 7,
     }
     for key, value in fields.items():
         if key in col_map:
             ws.update_cell(cfg["row"], col_map[key], str(value))
+
+
+# ---------- Auto-react per channel ----------
+
+def get_autoreact_sheet():
+    return _get_or_create_worksheet(AUTOREACT_SHEET_NAME, AUTOREACT_HEADER)
+
+
+def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
+    """Return {guild_id: {channel_id: [emoji, ...]}} buat semua server sekaligus."""
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    result: dict[str, dict[str, list[str]]] = {}
+    for row in records[1:]:
+        if len(row) < 3 or not row[2]:
+            continue
+        guild_id, channel_id, emojis_str = row[0], row[1], row[2]
+        result.setdefault(guild_id, {})[channel_id] = emojis_str.split("|")
+    return result
+
+
+def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    emojis_str = "|".join(emojis)
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.update_cell(idx, 3, emojis_str)
+            return
+    ws.append_row([guild_id, channel_id, emojis_str])
+
+
+def remove_autoreact_channel(guild_id: str, channel_id: str):
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.delete_rows(idx)
+            return

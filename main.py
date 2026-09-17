@@ -12,6 +12,7 @@ INITIAL_EXTENSIONS = [
     "cogs.absen",
     "cogs.settings",
     "cogs.reminder",
+    "cogs.autoreact",
 ]
 
 
