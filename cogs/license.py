@@ -16,26 +16,28 @@ TEMPLATE_DIR = os.path.join(ASSETS_DIR, "license")
 FONT_DIR = os.path.join(ASSETS_DIR, "fonts")
 
 FONT_NUMBER = os.path.join(FONT_DIR, "BigShoulders-Bold.ttf")       # fallback: tabel poin (Mokoto blm ada)
-FONT_DISPLAY = os.path.join(FONT_DIR, "Boldonse-Regular.ttf")       # fallback: nickname/tim (Cortado blm ada)
+FONT_DISPLAY = os.path.join(FONT_DIR, "InstrumentSans-BoldItalic.ttf")  # nickname/tim: bold+miring
 FONT_RACE_NUMBER = os.path.join(FONT_DIR, "LeagueSpartan-Black.ttf")  # sesuai desain asli
 FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai desain asli
 
 # Semua koordinat di bawah based on template 1080x1350. Kalau template diganti
 # dan posisinya beda, tinggal sesuaikan angka-angka ini.
 AVATAR_BOX = (30, 340, 560, 1120)         # kiri, atas, kanan, bawah (dikecilin dikit)
-LOGO_BOX = (700, 995, 900, 1060)          # digeser kanan biar gak mepet avatar
+LOGO_BOX = (690, 1000, 920, 1100)         # digedein + digeser ke bawah
 RACE_NUMBER_POS = (10, 560)               # anchor kiri-tengah
 RACE_NUMBER_FONT_SIZE = 520               # digedein
 RACE_NUMBER_OUTLINE_WIDTH = 5             # efek hollow/outline aja
 TOTAL_POINT_POS = (870, 150)              # digeser kanan
-TOTAL_POINT_FONT_SIZE = 130
+TOTAL_POINT_FONT_SIZE = 175               # digedein
 TABLE_CENTER_X = 774
-TABLE_VALUE_YS = [513, 629, 743, 856]     # dinaikin tipis (urutan: WDC, Klasemen, Absen, Poster)
+TABLE_VALUE_YS = [521, 637, 751, 864]     # digeser turun dikit (urutan: WDC, Klasemen, Absen, Poster)
 TABLE_VALUE_FONT_SIZE = 46
 
 NICKNAME_POS = (130, 1120)
-NICKNAME_MAX_WIDTH = 460                  # dikecilin biar font gak kegedean
+NICKNAME_MAX_WIDTH = 460
 NICKNAME_FONT_SIZE = 85
+NICKNAME_SHADOW_OFFSET = (4, 4)
+NICKNAME_SHADOW_COLOR = (0, 0, 0, 130)
 TEAM_POS = (150, 1215)
 TEAM_MAX_WIDTH = 380
 TEAM_FONT_SIZE = 42
@@ -129,6 +131,27 @@ def _value_or_dash(raw: str) -> str:
     return raw
 
 
+def _draw_hollow_text(card: Image.Image, pos, text: str, font, outline_color, outline_width: int, anchor="lm"):
+    """
+    Teks hollow beneran (transparan di dalam, cuma garis tepi doang).
+    Trik: gambar mask hitam-putih (area penuh dari stroke+fill), lalu 'lubangin'
+    bagian dalam glyph-nya, baru mask itu dipakai buat nge-tempel warna outline.
+    """
+    mask = Image.new("L", card.size, 0)
+    mdraw = ImageDraw.Draw(mask)
+    mdraw.text(pos, text, font=font, fill=255, stroke_width=outline_width, stroke_fill=255, anchor=anchor)
+    mdraw.text(pos, text, font=font, fill=0, stroke_width=0, anchor=anchor)
+    color_layer = Image.new("RGBA", card.size, outline_color + (255,))
+    card.paste(color_layer, (0, 0), mask)
+
+
+def _draw_text_with_shadow(draw: ImageDraw.ImageDraw, pos, text: str, font, fill, shadow_color, offset, anchor="lm"):
+    """Teks dengan shadow tipis di belakangnya (drop shadow biasa, bukan blok gelap)."""
+    sx, sy = pos[0] + offset[0], pos[1] + offset[1]
+    draw.text((sx, sy), text, font=font, fill=shadow_color, anchor=anchor)
+    draw.text(pos, text, font=font, fill=fill, anchor=anchor)
+
+
 def build_license_card(
     tier_key: str,
     nickname: str,
@@ -146,17 +169,13 @@ def build_license_card(
     card = Image.open(os.path.join(TEMPLATE_DIR, cfg["file"])).convert("RGBA")
     draw = ImageDraw.Draw(card)
 
-    # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow/outline
+    # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow beneran
     race_font = ImageFont.truetype(FONT_RACE_NUMBER, RACE_NUMBER_FONT_SIZE)
-    draw.text(
-        RACE_NUMBER_POS,
-        str(race_number),
-        font=race_font,
-        fill=None,
-        stroke_width=RACE_NUMBER_OUTLINE_WIDTH,
-        stroke_fill=cfg["race_number_color"],
-        anchor="lm",
+    _draw_hollow_text(
+        card, RACE_NUMBER_POS, str(race_number), race_font,
+        cfg["race_number_color"], RACE_NUMBER_OUTLINE_WIDTH, anchor="lm",
     )
+    draw = ImageDraw.Draw(card)  # re-init draw setelah base image berubah
 
     # 2) Avatar (PNG transparan), cover-fit, ditempel DI ATAS race number
     avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
@@ -177,12 +196,18 @@ def build_license_card(
     total_font = ImageFont.truetype(FONT_TOTAL_POINT, TOTAL_POINT_FONT_SIZE)
     draw.text(TOTAL_POINT_POS, str(total or "0"), font=total_font, fill=cfg["total_color"], anchor="mm")
 
-    # 5) Nickname & nama tim
+    # 5) Nickname & nama tim, pakai shadow tipis
     nickname_font = _fit_font(nickname.upper(), FONT_DISPLAY, NICKNAME_MAX_WIDTH, NICKNAME_FONT_SIZE)
-    draw.text(NICKNAME_POS, nickname.upper(), font=nickname_font, fill=(255, 255, 255), anchor="lm")
+    _draw_text_with_shadow(
+        draw, NICKNAME_POS, nickname.upper(), nickname_font,
+        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="lm",
+    )
 
     team_font = _fit_font(team.upper(), FONT_DISPLAY, TEAM_MAX_WIDTH, TEAM_FONT_SIZE)
-    draw.text(TEAM_POS, team.upper(), font=team_font, fill=(255, 255, 255), anchor="lm")
+    _draw_text_with_shadow(
+        draw, TEAM_POS, team.upper(), team_font,
+        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="lm",
+    )
 
     # 6) Tabel poin: WDC, Accumulative Point Tier III (klasemen), Absen, Upload Poster
     value_font = ImageFont.truetype(FONT_NUMBER, TABLE_VALUE_FONT_SIZE)
