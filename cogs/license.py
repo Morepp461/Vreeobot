@@ -22,33 +22,23 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 
 # Semua koordinat di bawah based on template 1080x1350. Kalau template diganti
 # dan posisinya beda, tinggal sesuaikan angka-angka ini.
-AVATAR_BOX = (0, 300, 590, 1160)          # kiri, atas, kanan, bawah
-LOGO_BOX = (665, 995, 865, 1060)
-RACE_NUMBER_POS = (20, 560)               # anchor kiri-tengah
-RACE_NUMBER_FONT_SIZE = 420
-TOTAL_POINT_POS = (810, 150)              # anchor tengah-tengah
+AVATAR_BOX = (30, 340, 560, 1120)         # kiri, atas, kanan, bawah (dikecilin dikit)
+LOGO_BOX = (700, 995, 900, 1060)          # digeser kanan biar gak mepet avatar
+RACE_NUMBER_POS = (10, 560)               # anchor kiri-tengah
+RACE_NUMBER_FONT_SIZE = 520               # digedein
+RACE_NUMBER_OUTLINE_WIDTH = 5             # efek hollow/outline aja
+TOTAL_POINT_POS = (870, 150)              # digeser kanan
 TOTAL_POINT_FONT_SIZE = 130
 TABLE_CENTER_X = 774
-TABLE_VALUE_YS = [517, 631, 746, 859]     # urutan: WDC, Klasemen, Absen, Poster
+TABLE_VALUE_YS = [513, 629, 743, 856]     # dinaikin tipis (urutan: WDC, Klasemen, Absen, Poster)
 TABLE_VALUE_FONT_SIZE = 46
 
-# Area fade gradient (hitam transparan -> solid) di atas avatar, biar foto
-# nyatu turun ke gelap dan otomatis nutupin placeholder "Nickname"/"Nama tim"
-# bawaan template (placeholder itu ke-bake permanen di file PNG-nya).
-# Fade halus di bagian bawah avatar biar teks nickname/nama tim tetap kebaca
-# jelas apapun warna foto driver-nya (template sekarang udah bersih, gak ada
-# placeholder text lagi, jadi fade ini cuma buat kontras/estetika aja).
-FADE_X_RANGE = (0, 670)
-FADE_Y_RANGE = (880, 1260)
-FADE_PLATEAU_Y = 1170   # dari titik ini ke bawah, fade full opaque
-FADE_MAX_ALPHA = 210
-
 NICKNAME_POS = (130, 1120)
-NICKNAME_MAX_WIDTH = 500
-NICKNAME_FONT_SIZE = 120
-TEAM_POS = (150, 1222)
-TEAM_MAX_WIDTH = 450
-TEAM_FONT_SIZE = 60
+NICKNAME_MAX_WIDTH = 460                  # dikecilin biar font gak kegedean
+NICKNAME_FONT_SIZE = 85
+TEAM_POS = (150, 1215)
+TEAM_MAX_WIDTH = 380
+TEAM_FONT_SIZE = 42
 
 # Warna disesuaikan per tier biar valid sama desain tier masing-masing.
 TIER_CONFIG = {
@@ -132,30 +122,6 @@ def _fit_resize(img: Image.Image, box_w: int, box_h: int) -> Image.Image:
     return img.resize((new_w, new_h), Image.LANCZOS)
 
 
-def _make_fade_overlay(width: int, y0: int, y1: int, plateau_y: int, max_alpha: int) -> Image.Image:
-    """
-    Gradient hitam: transparan di y0, naik linear sampai full opaque di plateau_y,
-    lalu tetap full opaque sampai y1. Dipakai buat fade avatar + nutup total
-    placeholder "Nickname"/"Nama tim" yang ke-bake permanen di file template.
-    """
-    import numpy as np
-
-    height = y1 - y0
-    ramp_len = max(1, plateau_y - y0)
-    alpha_col = np.zeros(height, dtype="float32")
-    for row in range(height):
-        y = y0 + row
-        if y < plateau_y:
-            alpha_col[row] = max_alpha * ((y - y0) / ramp_len)
-        else:
-            alpha_col[row] = max_alpha
-    alpha_col = alpha_col.astype("uint8")
-    alpha = np.repeat(alpha_col[:, None], width, axis=1)
-    rgba = np.zeros((height, width, 4), dtype="uint8")
-    rgba[..., 3] = alpha
-    return Image.fromarray(rgba, mode="RGBA")
-
-
 def _value_or_dash(raw: str) -> str:
     raw = (raw or "").strip()
     if not raw or raw == "0":
@@ -180,22 +146,22 @@ def build_license_card(
     card = Image.open(os.path.join(TEMPLATE_DIR, cfg["file"])).convert("RGBA")
     draw = ImageDraw.Draw(card)
 
-    # 1) Race number (nempel di belakang avatar) -> font League Spartan
+    # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow/outline
     race_font = ImageFont.truetype(FONT_RACE_NUMBER, RACE_NUMBER_FONT_SIZE)
-    draw.text(RACE_NUMBER_POS, str(race_number), font=race_font, fill=cfg["race_number_color"], anchor="lm")
+    draw.text(
+        RACE_NUMBER_POS,
+        str(race_number),
+        font=race_font,
+        fill=None,
+        stroke_width=RACE_NUMBER_OUTLINE_WIDTH,
+        stroke_fill=cfg["race_number_color"],
+        anchor="lm",
+    )
 
     # 2) Avatar (PNG transparan), cover-fit, ditempel DI ATAS race number
     avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
     ax0, ay0, ax1, ay1 = AVATAR_BOX
     card.alpha_composite(_cover_resize(avatar, ax1 - ax0, ay1 - ay0), (ax0, ay0))
-
-    # 2b) Fade hitam di bagian bawah avatar -> nutup placeholder "Nickname"/"Nama tim"
-    #     yang ke-bake permanen di file template, sekalian bikin efek fade natural.
-    fx0, fx1 = FADE_X_RANGE
-    fy0, fy1 = FADE_Y_RANGE
-    fade = _make_fade_overlay(fx1 - fx0, fy0, fy1, FADE_PLATEAU_Y, FADE_MAX_ALPHA)
-    card.alpha_composite(fade, (fx0, fy0))
-
     draw = ImageDraw.Draw(card)  # re-init draw setelah base image berubah
 
     # 3) Logo tim
