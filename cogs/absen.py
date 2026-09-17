@@ -59,7 +59,7 @@ class AbsenView(discord.ui.View):
             await interaction.followup.send(f"Gagal simpan absen: `{e}`", ephemeral=True)
             return
 
-        await interaction.followup.send(f"Absen berhasil dicatat, **{nickname}**! 🎉", ephemeral=True)
+        await interaction.followup.send(f"Absen berhasil dicatat, **{nickname}**! 🎉", ephemeral=False)
 
 
 class Absen(commands.Cog):
