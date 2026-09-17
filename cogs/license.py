@@ -25,7 +25,7 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 AVATAR_BOX = (30, 340, 560, 1120)         # kiri, atas, kanan, bawah (dikecilin dikit)
 LOGO_BOX = (690, 1000, 920, 1100)         # digedein + digeser ke bawah
 RACE_NUMBER_POS = (10, 560)               # anchor kiri-tengah
-RACE_NUMBER_FONT_SIZE = 520               # digedein
+RACE_NUMBER_FONT_SIZE = 720                # digedein lebih jauh lagi
 RACE_NUMBER_OUTLINE_WIDTH = 5             # efek hollow/outline aja
 TOTAL_POINT_POS = (870, 150)              # digeser kanan
 TOTAL_POINT_FONT_SIZE = 175               # digedein
@@ -214,12 +214,9 @@ def build_license_card(
     for value, y in zip([wdc, klasemen, absen, poster], TABLE_VALUE_YS):
         draw.text((TABLE_CENTER_X, y), _value_or_dash(value), font=value_font, fill=cfg["value_color"], anchor="mm")
 
-    # JPG gak dukung transparansi -> flatten ke background putih
-    flattened = Image.new("RGB", card.size, (255, 255, 255))
-    flattened.paste(card, (0, 0), card)
-
+    # PNG dukung transparansi -> sudut card yang rounded tetap transparan asli
     buf = io.BytesIO()
-    flattened.save(buf, format="JPEG", quality=93)
+    card.save(buf, format="PNG")
     buf.seek(0)
     return buf
 
@@ -231,7 +228,7 @@ class License(commands.GroupCog, name="license"):
         self.bot = bot
         super().__init__()
 
-    @app_commands.command(name="generate", description="Generate license card driver (hasil JPG)")
+    @app_commands.command(name="generate", description="Generate license card driver (hasil PNG)")
     @app_commands.describe(
         nickname="Nickname persis seperti di spreadsheet lisensi",
         race_number="Nomor race (angka besar di kartu)",
@@ -303,7 +300,7 @@ class License(commands.GroupCog, name="license"):
             await interaction.followup.send(f"Gagal generate kartu: `{e}`")
             return
 
-        filename = f"license_{data['nickname'].replace(' ', '_')}.jpg"
+        filename = f"license_{data['nickname'].replace(' ', '_')}.png"
         await interaction.followup.send(
             content=f"License card **{data['nickname']}** — Tier **{data['lisensi']}** 🏁",
             file=discord.File(buf, filename=filename),
