@@ -23,3 +23,7 @@ GOOGLE_SERVICE_ACCOUNT_FILE = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "service_
 ABSEN_SHEET_NAME = os.getenv("ABSEN_SHEET_NAME", "Absensi")
 CONFIG_SHEET_NAME = os.getenv("CONFIG_SHEET_NAME", "Config")
 AUTOREACT_SHEET_NAME = os.getenv("AUTOREACT_SHEET_NAME", "AutoReact")
+
+# Spreadsheet lisensi driver TERPISAH dari spreadsheet absen di atas
+LICENSE_SPREADSHEET_ID = os.getenv("LICENSE_SPREADSHEET_ID")
+LICENSE_SHEET_NAME = os.getenv("LICENSE_SHEET_NAME", "Sheet1")

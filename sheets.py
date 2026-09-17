@@ -18,6 +18,8 @@ from config import (
     ABSEN_SHEET_NAME,
     CONFIG_SHEET_NAME,
     AUTOREACT_SHEET_NAME,
+    LICENSE_SPREADSHEET_ID,
+    LICENSE_SHEET_NAME,
 )
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -208,3 +210,39 @@ def remove_autoreact_channel(guild_id: str, channel_id: str):
         if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
             ws.delete_rows(idx)
             return
+
+
+# ---------- Data lisensi driver (spreadsheet terpisah) ----------
+
+def get_license_sheet():
+    sh = get_client().open_by_key(LICENSE_SPREADSHEET_ID)
+    return sh.worksheet(LICENSE_SHEET_NAME)
+
+
+def get_license_data(nickname: str) -> dict | None:
+    """
+    Cari 1 baris berdasarkan Nickname (case-insensitive).
+    Struktur kolom: Nickname | Absen | Poster | Klasemen | WDC | Total Poin | Lisensi
+    (baris 1 = judul sheet, baris 2 = header, data mulai baris 3)
+    """
+    ws = get_license_sheet()
+    records = ws.get_all_values()
+    target = nickname.strip().lower()
+
+    def cell(row, i):
+        return row[i].strip() if len(row) > i else ""
+
+    for row in records[2:]:
+        if not row or not row[0]:
+            continue
+        if row[0].strip().lower() == target:
+            return {
+                "nickname": row[0].strip(),
+                "absen": cell(row, 1),
+                "poster": cell(row, 2),
+                "klasemen": cell(row, 3),
+                "wdc": cell(row, 4),
+                "total": cell(row, 5),
+                "lisensi": cell(row, 6),
+            }
+    return None

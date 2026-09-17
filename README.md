@@ -21,6 +21,9 @@ cogs/absen.py       -> tombol absen + auto-post jam 6 pagi (pesan custom + tag r
 cogs/settings.py    -> semua slash command /absen ...
 cogs/reminder.py    -> reminder DM otomatis
 cogs/autoreact.py   -> auto-react emoji per channel, lewat /autoreact ...
+cogs/license.py     -> generate license card driver, lewat /license generate
+assets/license/     -> 5 file PNG template (1 per tier lisensi)
+assets/fonts/       -> font buat teks & angka di kartu
 ```
 
 ## 1. Buat Bot di Discord
@@ -158,3 +161,57 @@ sisi bot (batas max reaksi per pesan tetap ngikutin limit Discord, sekitar 20).
 
 Buat emoji custom server, ketik `:namaemoji` terus pilih dari daftar autocomplete Discord
 biar otomatis kekonversi jadi format `<:nama:id>` yang valid.
+
+## 8. Fitur License Card Generator
+
+Generate kartu lisensi driver (JPG) otomatis dari data poin di spreadsheet + foto & logo
+yang di-upload member sendiri pas jalanin command.
+
+### Setup
+
+1. Spreadsheet data lisensinya **terpisah** dari spreadsheet absen. Struktur kolomnya
+   (baris 1 = judul, baris 2 = header, data mulai baris 3):
+   `Nickname | Absen | Poster | Klasemen | WDC | Total Poin | Lisensi`
+2. Share spreadsheet itu ke akun yang sama yang dipakai buat auth Google (email
+   `client_email` di JSON service account, atau akun OAuth pribadi lo) dengan akses
+   minimal **Viewer**.
+3. Copy ID spreadsheet-nya dari URL, isi ke `LICENSE_SPREADSHEET_ID` di environment
+   variable (Railway atau `.env`).
+4. Kolom **Lisensi** harus persis salah satu dari 5 nilai ini (gak case-sensitive):
+   `Amateur`, `Bronze`, `Silver`, `Gold`, `Super License`. Kalau nilainya typo/gak cocok,
+   command bakal nolak generate daripada salah nempelin desain tier.
+
+### Cara pakai
+
+```
+/license generate nickname:MOREPP race_number:71 team:Cadillac avatar:<upload foto> logo:<upload logo>
+```
+
+- **nickname**: harus persis sama kayak di spreadsheet (bot cari case-insensitive)
+- **race_number**: angka besar yang muncul di belakang foto
+- **team**: nama tim, diketik manual
+- **avatar**: foto driver, **wajib PNG tanpa background** (transparan), biar nyatu rapi ke kartu
+- **logo**: logo tim, PNG (idealnya transparan juga)
+
+Bot otomatis ambil data poin (WDC, Klasemen/Accumulative Point Tier III, Absen, Upload
+Poster, Total Poin) dari spreadsheet berdasarkan nickname, milih desain sesuai tier di
+kolom Lisensi, tempel foto & logo, terus kirim hasilnya sebagai file JPG.
+
+### Kalau mau adjust posisi/tampilan
+
+Semua koordinat (posisi avatar, logo, teks, tabel poin, dst) ada di bagian atas
+`cogs/license.py` sebagai konstanta (`AVATAR_BOX`, `NICKNAME_POS`, dst) — tinggal ubah
+angkanya kalau template diganti atau posisinya mau digeser. Warna per tier ada di
+`TIER_CONFIG`.
+
+Status font per elemen:
+- **Race number** → `LeagueSpartan-Black.ttf` (asli, open source/SIL OFL, aman dipakai)
+- **Total poin** → `Magz.otf` (asli, tapi sumbernya dari situs font gratisan pihak ketiga
+  tanpa lisensi jelas — pakai dengan risiko sendiri, ganti ke font lain kalau khawatir)
+- **Nickname & nama tim** → `Boldonse-Regular.ttf` (pengganti, karena font asli "Cortado"
+  eksklusif Canva dan gak ketemu filenya)
+- **Angka di tabel poin** → `BigShoulders-Bold.ttf` (pengganti, karena font asli "Mokoto"
+  gak ketemu file gratisnya)
+
+Kalau nemu file `.ttf`/`.otf` buat Cortado atau Mokoto, taruh di `assets/fonts/` dan
+update path `FONT_DISPLAY`/`FONT_NUMBER` di `cogs/license.py`.

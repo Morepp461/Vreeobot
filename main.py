@@ -13,6 +13,7 @@ INITIAL_EXTENSIONS = [
     "cogs.settings",
     "cogs.reminder",
     "cogs.autoreact",
+    "cogs.license",
 ]
 
 
