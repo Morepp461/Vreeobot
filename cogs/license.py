@@ -22,10 +22,10 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 
 # Semua koordinat di bawah based on template 1080x1350. Kalau template diganti
 # dan posisinya beda, tinggal sesuaikan angka-angka ini.
-AVATAR_BOX = (30, 340, 560, 1195)         # kiri, atas, kanan, bawah (nempel ke garis merah)
+AVATAR_BOX = (30, 340, 560, 1175)         # kiri, atas, kanan, bawah (pas di garis merah, gak nimpa)
 LOGO_BOX = (690, 1000, 920, 1100)         # digedein + digeser ke bawah
-RACE_NUMBER_POS = (10, 560)               # anchor kiri-tengah
-RACE_NUMBER_FONT_SIZE = 720                # digedein lebih jauh lagi
+RACE_NUMBER_POS = (10, 650)               # digeser turun biar gak nyundul logo VREEO
+RACE_NUMBER_FONT_SIZE = 720
 RACE_NUMBER_OUTLINE_WIDTH = 5             # efek hollow/outline aja
 TOTAL_POINT_POS = (870, 150)              # digeser kanan
 TOTAL_POINT_FONT_SIZE = 175               # digedein
@@ -34,15 +34,17 @@ TABLE_VALUE_YS = [521, 637, 751, 864]     # digeser turun dikit (urutan: WDC, Kl
 TABLE_VALUE_FONT_SIZE = 46
 
 # Garis merah statis di template ada di y=1191 -> nickname & nama tim dibikin
-# simetris di atas/bawah garis itu (jarak sama, 58px).
+# simetris di atas/bawah garis itu (jarak sama, 58px), dan center-aligned
+# (bukan left-aligned) biar preseisi kayak referensi desain.
 DIVIDER_LINE_Y = 1191
 NICKNAME_TEAM_GAP = 58
-NICKNAME_POS = (130, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
+NICKNAME_TEAM_CENTER_X = 335
+NICKNAME_POS = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
 NICKNAME_MAX_WIDTH = 460
 NICKNAME_FONT_SIZE = 85
 NICKNAME_SHADOW_OFFSET = (4, 4)
 NICKNAME_SHADOW_COLOR = (0, 0, 0, 130)
-TEAM_POS = (150, DIVIDER_LINE_Y + NICKNAME_TEAM_GAP)
+TEAM_POS = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y + NICKNAME_TEAM_GAP)
 TEAM_MAX_WIDTH = 380
 TEAM_FONT_SIZE = 42
 
@@ -200,17 +202,17 @@ def build_license_card(
     total_font = ImageFont.truetype(FONT_TOTAL_POINT, TOTAL_POINT_FONT_SIZE)
     draw.text(TOTAL_POINT_POS, str(total or "0"), font=total_font, fill=cfg["total_color"], anchor="mm")
 
-    # 5) Nickname & nama tim, pakai shadow tipis
+    # 5) Nickname & nama tim, center-aligned, pakai shadow tipis
     nickname_font = _fit_font(nickname.upper(), FONT_DISPLAY, NICKNAME_MAX_WIDTH, NICKNAME_FONT_SIZE)
     _draw_text_with_shadow(
         draw, NICKNAME_POS, nickname.upper(), nickname_font,
-        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="lm",
+        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="mm",
     )
 
     team_font = _fit_font(team.upper(), FONT_DISPLAY, TEAM_MAX_WIDTH, TEAM_FONT_SIZE)
     _draw_text_with_shadow(
         draw, TEAM_POS, team.upper(), team_font,
-        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="lm",
+        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="mm",
     )
 
     # 6) Tabel poin: WDC, Accumulative Point Tier III (klasemen), Absen, Upload Poster
