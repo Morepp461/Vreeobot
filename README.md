@@ -190,12 +190,20 @@ yang di-upload member sendiri pas jalanin command.
 - **nickname**: harus persis sama kayak di spreadsheet (bot cari case-insensitive)
 - **race_number**: angka besar yang muncul di belakang foto
 - **team**: nama tim, diketik manual
-- **avatar**: foto driver, **wajib PNG tanpa background** (transparan), biar nyatu rapi ke kartu
+- **avatar**: foto driver, **wajib PNG tanpa background** (transparan), biar nyatu rapi ke kartu.
+  Ukurannya otomatis nyesuain (auto-fit) — foto gede di-zoom out, foto kecil di-zoom in,
+  gak akan pernah kepotong.
 - **logo**: logo tim, PNG (idealnya transparan juga)
+- **tier** *(opsional)*: pilihan dropdown Amateur/Bronze/Silver/Gold/Super License
 
 Bot otomatis ambil data poin (WDC, Klasemen/Accumulative Point Tier III, Absen, Upload
 Poster, Total Poin) dari spreadsheet berdasarkan nickname, milih desain sesuai tier di
-kolom Lisensi, tempel foto & logo, terus kirim hasilnya sebagai file JPG.
+kolom Lisensi, tempel foto & logo, terus kirim hasilnya sebagai file PNG.
+
+**Kalau nickname-nya belum terdaftar di spreadsheet**, bot gak nolak generate — tinggal
+isi parameter `tier` manual pas jalanin command-nya, nanti kartu tetap ke-generate pakai
+tier itu dan semua poin di tabel otomatis 0 (tampil sebagai "—"). Kalau nickname-nya
+KETEMU di spreadsheet, parameter `tier` diabaikan (data spreadsheet yang menang).
 
 ### Kalau mau adjust posisi/tampilan
 

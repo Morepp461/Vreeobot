@@ -16,7 +16,7 @@ TEMPLATE_DIR = os.path.join(ASSETS_DIR, "license")
 FONT_DIR = os.path.join(ASSETS_DIR, "fonts")
 
 FONT_NUMBER = os.path.join(FONT_DIR, "BigShoulders-Bold.ttf")       # fallback: tabel poin (Mokoto blm ada)
-FONT_DISPLAY = os.path.join(FONT_DIR, "Tektur-Medium.ttf")          # nickname/tim: vibe racing/teknis
+FONT_DISPLAY = os.path.join(FONT_DIR, "BricolageGrotesque-Bold.ttf")  # nickname/tim: bold modern + miring
 FONT_RACE_NUMBER = os.path.join(FONT_DIR, "LeagueSpartan-Black.ttf")  # sesuai desain asli
 FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai desain asli
 
@@ -26,14 +26,16 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 DIVIDER_LINE_Y = 1192                     # posisi persis garis merah statis di template
 
 # Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau kegedean,
-# zoom in kalau kekecilan. Selalu nempel PAS di atas garis merah & center horizontal.
+# zoom in kalau kekecilan. Batas bawah PERSIS di atas garis merah (bukan nimpa).
 AVATAR_MAX_WIDTH = 604
 AVATAR_MAX_HEIGHT = 860
 AVATAR_CENTER_X = 336
-AVATAR_BOTTOM_Y = DIVIDER_LINE_Y
+AVATAR_BOTTOM_Y = 1183                    # top dari garis merah (garis mulai 1183, tebal ~17px)
 
 LOGO_BOX = (716, 1093, 972, 1210)
-RACE_NUMBER_CENTER = (326, 668)           # digeser naik dikit dari posisi asli
+VREEO_LOGO_BOTTOM = 316                   # logo VREEO di kiri atas berakhir sekitar y=316
+RACE_NUMBER_CENTER_X = 326
+RACE_NUMBER_TOP_Y = VREEO_LOGO_BOTTOM + 4  # nempel tepat di bawah logo VREEO
 RACE_NUMBER_FONT_SIZE = 605
 RACE_NUMBER_OUTLINE_WIDTH = 6             # hollow/outline aja, sesuai request
 TOTAL_POINT_CENTER = (889, 166)           # anchor tengah-tengah
@@ -133,12 +135,12 @@ def _value_or_dash(raw: str) -> str:
     return raw
 
 
-def _draw_hollow_text(card: Image.Image, center_xy, text: str, font, outline_color, outline_width: int):
-    """Teks hollow beneran (transparan di dalam, cuma garis tepi), anchor tengah-tengah."""
+def _draw_hollow_text(card: Image.Image, xy, text: str, font, outline_color, outline_width: int, anchor="mm"):
+    """Teks hollow beneran (transparan di dalam, cuma garis tepi)."""
     mask = Image.new("L", card.size, 0)
     mdraw = ImageDraw.Draw(mask)
-    mdraw.text(center_xy, text, font=font, fill=255, stroke_width=outline_width, stroke_fill=255, anchor="mm")
-    mdraw.text(center_xy, text, font=font, fill=0, stroke_width=0, anchor="mm")
+    mdraw.text(xy, text, font=font, fill=255, stroke_width=outline_width, stroke_fill=255, anchor=anchor)
+    mdraw.text(xy, text, font=font, fill=0, stroke_width=0, anchor=anchor)
     color_layer = Image.new("RGBA", card.size, outline_color + (255,))
     card.paste(color_layer, (0, 0), mask)
 
@@ -195,9 +197,13 @@ def build_license_card(
     card = Image.open(os.path.join(TEMPLATE_DIR, cfg["file"])).convert("RGBA")
     draw = ImageDraw.Draw(card)
 
-    # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow
+    # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow,
+    #    nempel tepat di bawah logo VREEO
     race_font = ImageFont.truetype(FONT_RACE_NUMBER, RACE_NUMBER_FONT_SIZE)
-    _draw_hollow_text(card, RACE_NUMBER_CENTER, str(race_number), race_font, cfg["race_number_color"], RACE_NUMBER_OUTLINE_WIDTH)
+    _draw_hollow_text(
+        card, (RACE_NUMBER_CENTER_X, RACE_NUMBER_TOP_Y), str(race_number), race_font,
+        cfg["race_number_color"], RACE_NUMBER_OUTLINE_WIDTH, anchor="ma",
+    )
     draw = ImageDraw.Draw(card)  # re-init draw setelah base image berubah
 
     # 2) Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau
@@ -265,7 +271,15 @@ class License(commands.GroupCog, name="license"):
         team="Nama tim",
         avatar="Foto driver, PNG tanpa background",
         logo="Logo tim (PNG, idealnya transparan)",
+        tier="Kalau nickname GAK ADA di spreadsheet, pilih tier lisensinya manual di sini",
     )
+    @app_commands.choices(tier=[
+        app_commands.Choice(name="Amateur", value="amateur"),
+        app_commands.Choice(name="Bronze", value="bronze"),
+        app_commands.Choice(name="Silver", value="silver"),
+        app_commands.Choice(name="Gold", value="gold"),
+        app_commands.Choice(name="Super License", value="super license"),
+    ])
     async def generate(
         self,
         interaction: discord.Interaction,
@@ -274,6 +288,7 @@ class License(commands.GroupCog, name="license"):
         team: str,
         avatar: discord.Attachment,
         logo: discord.Attachment,
+        tier: app_commands.Choice[str] = None,
     ):
         await interaction.response.defer(thinking=True)
 
@@ -290,19 +305,30 @@ class License(commands.GroupCog, name="license"):
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet lisensi: `{e}`")
             return
 
-        if not data:
-            await interaction.followup.send(
-                f"Nickname **{nickname}** gak ketemu di spreadsheet lisensi. Cek lagi penulisannya."
+        if data:
+            # Nickname ketemu -> data poin & tier ngikutin spreadsheet, param tier diabaikan.
+            tier_key = data["lisensi"].strip().lower()
+            if tier_key not in TIER_CONFIG:
+                await interaction.followup.send(
+                    f"Kolom Lisensi buat **{data['nickname']}** isinya `{data['lisensi']}`, itu gak cocok "
+                    f"sama 5 tier yang valid (Amateur/Bronze/Silver/Gold/Super License). Betulin dulu di spreadsheet."
+                )
+                return
+            display_name = data["nickname"]
+            wdc, klasemen, absen, poster, total = (
+                data["wdc"], data["klasemen"], data["absen"], data["poster"], data["total"],
             )
-            return
-
-        tier_key = data["lisensi"].strip().lower()
-        if tier_key not in TIER_CONFIG:
-            await interaction.followup.send(
-                f"Kolom Lisensi buat **{data['nickname']}** isinya `{data['lisensi']}`, itu gak cocok "
-                f"sama 5 tier yang valid (Amateur/Bronze/Silver/Gold/Super License). Betulin dulu di spreadsheet."
-            )
-            return
+        else:
+            # Nickname gak ketemu -> wajib pilih tier manual, semua poin nol/dash.
+            if tier is None:
+                await interaction.followup.send(
+                    f"Nickname **{nickname}** gak ketemu di spreadsheet lisensi. "
+                    "Kalau memang belum terdaftar, pilih dulu opsi `tier` pas jalanin command ini."
+                )
+                return
+            tier_key = tier.value
+            display_name = nickname
+            wdc = klasemen = absen = poster = total = "0"
 
         try:
             avatar_bytes = await avatar.read()
@@ -315,24 +341,26 @@ class License(commands.GroupCog, name="license"):
             buf = await asyncio.to_thread(
                 build_license_card,
                 tier_key,
-                data["nickname"],
+                display_name,
                 team,
                 race_number,
                 avatar_bytes,
                 logo_bytes,
-                data["wdc"],
-                data["klasemen"],
-                data["absen"],
-                data["poster"],
-                data["total"],
+                wdc,
+                klasemen,
+                absen,
+                poster,
+                total,
             )
         except Exception as e:
             await interaction.followup.send(f"Gagal generate kartu: `{e}`")
             return
 
-        filename = f"license_{data['nickname'].replace(' ', '_')}.png"
+        filename = f"license_{display_name.replace(' ', '_')}.png"
+        tier_label = tier_key.title() if not data else data["lisensi"]
+        note = "" if data else " _(belum terdaftar di spreadsheet, tier dipilih manual)_"
         await interaction.followup.send(
-            content=f"License card **{data['nickname']}** — Tier **{data['lisensi']}** 🏁",
+            content=f"License card **{display_name}** — Tier **{tier_label}** 🏁{note}",
             file=discord.File(buf, filename=filename),
         )
 
