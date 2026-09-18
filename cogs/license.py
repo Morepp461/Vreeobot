@@ -16,19 +16,26 @@ TEMPLATE_DIR = os.path.join(ASSETS_DIR, "license")
 FONT_DIR = os.path.join(ASSETS_DIR, "fonts")
 
 FONT_NUMBER = os.path.join(FONT_DIR, "BigShoulders-Bold.ttf")       # fallback: tabel poin (Mokoto blm ada)
-FONT_DISPLAY = os.path.join(FONT_DIR, "InstrumentSans-BoldItalic.ttf")  # nickname/tim: bold+miring
+FONT_DISPLAY = os.path.join(FONT_DIR, "Tektur-Medium.ttf")          # nickname/tim: vibe racing/teknis
 FONT_RACE_NUMBER = os.path.join(FONT_DIR, "LeagueSpartan-Black.ttf")  # sesuai desain asli
 FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai desain asli
 
-# Semua koordinat di bawah based on template 1080x1350. Kalau template diganti
-# dan posisinya beda, tinggal sesuaikan angka-angka ini.
 # === Koordinat di bawah diambil LANGSUNG dari file Canva asli (via Canva API,
 # bukan tebak-tebak dari screenshot lagi), di-rata-rata dari beberapa tier
 # buat toleransi variasi kecil antar halaman. Card = 1080x1350.
-AVATAR_BOX = (34, 444, 638, 1189)         # kiri, atas, kanan, bawah
+DIVIDER_LINE_Y = 1192                     # posisi persis garis merah statis di template
+
+# Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau kegedean,
+# zoom in kalau kekecilan. Selalu nempel PAS di atas garis merah & center horizontal.
+AVATAR_MAX_WIDTH = 604
+AVATAR_MAX_HEIGHT = 860
+AVATAR_CENTER_X = 336
+AVATAR_BOTTOM_Y = DIVIDER_LINE_Y
+
 LOGO_BOX = (716, 1093, 972, 1210)
-RACE_NUMBER_CENTER = (326, 708)           # anchor tengah-tengah (mm)
-RACE_NUMBER_FONT_SIZE = 605               # persis kayak file asli
+RACE_NUMBER_CENTER = (326, 668)           # digeser naik dikit dari posisi asli
+RACE_NUMBER_FONT_SIZE = 605
+RACE_NUMBER_OUTLINE_WIDTH = 6             # hollow/outline aja, sesuai request
 TOTAL_POINT_CENTER = (889, 166)           # anchor tengah-tengah
 TOTAL_POINT_FONT_SIZE = 232               # persis kayak file asli
 TABLE_CENTER_X = 775
@@ -36,14 +43,18 @@ TABLE_VALUE_YS = [506, 637, 739, 853]     # urutan: WDC, Klasemen, Absen, Poster
 TABLE_VALUE_FONT_SIZE = 44                # disesuaikan (font pengganti beda rasio ukuran dari font asli)
 TABLE_VALUE_ALPHA = 178                   # opacity 0.7 di file asli
 
-NICKNAME_CENTER = (338, 1133)
+# Nickname & nama tim: simetris di atas/bawah garis merah (garis = penengah persis).
+NICKNAME_TEAM_GAP = 55
+NICKNAME_TEAM_CENTER_X = 336
+NICKNAME_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
 NICKNAME_MAX_WIDTH = 640
-NICKNAME_FONT_SIZE = 110
-NICKNAME_SHADOW_OFFSET = (4, 4)
-NICKNAME_SHADOW_COLOR = (0, 0, 0, 130)
-TEAM_CENTER = (334, 1215)
+NICKNAME_FONT_SIZE = 100
+TEAM_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y + NICKNAME_TEAM_GAP)
 TEAM_MAX_WIDTH = 600
-TEAM_FONT_SIZE = 48
+TEAM_FONT_SIZE = 44
+TEXT_SHEAR = -0.22                        # efek miring buatan (racing/italic-ish)
+TEXT_SHADOW_OFFSET = (5, 5)
+TEXT_SHADOW_COLOR = (0, 0, 0, 140)        # shadow tipis, di depan avatar & belakang teks
 
 # Warna diambil dari file Canva asli tiap tier (bukan estimasi visual lagi).
 TIER_CONFIG = {
@@ -106,20 +117,8 @@ def _trim_transparent(img: Image.Image) -> Image.Image:
     return img
 
 
-def _cover_resize(img: Image.Image, box_w: int, box_h: int) -> Image.Image:
-    """Resize + center-crop biar penuh ngisi box tanpa gepeng (buat avatar)."""
-    img = _trim_transparent(img)
-    src_w, src_h = img.size
-    scale = max(box_w / src_w, box_h / src_h)
-    new_w, new_h = int(src_w * scale) + 1, int(src_h * scale) + 1
-    resized = img.resize((new_w, new_h), Image.LANCZOS)
-    left = (new_w - box_w) // 2
-    top = (new_h - box_h) // 2
-    return resized.crop((left, top, left + box_w, top + box_h))
-
-
 def _fit_resize(img: Image.Image, box_w: int, box_h: int) -> Image.Image:
-    """Resize biar muat semua di dalam box tanpa kepotong (buat logo)."""
+    """Resize biar muat semua di dalam box tanpa kepotong (contain-fit)."""
     img = _trim_transparent(img)
     src_w, src_h = img.size
     scale = min(box_w / src_w, box_h / src_h)
@@ -134,11 +133,49 @@ def _value_or_dash(raw: str) -> str:
     return raw
 
 
-def _draw_text_with_shadow(draw: ImageDraw.ImageDraw, pos, text: str, font, fill, shadow_color, offset, anchor="lm"):
-    """Teks dengan shadow tipis di belakangnya (drop shadow biasa, bukan blok gelap)."""
-    sx, sy = pos[0] + offset[0], pos[1] + offset[1]
-    draw.text((sx, sy), text, font=font, fill=shadow_color, anchor=anchor)
-    draw.text(pos, text, font=font, fill=fill, anchor=anchor)
+def _draw_hollow_text(card: Image.Image, center_xy, text: str, font, outline_color, outline_width: int):
+    """Teks hollow beneran (transparan di dalam, cuma garis tepi), anchor tengah-tengah."""
+    mask = Image.new("L", card.size, 0)
+    mdraw = ImageDraw.Draw(mask)
+    mdraw.text(center_xy, text, font=font, fill=255, stroke_width=outline_width, stroke_fill=255, anchor="mm")
+    mdraw.text(center_xy, text, font=font, fill=0, stroke_width=0, anchor="mm")
+    color_layer = Image.new("RGBA", card.size, outline_color + (255,))
+    card.paste(color_layer, (0, 0), mask)
+
+
+def _draw_racing_text(card: Image.Image, center_xy, text: str, font, fill, shadow_color, shadow_offset, shear: float):
+    """
+    Teks miring ala racing + shadow tipis, di-render di layer terpisah biar
+    shear-nya konsisten buat teks dan shadow-nya sekaligus, baru ditempel
+    center-aligned di posisi yang diminta.
+    """
+    dummy = Image.new("RGBA", (10, 10))
+    ddraw = ImageDraw.Draw(dummy)
+    bbox = ddraw.textbbox((0, 0), text, font=font)
+    text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    pad = 24
+    ox, oy = abs(shadow_offset[0]), abs(shadow_offset[1])
+    layer_w, layer_h = text_w + ox + pad * 2, text_h + oy + pad * 2
+    layer = Image.new("RGBA", (layer_w, layer_h), (0, 0, 0, 0))
+    ldraw = ImageDraw.Draw(layer)
+    origin = (pad - bbox[0], pad - bbox[1])
+    ldraw.text(
+        (origin[0] + shadow_offset[0], origin[1] + shadow_offset[1]), text, font=font, fill=shadow_color
+    )
+    ldraw.text(origin, text, font=font, fill=fill)
+
+    # shear (miring) transform
+    xshift = abs(shear) * layer_h
+    sheared_w = layer_w + int(round(xshift))
+    c = xshift if shear < 0 else 0
+    sheared = layer.transform(
+        (sheared_w, layer_h), Image.AFFINE, (1, shear, c, 0, 1, 0), resample=Image.BICUBIC
+    )
+
+    paste_x = int(center_xy[0] - sheared_w / 2)
+    paste_y = int(center_xy[1] - layer_h / 2)
+    card.alpha_composite(sheared, (paste_x, paste_y))
 
 
 def build_license_card(
@@ -158,15 +195,18 @@ def build_license_card(
     card = Image.open(os.path.join(TEMPLATE_DIR, cfg["file"])).convert("RGBA")
     draw = ImageDraw.Draw(card)
 
-    # 1) Race number (nempel di belakang avatar) -> font League Spartan, solid fill
-    #    (sesuai file Canva asli, bukan hollow)
+    # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow
     race_font = ImageFont.truetype(FONT_RACE_NUMBER, RACE_NUMBER_FONT_SIZE)
-    draw.text(RACE_NUMBER_CENTER, str(race_number), font=race_font, fill=cfg["race_number_color"], anchor="mm")
+    _draw_hollow_text(card, RACE_NUMBER_CENTER, str(race_number), race_font, cfg["race_number_color"], RACE_NUMBER_OUTLINE_WIDTH)
+    draw = ImageDraw.Draw(card)  # re-init draw setelah base image berubah
 
-    # 2) Avatar (PNG transparan), cover-fit, ditempel DI ATAS race number
+    # 2) Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau
+    #    kegedean, zoom in kalau kekecilan, selalu nempel PAS di garis merah.
     avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
-    ax0, ay0, ax1, ay1 = AVATAR_BOX
-    card.alpha_composite(_cover_resize(avatar, ax1 - ax0, ay1 - ay0), (ax0, ay0))
+    avatar_fitted = _fit_resize(avatar, AVATAR_MAX_WIDTH, AVATAR_MAX_HEIGHT)
+    aw, ah = avatar_fitted.size
+    avatar_pos = (int(AVATAR_CENTER_X - aw / 2), int(AVATAR_BOTTOM_Y - ah))
+    card.alpha_composite(avatar_fitted, avatar_pos)
     draw = ImageDraw.Draw(card)  # re-init draw setelah base image berubah
 
     # 3) Logo tim
@@ -182,18 +222,20 @@ def build_license_card(
     total_font = ImageFont.truetype(FONT_TOTAL_POINT, TOTAL_POINT_FONT_SIZE)
     draw.text(TOTAL_POINT_CENTER, str(total or "0"), font=total_font, fill=cfg["total_color"], anchor="mm")
 
-    # 5) Nickname & nama tim, center-aligned, pakai shadow tipis
+    # 5) Nickname & nama tim: font racing + miring + shadow tipis, simetris
+    #    di atas/bawah garis merah statis di template.
     nickname_font = _fit_font(nickname.upper(), FONT_DISPLAY, NICKNAME_MAX_WIDTH, NICKNAME_FONT_SIZE)
-    _draw_text_with_shadow(
-        draw, NICKNAME_CENTER, nickname.upper(), nickname_font,
-        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="mm",
+    _draw_racing_text(
+        card, NICKNAME_CENTER, nickname.upper(), nickname_font,
+        (255, 255, 255), TEXT_SHADOW_COLOR, TEXT_SHADOW_OFFSET, TEXT_SHEAR,
     )
 
     team_font = _fit_font(team.upper(), FONT_DISPLAY, TEAM_MAX_WIDTH, TEAM_FONT_SIZE)
-    _draw_text_with_shadow(
-        draw, TEAM_CENTER, team.upper(), team_font,
-        (255, 255, 255), NICKNAME_SHADOW_COLOR, NICKNAME_SHADOW_OFFSET, anchor="mm",
+    _draw_racing_text(
+        card, TEAM_CENTER, team.upper(), team_font,
+        (255, 255, 255), TEXT_SHADOW_COLOR, TEXT_SHADOW_OFFSET, TEXT_SHEAR,
     )
+    draw = ImageDraw.Draw(card)
 
     # 6) Tabel poin: WDC, Accumulative Point Tier III (klasemen), Absen, Upload Poster
     #    Opacity 0.7 sesuai file asli -> pakai alpha di fill color-nya.
