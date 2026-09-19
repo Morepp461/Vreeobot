@@ -16,7 +16,7 @@ TEMPLATE_DIR = os.path.join(ASSETS_DIR, "license")
 FONT_DIR = os.path.join(ASSETS_DIR, "fonts")
 
 FONT_NUMBER = os.path.join(FONT_DIR, "BigShoulders-Bold.ttf")       # fallback: tabel poin (Mokoto blm ada)
-FONT_DISPLAY = os.path.join(FONT_DIR, "BricolageGrotesque-Bold.ttf")  # nickname/tim: bold modern + miring
+FONT_DISPLAY = os.path.join(FONT_DIR, "Philosopher-BoldItalic.ttf")  # nickname/tim
 FONT_RACE_NUMBER = os.path.join(FONT_DIR, "LeagueSpartan-Black.ttf")  # sesuai desain asli
 FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai desain asli
 
@@ -54,7 +54,7 @@ NICKNAME_FONT_SIZE = 100
 TEAM_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y + NICKNAME_TEAM_GAP)
 TEAM_MAX_WIDTH = 600
 TEAM_FONT_SIZE = 44
-TEXT_SHEAR = -0.22                        # efek miring buatan (racing/italic-ish)
+TEXT_SHEAR = 0                            # Philosopher udah italic asli, gak perlu miring buatan lagi
 TEXT_SHADOW_OFFSET = (5, 5)
 TEXT_SHADOW_COLOR = (0, 0, 0, 140)        # shadow tipis, di depan avatar & belakang teks
 
@@ -94,12 +94,7 @@ TIER_CONFIG = {
 
 
 def _tier_from_total(total: int) -> str:
-    """
-    Tier ditentuin otomatis dari total poin, bukan pilihan manual atau kolom
-    Lisensi lagi:
-    0 = amateur, 1-39 = bronze, 40-59 = silver, 60-84 = gold, 85+ = super license.
-    (Catatan: rentang 82-84 gak disebutkan eksplisit di aturan asli, digabung ke gold.)
-    """
+    """ Tier ditentuin otomatis dari total poin, bukan pilihan manual atau kolom Lisensi lagi: 0 = amateur, 1-39 = bronze, 40-59 = silver, 60-84 = gold, 85+ = super license. (Catatan: rentang 82-84 gak disebutkan eksplisit di aturan asli, digabung ke gold.) """
     if total <= 0:
         return "amateur"
     if total <= 39:
@@ -132,10 +127,7 @@ def _fit_font(text: str, path: str, max_width: int, start_size: int, min_size: i
 
 
 def _trim_transparent(img: Image.Image) -> Image.Image:
-    """
-    Crop ruang kosong transparan di pinggir gambar (biasa ada di PNG hasil
-    remove-background), biar konten aslinya optimal ngisi box pas di-resize.
-    """
+    """ Crop ruang kosong transparan di pinggir gambar (biasa ada di PNG hasil remove-background), biar konten aslinya optimal ngisi box pas di-resize. """
     if img.mode != "RGBA":
         return img
     bbox = img.getchannel("A").getbbox()
@@ -171,11 +163,7 @@ def _draw_hollow_text(card: Image.Image, xy, text: str, font, outline_color, out
 
 
 def _draw_racing_text(card: Image.Image, center_xy, text: str, font, fill, shadow_color, shadow_offset, shear: float):
-    """
-    Teks miring ala racing + shadow tipis, di-render di layer terpisah biar
-    shear-nya konsisten buat teks dan shadow-nya sekaligus, baru ditempel
-    center-aligned di posisi yang diminta.
-    """
+    """ Teks miring ala racing + shadow tipis, di-render di layer terpisah biar shear-nya konsisten buat teks dan shadow-nya sekaligus, baru ditempel center-aligned di posisi yang diminta. """
     dummy = Image.new("RGBA", (10, 10))
     ddraw = ImageDraw.Draw(dummy)
     bbox = ddraw.textbbox((0, 0), text, font=font)
@@ -205,25 +193,13 @@ def _draw_racing_text(card: Image.Image, center_xy, text: str, font, fill, shado
     card.alpha_composite(sheared, (paste_x, paste_y))
 
 
-def build_license_card(
-    tier_key: str,
-    nickname: str,
-    team: str,
-    race_number: str,
-    avatar_bytes: bytes,
-    logo_bytes: bytes,
-    wdc: str,
-    klasemen: str,
-    absen: str,
-    poster: str,
-    total: str,
-) -> io.BytesIO:
+def build_license_card( tier_key: str, nickname: str, team: str, race_number: str, avatar_bytes: bytes, logo_bytes: bytes, wdc: str, klasemen: str, absen: str, poster: str, total: str, ) -> io.BytesIO:
     cfg = TIER_CONFIG[tier_key]
     card = Image.open(os.path.join(TEMPLATE_DIR, cfg["file"])).convert("RGBA")
     draw = ImageDraw.Draw(card)
 
     # 1) Race number (nempel di belakang avatar) -> font League Spartan, hollow,
-    #    nempel tepat di bawah logo VREEO
+    # nempel tepat di bawah logo VREEO
     race_font = ImageFont.truetype(FONT_RACE_NUMBER, RACE_NUMBER_FONT_SIZE)
     _draw_hollow_text(
         card, (RACE_NUMBER_CENTER_X, RACE_NUMBER_TOP_Y), str(race_number), race_font,
@@ -232,7 +208,7 @@ def build_license_card(
     draw = ImageDraw.Draw(card)  # re-init draw setelah base image berubah
 
     # 2) Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau
-    #    kegedean, zoom in kalau kekecilan, selalu nempel PAS di garis merah.
+    # kegedean, zoom in kalau kekecilan, selalu nempel PAS di garis merah.
     avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
     avatar_fitted = _fit_resize(avatar, AVATAR_MAX_WIDTH, AVATAR_MAX_HEIGHT)
     aw, ah = avatar_fitted.size
@@ -254,7 +230,7 @@ def build_license_card(
     draw.text(TOTAL_POINT_CENTER, str(total or "0"), font=total_font, fill=cfg["total_color"], anchor="mm")
 
     # 5) Nickname & nama tim: font racing + miring + shadow tipis, simetris
-    #    di atas/bawah garis merah statis di template.
+    # di atas/bawah garis merah statis di template.
     nickname_font = _fit_font(nickname.upper(), FONT_DISPLAY, NICKNAME_MAX_WIDTH, NICKNAME_FONT_SIZE)
     _draw_racing_text(
         card, NICKNAME_CENTER, nickname.upper(), nickname_font,
@@ -269,7 +245,7 @@ def build_license_card(
     draw = ImageDraw.Draw(card)
 
     # 6) Tabel poin: WDC, Accumulative Point Tier III (klasemen), Absen, Upload Poster
-    #    Opacity 0.7 sesuai file asli -> pakai alpha di fill color-nya.
+    # Opacity 0.7 sesuai file asli -> pakai alpha di fill color-nya.
     value_font = ImageFont.truetype(FONT_NUMBER, TABLE_VALUE_FONT_SIZE)
     value_color = tuple(cfg["value_color"]) + (TABLE_VALUE_ALPHA,)
     for value, y in zip([wdc, klasemen, absen, poster], TABLE_VALUE_YS):
@@ -289,31 +265,9 @@ class License(commands.GroupCog, name="license"):
         self.bot = bot
         super().__init__()
 
-    @app_commands.command(name="generate", description="Generate license card driver (hasil PNG)")
-    @app_commands.describe(
-        nickname="Nickname persis seperti di spreadsheet lisensi (kalau ada)",
-        race_number="Nomor race (angka besar di kartu)",
-        team="Nama tim",
-        avatar="Foto driver, PNG tanpa background",
-        logo="Logo tim (PNG, idealnya transparan)",
-        wdc="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin WDC",
-        klasemen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Accumulative Point Tier III",
-        absen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Absen",
-        poster="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Upload Poster",
-    )
-    async def generate(
-        self,
-        interaction: discord.Interaction,
-        nickname: str,
-        race_number: str,
-        team: str,
-        avatar: discord.Attachment,
-        logo: discord.Attachment,
-        wdc: int = 0,
-        klasemen: int = 0,
-        absen: int = 0,
-        poster: int = 0,
-    ):
+@app_commands.command(name="generate", description="Generate license card driver (hasil PNG)")
+@app_commands.describe( nickname="Nickname persis seperti di spreadsheet lisensi (kalau ada)", race_number="Nomor race (angka besar di kartu)", team="Nama tim", avatar="Foto driver, PNG tanpa background", logo="Logo tim (PNG, idealnya transparan)", wdc="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin WDC", klasemen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Accumulative Point Tier III", absen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Absen", poster="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Upload Poster", )
+    async def generate( self, interaction: discord.Interaction, nickname: str, race_number: str, team: str, avatar: discord.Attachment, logo: discord.Attachment, wdc: int = 0, klasemen: int = 0, absen: int = 0, poster: int = 0, ):
         await interaction.response.defer(thinking=True)
 
         if not (avatar.content_type or "").startswith("image/"):
