@@ -201,9 +201,11 @@ Poster, Total Poin) dari spreadsheet berdasarkan nickname, milih desain sesuai t
 kolom Lisensi, tempel foto & logo, terus kirim hasilnya sebagai file PNG.
 
 **Kalau nickname-nya belum terdaftar di spreadsheet**, bot gak nolak generate — tinggal
-isi parameter `tier` manual pas jalanin command-nya, nanti kartu tetap ke-generate pakai
-tier itu dan semua poin di tabel otomatis 0 (tampil sebagai "—"). Kalau nickname-nya
-KETEMU di spreadsheet, parameter `tier` diabaikan (data spreadsheet yang menang).
+isi parameter `tier` manual pas jalanin command-nya. Sekalian bisa isi poin manual lewat
+parameter `wdc`, `klasemen`, `absen`, `poster` (default 0 kalau gak diisi) — **Total Poin
+di kartu otomatis dijumlahin sendiri** dari ke-4 angka itu, gak perlu diisi manual. Kalau
+nickname-nya KETEMU di spreadsheet, semua parameter manual ini diabaikan (data spreadsheet
+yang menang).
 
 ### Kalau mau adjust posisi/tampilan
 

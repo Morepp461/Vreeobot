@@ -272,6 +272,10 @@ class License(commands.GroupCog, name="license"):
         avatar="Foto driver, PNG tanpa background",
         logo="Logo tim (PNG, idealnya transparan)",
         tier="Kalau nickname GAK ADA di spreadsheet, pilih tier lisensinya manual di sini",
+        wdc="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin WDC",
+        klasemen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Accumulative Point Tier III",
+        absen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Absen",
+        poster="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Upload Poster",
     )
     @app_commands.choices(tier=[
         app_commands.Choice(name="Amateur", value="amateur"),
@@ -289,6 +293,10 @@ class License(commands.GroupCog, name="license"):
         avatar: discord.Attachment,
         logo: discord.Attachment,
         tier: app_commands.Choice[str] = None,
+        wdc: int = 0,
+        klasemen: int = 0,
+        absen: int = 0,
+        poster: int = 0,
     ):
         await interaction.response.defer(thinking=True)
 
@@ -306,7 +314,7 @@ class License(commands.GroupCog, name="license"):
             return
 
         if data:
-            # Nickname ketemu -> data poin & tier ngikutin spreadsheet, param tier diabaikan.
+            # Nickname ketemu -> data poin & tier ngikutin spreadsheet, param manual diabaikan.
             tier_key = data["lisensi"].strip().lower()
             if tier_key not in TIER_CONFIG:
                 await interaction.followup.send(
@@ -315,20 +323,22 @@ class License(commands.GroupCog, name="license"):
                 )
                 return
             display_name = data["nickname"]
-            wdc, klasemen, absen, poster, total = (
+            wdc_val, klasemen_val, absen_val, poster_val, total_val = (
                 data["wdc"], data["klasemen"], data["absen"], data["poster"], data["total"],
             )
         else:
-            # Nickname gak ketemu -> wajib pilih tier manual, semua poin nol/dash.
+            # Nickname gak ketemu -> wajib pilih tier manual, poin diisi manual, total auto-jumlah.
             if tier is None:
                 await interaction.followup.send(
                     f"Nickname **{nickname}** gak ketemu di spreadsheet lisensi. "
-                    "Kalau memang belum terdaftar, pilih dulu opsi `tier` pas jalanin command ini."
+                    "Kalau memang belum terdaftar, pilih dulu opsi `tier` pas jalanin command ini "
+                    "(opsional: isi juga `wdc`, `klasemen`, `absen`, `poster` buat poinnya)."
                 )
                 return
             tier_key = tier.value
             display_name = nickname
-            wdc = klasemen = absen = poster = total = "0"
+            wdc_val, klasemen_val, absen_val, poster_val = str(wdc), str(klasemen), str(absen), str(poster)
+            total_val = str(wdc + klasemen + absen + poster)
 
         try:
             avatar_bytes = await avatar.read()
@@ -346,11 +356,11 @@ class License(commands.GroupCog, name="license"):
                 race_number,
                 avatar_bytes,
                 logo_bytes,
-                wdc,
-                klasemen,
-                absen,
-                poster,
-                total,
+                wdc_val,
+                klasemen_val,
+                absen_val,
+                poster_val,
+                total_val,
             )
         except Exception as e:
             await interaction.followup.send(f"Gagal generate kartu: `{e}`")
@@ -358,7 +368,7 @@ class License(commands.GroupCog, name="license"):
 
         filename = f"license_{display_name.replace(' ', '_')}.png"
         tier_label = tier_key.title() if not data else data["lisensi"]
-        note = "" if data else " _(belum terdaftar di spreadsheet, tier dipilih manual)_"
+        note = "" if data else f" _(belum terdaftar di spreadsheet, tier manual, total poin {total_val})_"
         await interaction.followup.send(
             content=f"License card **{display_name}** — Tier **{tier_label}** 🏁{note}",
             file=discord.File(buf, filename=filename),
