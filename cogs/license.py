@@ -93,6 +93,31 @@ TIER_CONFIG = {
 }
 
 
+def _tier_from_total(total: int) -> str:
+    """
+    Tier ditentuin otomatis dari total poin, bukan pilihan manual atau kolom
+    Lisensi lagi:
+    0 = amateur, 1-39 = bronze, 40-59 = silver, 60-84 = gold, 85+ = super license.
+    (Catatan: rentang 82-84 gak disebutkan eksplisit di aturan asli, digabung ke gold.)
+    """
+    if total <= 0:
+        return "amateur"
+    if total <= 39:
+        return "bronze"
+    if total <= 59:
+        return "silver"
+    if total <= 84:
+        return "gold"
+    return "super license"
+
+
+def _to_int(raw) -> int:
+    try:
+        return int(str(raw).strip())
+    except (ValueError, TypeError):
+        return 0
+
+
 def _fit_font(text: str, path: str, max_width: int, start_size: int, min_size: int = 14) -> ImageFont.FreeTypeFont:
     """Nyari ukuran font sebesar mungkin yang masih muat di max_width."""
     size = start_size
@@ -266,24 +291,16 @@ class License(commands.GroupCog, name="license"):
 
     @app_commands.command(name="generate", description="Generate license card driver (hasil PNG)")
     @app_commands.describe(
-        nickname="Nickname persis seperti di spreadsheet lisensi",
+        nickname="Nickname persis seperti di spreadsheet lisensi (kalau ada)",
         race_number="Nomor race (angka besar di kartu)",
         team="Nama tim",
         avatar="Foto driver, PNG tanpa background",
         logo="Logo tim (PNG, idealnya transparan)",
-        tier="Kalau nickname GAK ADA di spreadsheet, pilih tier lisensinya manual di sini",
         wdc="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin WDC",
         klasemen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Accumulative Point Tier III",
         absen="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Absen",
         poster="(Cuma dipakai kalau nickname gak ketemu di spreadsheet) Poin Upload Poster",
     )
-    @app_commands.choices(tier=[
-        app_commands.Choice(name="Amateur", value="amateur"),
-        app_commands.Choice(name="Bronze", value="bronze"),
-        app_commands.Choice(name="Silver", value="silver"),
-        app_commands.Choice(name="Gold", value="gold"),
-        app_commands.Choice(name="Super License", value="super license"),
-    ])
     async def generate(
         self,
         interaction: discord.Interaction,
@@ -292,7 +309,6 @@ class License(commands.GroupCog, name="license"):
         team: str,
         avatar: discord.Attachment,
         logo: discord.Attachment,
-        tier: app_commands.Choice[str] = None,
         wdc: int = 0,
         klasemen: int = 0,
         absen: int = 0,
@@ -314,31 +330,17 @@ class License(commands.GroupCog, name="license"):
             return
 
         if data:
-            # Nickname ketemu -> data poin & tier ngikutin spreadsheet, param manual diabaikan.
-            tier_key = data["lisensi"].strip().lower()
-            if tier_key not in TIER_CONFIG:
-                await interaction.followup.send(
-                    f"Kolom Lisensi buat **{data['nickname']}** isinya `{data['lisensi']}`, itu gak cocok "
-                    f"sama 5 tier yang valid (Amateur/Bronze/Silver/Gold/Super License). Betulin dulu di spreadsheet."
-                )
-                return
             display_name = data["nickname"]
-            wdc_val, klasemen_val, absen_val, poster_val, total_val = (
-                data["wdc"], data["klasemen"], data["absen"], data["poster"], data["total"],
+            wdc_val, klasemen_val, absen_val, poster_val = (
+                data["wdc"], data["klasemen"], data["absen"], data["poster"],
             )
         else:
-            # Nickname gak ketemu -> wajib pilih tier manual, poin diisi manual, total auto-jumlah.
-            if tier is None:
-                await interaction.followup.send(
-                    f"Nickname **{nickname}** gak ketemu di spreadsheet lisensi. "
-                    "Kalau memang belum terdaftar, pilih dulu opsi `tier` pas jalanin command ini "
-                    "(opsional: isi juga `wdc`, `klasemen`, `absen`, `poster` buat poinnya)."
-                )
-                return
-            tier_key = tier.value
             display_name = nickname
             wdc_val, klasemen_val, absen_val, poster_val = str(wdc), str(klasemen), str(absen), str(poster)
-            total_val = str(wdc + klasemen + absen + poster)
+
+        total_num = _to_int(wdc_val) + _to_int(klasemen_val) + _to_int(absen_val) + _to_int(poster_val)
+        total_val = str(total_num)
+        tier_key = _tier_from_total(total_num)
 
         try:
             avatar_bytes = await avatar.read()
@@ -367,10 +369,12 @@ class License(commands.GroupCog, name="license"):
             return
 
         filename = f"license_{display_name.replace(' ', '_')}.png"
-        tier_label = tier_key.title() if not data else data["lisensi"]
-        note = "" if data else f" _(belum terdaftar di spreadsheet, tier manual, total poin {total_val})_"
+        source_note = "data dari spreadsheet" if data else "poin diisi manual"
         await interaction.followup.send(
-            content=f"License card **{display_name}** — Tier **{tier_label}** 🏁{note}",
+            content=(
+                f"License card **{display_name}** — Total Poin **{total_val}** -> "
+                f"Tier **{tier_key.title()}** 🏁 _({source_note})_"
+            ),
             file=discord.File(buf, filename=filename),
         )
 

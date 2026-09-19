@@ -177,9 +177,13 @@ yang di-upload member sendiri pas jalanin command.
    minimal **Viewer**.
 3. Copy ID spreadsheet-nya dari URL, isi ke `LICENSE_SPREADSHEET_ID` di environment
    variable (Railway atau `.env`).
-4. Kolom **Lisensi** harus persis salah satu dari 5 nilai ini (gak case-sensitive):
-   `Amateur`, `Bronze`, `Silver`, `Gold`, `Super License`. Kalau nilainya typo/gak cocok,
-   command bakal nolak generate daripada salah nempelin desain tier.
+4. Tier lisensi **gak lagi dibaca dari kolom "Lisensi"** di spreadsheet — sekarang tier
+   ditentuin otomatis dari **total poin** (jumlah WDC + Klasemen + Absen + Poster):
+   - 0 poin → Amateur
+   - 1–39 poin → Bronze
+   - 40–59 poin → Silver
+   - 60–84 poin → Gold
+   - 85+ poin → Super License
 
 ### Cara pakai
 
@@ -187,25 +191,21 @@ yang di-upload member sendiri pas jalanin command.
 /license generate nickname:MOREPP race_number:71 team:Cadillac avatar:<upload foto> logo:<upload logo>
 ```
 
-- **nickname**: harus persis sama kayak di spreadsheet (bot cari case-insensitive)
+- **nickname**: kalau ketemu di spreadsheet, poin & tier otomatis ngikut data di sana
 - **race_number**: angka besar yang muncul di belakang foto
 - **team**: nama tim, diketik manual
 - **avatar**: foto driver, **wajib PNG tanpa background** (transparan), biar nyatu rapi ke kartu.
   Ukurannya otomatis nyesuain (auto-fit) — foto gede di-zoom out, foto kecil di-zoom in,
   gak akan pernah kepotong.
 - **logo**: logo tim, PNG (idealnya transparan juga)
-- **tier** *(opsional)*: pilihan dropdown Amateur/Bronze/Silver/Gold/Super License
+- **wdc, klasemen, absen, poster** *(opsional, cuma dipakai kalau nickname GAK ketemu di
+  spreadsheet)*: input poin manual satu-satu, default 0 kalau gak diisi
 
-Bot otomatis ambil data poin (WDC, Klasemen/Accumulative Point Tier III, Absen, Upload
-Poster, Total Poin) dari spreadsheet berdasarkan nickname, milih desain sesuai tier di
-kolom Lisensi, tempel foto & logo, terus kirim hasilnya sebagai file PNG.
-
-**Kalau nickname-nya belum terdaftar di spreadsheet**, bot gak nolak generate — tinggal
-isi parameter `tier` manual pas jalanin command-nya. Sekalian bisa isi poin manual lewat
-parameter `wdc`, `klasemen`, `absen`, `poster` (default 0 kalau gak diisi) — **Total Poin
-di kartu otomatis dijumlahin sendiri** dari ke-4 angka itu, gak perlu diisi manual. Kalau
-nickname-nya KETEMU di spreadsheet, semua parameter manual ini diabaikan (data spreadsheet
-yang menang).
+Bot otomatis jumlahin ke-4 poin itu jadi Total Poin, lalu **tier ditentuin otomatis**
+dari total itu (lihat aturan di atas) — gak ada lagi pilihan tier manual. Kalau nickname
+KETEMU di spreadsheet, poin dari spreadsheet yang dipakai (parameter manual diabaikan).
+Kalau nickname GAK ketemu, isi `wdc`/`klasemen`/`absen`/`poster` sesuai kebutuhan (atau
+biarin semua 0 buat driver yang belum punya poin sama sekali → otomatis jadi Amateur).
 
 ### Kalau mau adjust posisi/tampilan
 
