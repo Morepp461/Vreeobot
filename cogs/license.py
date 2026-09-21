@@ -326,7 +326,7 @@ class License(commands.GroupCog, name="license"):
         try:
             data = await asyncio.to_thread(sheets.get_license_data, nickname)
         except Exception as e:
-            await interaction.followup.send(f"Gagal ambil data dari spreadsheet lisensi: `{e}`")
+            await interaction.followup.send(f"Gagal ambil data dari spreadsheet lisensi, Nickname salah atau tidak terdaftar. Input nickname dengan benar atau input manual poin - poinnya: `{e}`")
             return
 
         if data:
