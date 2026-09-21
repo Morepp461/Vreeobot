@@ -97,7 +97,7 @@ def _tier_from_total(total: int) -> str:
     """
     Tier ditentuin otomatis dari total poin, bukan pilihan manual atau kolom
     Lisensi lagi:
-    0 = amateur, 1-39 = bronze, 40-59 = silver, 60-84 = gold, 85+ = super license.
+    0 = amateur, 1-39 = bronze, 40-59 = silver, 60-79 = gold, 80+ = super license.
     (Catatan: rentang 82-84 gak disebutkan eksplisit di aturan asli, digabung ke gold.)
     """
     if total <= 0:
@@ -106,7 +106,7 @@ def _tier_from_total(total: int) -> str:
         return "bronze"
     if total <= 59:
         return "silver"
-    if total <= 84:
+    if total <= 79:
         return "gold"
     return "super license"
 
