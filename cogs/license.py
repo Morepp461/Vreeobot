@@ -23,7 +23,7 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 # === Koordinat di bawah diambil LANGSUNG dari file Canva asli (via Canva API,
 # bukan tebak-tebak dari screenshot lagi), di-rata-rata dari beberapa tier
 # buat toleransi variasi kecil antar halaman. Card = 1080x1350.
-DIVIDER_LINE_Y = 1180                     # posisi persis garis merah statis di template
+DIVIDER_LINE_Y = 1192                     # posisi persis garis merah statis di template
 
 # Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau kegedean,
 # zoom in kalau kekecilan. Batas bawah PERSIS di atas garis merah (bukan nimpa).
