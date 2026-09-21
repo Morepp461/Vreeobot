@@ -23,7 +23,7 @@ FONT_TOTAL_POINT = os.path.join(FONT_DIR, "Magz.otf")                # sesuai de
 # === Koordinat di bawah diambil LANGSUNG dari file Canva asli (via Canva API,
 # bukan tebak-tebak dari screenshot lagi), di-rata-rata dari beberapa tier
 # buat toleransi variasi kecil antar halaman. Card = 1080x1350.
-DIVIDER_LINE_Y = 1192                     # posisi persis garis merah statis di template
+DIVIDER_LINE_Y = 1180                     # posisi persis garis merah statis di template
 
 # Avatar: auto-fit (contain), gak pernah kepotong. Zoom out kalau kegedean,
 # zoom in kalau kekecilan. Batas bawah PERSIS di atas garis merah (bukan nimpa).
@@ -46,7 +46,7 @@ TABLE_VALUE_FONT_SIZE = 44                # disesuaikan (font pengganti beda ras
 TABLE_VALUE_ALPHA = 178                   # opacity 0.7 di file asli
 
 # Nickname & nama tim: simetris di atas/bawah garis merah (garis = penengah persis).
-NICKNAME_TEAM_GAP = 40
+NICKNAME_TEAM_GAP = 30
 NICKNAME_TEAM_CENTER_X = 340
 NICKNAME_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
 NICKNAME_MAX_WIDTH = 600
