@@ -33,7 +33,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         self.bot = bot
         super().__init__()
 
-    @app_commands.command(name="setup", description="Input kalender 1 season sekaligus (timpa yang lama)")
+    @app_commands.command(name="setup", description="KHUSUS ADMIN. Input jadwal 1 season sekaligus (timpa yang lama)")
     @app_commands.describe(rounds='Format: "1:Monaco, 2:Silverstone, 3:Suzuka" (pisah koma, round:sirkuit)')
     @app_commands.checks.has_permissions(administrator=True)
     async def setup(self, interaction: discord.Interaction, rounds: str):
@@ -41,7 +41,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         parsed = _parse_rounds(rounds)
         if not parsed:
             await interaction.followup.send(
-                'Format gak valid. Contoh yang bener: `1:Monaco, 2:Silverstone, 3:Suzuka`', ephemeral=True
+                'Format salah dongo. Contoh yang bener: `1:Monaco, 2:Silverstone, 3:Suzuka`', ephemeral=True
             )
             return
 
@@ -55,13 +55,13 @@ class Calendar(commands.GroupCog, name="calendar"):
             ephemeral=True,
         )
 
-    @app_commands.command(name="list", description="Lihat kalender race season ini")
+    @app_commands.command(name="list", description="Lihat jadwal race season ini")
     async def list_calendar(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=False, thinking=False)
         guild_id = str(interaction.guild_id)
         rounds = await asyncio.to_thread(sheets.get_calendar, guild_id)
         if not rounds:
-            await interaction.followup.send("Belum ada kalender. Admin bisa set lewat `/calendar setup`.", ephemeral=True)
+            await interaction.followup.send("Belum ada jadwal. Hubungi admin.", ephemeral=True)
             return
 
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
@@ -69,9 +69,9 @@ class Calendar(commands.GroupCog, name="calendar"):
 
         lines = []
         for r in rounds:
-            marker = " 👉" if r["round"] == current else ""
+            marker = " 👈" if r["round"] == current else ""
             lines.append(f"Round {r['round']}: {r['circuit']}{marker}")
-        await interaction.followup.send("**Kalender Race**\n" + "\n".join(lines))
+        await interaction.followup.send("**jadwal Race**\n" + "\n".join(lines))
 
     @app_commands.command(name="current", description="Lihat round yang lagi berjalan/berikutnya")
     async def current(self, interaction: discord.Interaction):
@@ -86,7 +86,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         rounds = await asyncio.to_thread(sheets.get_calendar, guild_id)
         match = next((r for r in rounds if r["round"] == current_round), None)
         if not match:
-            await interaction.followup.send(f"Round {current_round} gak ketemu di kalender.")
+            await interaction.followup.send(f"Round {current_round} gak ketemu di jadwal.")
             return
         await interaction.followup.send(f"🏁 **Round {match['round']}: {match['circuit']}**")
 
@@ -97,7 +97,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         guild_id = str(interaction.guild_id)
         rounds = await asyncio.to_thread(sheets.get_calendar, guild_id)
         if not rounds:
-            await interaction.followup.send("Belum ada kalender. Set dulu lewat `/calendar setup`.", ephemeral=True)
+            await interaction.followup.send("Belum ada jadwal. Set dulu lewat `/calendar setup`.", ephemeral=True)
             return
 
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
@@ -120,7 +120,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         rounds = await asyncio.to_thread(sheets.get_calendar, guild_id)
         match = next((r for r in rounds if r["round"] == round), None)
         if not match:
-            await interaction.followup.send(f"Round {round} gak ketemu di kalender.", ephemeral=True)
+            await interaction.followup.send(f"Round {round} gak ketemu di jadwal.", ephemeral=True)
             return
         await asyncio.to_thread(sheets.upsert_guild_config, guild_id, current_round=round)
         await interaction.followup.send(f"Current round di-set ke **Round {match['round']}: {match['circuit']}** ✅", ephemeral=True)
