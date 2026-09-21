@@ -71,7 +71,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         for r in rounds:
             marker = " 👉" if r["round"] == current else ""
             lines.append(f"Round {r['round']}: {r['circuit']}{marker}")
-        await interaction.followup.send("**Kalender Race**\n" + "\n".join(lines)
+        await interaction.followup.send("**Kalender Race**\n" + "\n".join(lines))
 
     @app_commands.command(name="current", description="Lihat round yang lagi berjalan/berikutnya")
     async def current(self, interaction: discord.Interaction):
