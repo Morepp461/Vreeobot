@@ -41,13 +41,13 @@ RACE_NUMBER_OUTLINE_WIDTH = 6             # hollow/outline aja, sesuai request
 TOTAL_POINT_CENTER = (889, 166)           # anchor tengah-tengah
 TOTAL_POINT_FONT_SIZE = 232               # persis kayak file asli
 TABLE_CENTER_X = 775
-TABLE_VALUE_YS = [506, 630, 739, 853]     # urutan: WDC, Klasemen, Absen, Poster
+TABLE_VALUE_YS = [506, 625, 739, 853]     # urutan: WDC, Klasemen, Absen, Poster
 TABLE_VALUE_FONT_SIZE = 44                # disesuaikan (font pengganti beda rasio ukuran dari font asli)
 TABLE_VALUE_ALPHA = 178                   # opacity 0.7 di file asli
 
 # Nickname & nama tim: simetris di atas/bawah garis merah (garis = penengah persis).
 NICKNAME_TEAM_GAP = 40
-NICKNAME_TEAM_CENTER_X = 315
+NICKNAME_TEAM_CENTER_X = 305
 NICKNAME_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
 NICKNAME_MAX_WIDTH = 640
 NICKNAME_FONT_SIZE = 100
@@ -369,7 +369,7 @@ class License(commands.GroupCog, name="license"):
             return
 
         filename = f"license_{display_name.replace(' ', '_')}.png"
-        source_note = "data dari spreadsheet" if data else "poin diisi manual"
+        source_note = "data dari spreadsheet" if data else "Nickname salah atau tidak ada di tabel spreadsheets, cek ulang jika kamu sudah memiliki lisensi. Abaikan jika kamu belum memiliki lisensi"
         await interaction.followup.send(
             content=(
                 f"License card **{display_name}** — Total Poin **{total_val}** -> "
