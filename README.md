@@ -225,3 +225,4 @@ Status font per elemen:
 
 Kalau nemu file `.ttf`/`.otf` buat Cortado atau Mokoto, taruh di `assets/fonts/` dan
 update path `FONT_DISPLAY`/`FONT_NUMBER` di `cogs/license.py`.
+
