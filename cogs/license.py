@@ -46,12 +46,22 @@ TABLE_VALUE_FONT_SIZE = 44                # disesuaikan (font pengganti beda ras
 TABLE_VALUE_ALPHA = 178                   # opacity 0.7 di file asli
 
 # Nickname & nama tim: simetris di atas/bawah garis merah (garis = penengah persis).
-NICKNAME_TEAM_GAP = 30
+NICKNAME_TEAM_GAP = 40
+TEXT_VERTICAL_OFFSET = -20
 NICKNAME_TEAM_CENTER_X = 340
-NICKNAME_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
+
+NICKNAME_CENTER = (
+    NICKNAME_TEAM_CENTER_X,
+    DIVIDER_LINE_Y - NICKNAME_TEAM_GAP + TEXT_VERTICAL_OFFSET
+)
+
 NICKNAME_MAX_WIDTH = 600
 NICKNAME_FONT_SIZE = 90
-TEAM_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y + NICKNAME_TEAM_GAP)
+
+TEAM_CENTER = (
+    NICKNAME_TEAM_CENTER_X,
+    DIVIDER_LINE_Y + NICKNAME_TEAM_GAP + TEXT_VERTICAL_OFFSET
+)
 TEAM_MAX_WIDTH = 600
 TEAM_FONT_SIZE = 44
 TEXT_SHEAR = 0                            # Philosopher udah italic asli, gak perlu miring buatan lagi
