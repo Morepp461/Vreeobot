@@ -57,7 +57,7 @@ class Calendar(commands.GroupCog, name="calendar"):
 
     @app_commands.command(name="list", description="Lihat kalender race season ini")
     async def list_calendar(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=False)
+        await interaction.response.defer(ephemeral=False, thinking=False)
         guild_id = str(interaction.guild_id)
         rounds = await asyncio.to_thread(sheets.get_calendar, guild_id)
         if not rounds:
@@ -71,7 +71,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         for r in rounds:
             marker = " 👉" if r["round"] == current else ""
             lines.append(f"Round {r['round']}: {r['circuit']}{marker}")
-        await interaction.followup.send("**Kalender Race**\n" + "\n".join(lines), ephemeral=True)
+        await interaction.followup.send("**Kalender Race**\n" + "\n".join(lines)
 
     @app_commands.command(name="current", description="Lihat round yang lagi berjalan/berikutnya")
     async def current(self, interaction: discord.Interaction):
