@@ -30,7 +30,7 @@ DIVIDER_LINE_Y = 1192                     # posisi persis garis merah statis di 
 AVATAR_MAX_WIDTH = 604
 AVATAR_MAX_HEIGHT = 860
 AVATAR_CENTER_X = 336
-AVATAR_BOTTOM_Y = 1170                    # top dari garis merah (garis mulai 1183, tebal ~17px)
+AVATAR_BOTTOM_Y = 1174                    # top dari garis merah (garis mulai 1183, tebal ~17px)
 
 LOGO_BOX = (716, 1093, 972, 1210)
 VREEO_LOGO_BOTTOM = 316                   # logo VREEO di kiri atas berakhir sekitar y=316
@@ -46,8 +46,8 @@ TABLE_VALUE_FONT_SIZE = 44                # disesuaikan (font pengganti beda ras
 TABLE_VALUE_ALPHA = 178                   # opacity 0.7 di file asli
 
 # Nickname & nama tim: simetris di atas/bawah garis merah (garis = penengah persis).
-NICKNAME_TEAM_GAP = 45
-NICKNAME_TEAM_CENTER_X = 320
+NICKNAME_TEAM_GAP = 40
+NICKNAME_TEAM_CENTER_X = 315
 NICKNAME_CENTER = (NICKNAME_TEAM_CENTER_X, DIVIDER_LINE_Y - NICKNAME_TEAM_GAP)
 NICKNAME_MAX_WIDTH = 640
 NICKNAME_FONT_SIZE = 100
