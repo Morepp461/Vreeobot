@@ -580,7 +580,15 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
 
 
 def get_development_sheet(sheet_name: str):
-    return get_development_spreadsheet().worksheet(sheet_name)
+    sh = get_development_spreadsheet()
+    try:
+        return sh.worksheet(sheet_name)
+    except gspread.WorksheetNotFound:
+        target = sheet_name.strip().casefold()
+        for ws in sh.worksheets():
+            if ws.title.strip().casefold() == target:
+                return ws
+        raise
 
 
 def _num(value):
@@ -630,7 +638,7 @@ def get_member_development_access(discord_user_id: str) -> dict | None:
             "development": read_driver_development(member["name"]),
         }
 
-    if category in {"team", "principal"} or role in {"owner", "principal"}:
+    if category in {"team", "team owner", "principal"} or role in {"owner", "team owner", "principal"}:
         return {
             "scope": "team",
             "member": member,
