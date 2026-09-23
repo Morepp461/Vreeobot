@@ -606,26 +606,28 @@ def read_driver_development(sheet_name: str) -> dict:
     ws = get_development_sheet(sheet_name)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     available = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
+    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else 0
     skills = []
     for row in rows[4:12]:
         if len(row) >= 11 and row[0]:
             initial = _num(row[1])
             final = _num(row[10])
             skills.append({"name": row[0], "initial": initial, "final": final})
-    return {"available_dp": available or 0, "skills": skills}
+    return {"available_dp": available or 0, "used_dp": used or 0, "skills": skills}
 
 
 def read_team_development(sheet_name: str) -> dict:
     ws = get_development_sheet(sheet_name)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     available = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
+    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else 0
     parts = []
     for row in rows[6:22]:
         if len(row) >= 11 and row[0]:
             initial = _num(row[1])
             final = _num(row[10])
             parts.append({"name": row[0], "initial": initial, "final": final})
-    return {"available_dp": available or 0, "parts": parts}
+    return {"available_dp": available or 0, "used_dp": used or 0, "parts": parts}
 
 
 def _is_active_member(member: dict) -> bool:
