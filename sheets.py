@@ -28,6 +28,8 @@ from config import (
     TICKET_CATEGORY_SHEET_NAME,
     TICKET_ROLE_SHEET_NAME,
     TICKET_LOG_SHEET_NAME,
+    DEVELOPMENT_SPREADSHEET_ID,
+    MEMBERS_SHEET_NAME,
 )
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -538,6 +540,104 @@ def get_market_overview() -> list[tuple[str, object]]:
             overview.append((label, value))
     return overview
 
+
+# ---------- Member + Development access ----------
+
+MEMBERS_HEADER = ["Discord User ID", "Member ID", "Nama", "Role", "Team", "Kategori", "Status"]
+
+
+def get_development_spreadsheet():
+    return get_client().open_by_key(DEVELOPMENT_SPREADSHEET_ID)
+
+
+def get_members_sheet():
+    sh = get_development_spreadsheet()
+    try:
+        return sh.worksheet(MEMBERS_SHEET_NAME)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=MEMBERS_SHEET_NAME, rows=1000, cols=len(MEMBERS_HEADER))
+        ws.append_row(MEMBERS_HEADER)
+        return ws
+
+
+def get_member_by_discord_id(discord_user_id: str) -> dict | None:
+    ws = get_members_sheet()
+    records = ws.get_all_values()
+    for row in records[1:]:
+        if len(row) < 7:
+            continue
+        if row[0].strip() == str(discord_user_id).strip():
+            return {
+                "discord_user_id": row[0].strip(),
+                "member_id": row[1].strip(),
+                "name": row[2].strip(),
+                "role": row[3].strip(),
+                "team": row[4].strip(),
+                "category": row[5].strip(),
+                "status": row[6].strip(),
+            }
+    return None
+
+
+def get_development_sheet(sheet_name: str):
+    return get_development_spreadsheet().worksheet(sheet_name)
+
+
+def _num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_driver_development(sheet_name: str) -> dict:
+    ws = get_development_sheet(sheet_name)
+    rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    available = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
+    skills = []
+    for row in rows[4:12]:
+        if len(row) >= 11 and row[0]:
+            initial = _num(row[1])
+            final = _num(row[10])
+            skills.append({"name": row[0], "initial": initial, "final": final})
+    return {"available_dp": available or 0, "skills": skills}
+
+
+def read_team_development(sheet_name: str) -> dict:
+    ws = get_development_sheet(sheet_name)
+    rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    available = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
+    parts = []
+    for row in rows[6:22]:
+        if len(row) >= 11 and row[0]:
+            initial = _num(row[1])
+            final = _num(row[10])
+            parts.append({"name": row[0], "initial": initial, "final": final})
+    return {"available_dp": available or 0, "parts": parts}
+
+
+def get_member_development_access(discord_user_id: str) -> dict | None:
+    member = get_member_by_discord_id(discord_user_id)
+    if not member or member["status"].lower() not in {"active", ""}:
+        return None
+
+    category = member["category"].strip().lower()
+    role = member["role"].strip().lower()
+    if category == "driver" or role == "driver":
+        return {
+            "scope": "driver",
+            "member": member,
+            "development": read_driver_development(member["name"]),
+        }
+
+    if category in {"team", "principal"} or role in {"owner", "principal"}:
+        return {
+            "scope": "team",
+            "member": member,
+            "development": read_team_development(member["team"]),
+        }
+
+    return None
 
 # ---------- Sistem Tiket (thread-based) ----------
 
