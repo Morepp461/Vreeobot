@@ -629,7 +629,21 @@ def read_team_development(sheet_name: str) -> dict:
             initial = _num(row[1])
             final = _num(row[10])
             parts.append({"name": row[0], "initial": initial, "final": final})
-    return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "parts": parts}
+
+    zwei_parts = []
+    for row in rows[27:43]:
+        if len(row) >= 11 and row[0]:
+            initial = _num(row[1])
+            final = _num(row[10])
+            zwei_parts.append({"name": row[0], "initial": initial, "final": final})
+
+    return {
+        "dev_point": dev_point or 0,
+        "available_dp": available,
+        "used_dp": used or 0,
+        "parts": parts,
+        "zwei_parts": zwei_parts,
+    }
 
 
 def _is_active_member(member: dict) -> bool:
