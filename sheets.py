@@ -1,0 +1,526 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import gspread
+from google.oauth2.service_account import Credentials
+from google.oauth2.credentials import Credentials as UserCredentials
+
+from config import (
+    SPREADSHEET_ID,
+    GOOGLE_OAUTH_CLIENT_ID,
+    GOOGLE_OAUTH_CLIENT_SECRET,
+    GOOGLE_OAUTH_REFRESH_TOKEN,
+    GOOGLE_SERVICE_ACCOUNT_JSON,
+    GOOGLE_SERVICE_ACCOUNT_FILE,
+    ABSEN_SHEET_NAME,
+    CONFIG_SHEET_NAME,
+    AUTOREACT_SHEET_NAME,
+    CALENDAR_SHEET_NAME,
+    HIGHLIGHT_SHEET_NAME,
+    LICENSE_SPREADSHEET_ID,
+    LICENSE_SHEET_NAME,
+    MARKET_SPREADSHEET_ID,
+    MARKET_SHEET_NAME,
+)
+
+WIB = ZoneInfo("Asia/Jakarta")
+
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+
+ABSEN_HEADER = ["Guild ID", "Absen Day", "Tanggal", "Waktu", "Nickname", "Username", "User ID", "Role"]
+CONFIG_HEADER = [
+    "Guild ID",
+    "Absen Channel ID",
+    "Target Role ID",
+    "Reminder Hour",
+    "Reminder Minute",
+    "Reminder Enabled",
+    "Absen Message",
+    "Current Round",
+    "Highlight Channel ID",
+    "Onboarding Enabled",
+    "Onboarding Message",
+]
+
+DEFAULT_MESSAGE = "Klik tombol di bawah untuk absen hari ini."
+DEFAULT_ONBOARDING_MESSAGE = (
+    "Selamat datang! Ini beberapa langkah biar kamu langsung kepake di server ini:\n\n"
+    "1️⃣ **Absen** — klik tombol absen yang muncul tiap hari di channel absen.\n"
+    "2️⃣ **Cari tim** — belum ada tim? Coba `/recruit seeking` buat post kalau kamu lagi nyari slot.\n"
+    "3️⃣ **License card** — abis punya data poin, generate kartu lisensi kamu pakai `/license generate`.\n\n"
+    "Selamat main! 🏁"
+)
+
+AUTOREACT_HEADER = ["Guild ID", "Channel ID", "Emojis"]
+CALENDAR_HEADER = ["Guild ID", "Round", "Circuit"]
+HIGHLIGHT_HEADER = ["Guild ID", "Channel ID", "Threshold"]
+
+_client = None
+
+
+def get_client():
+    global _client
+    if _client is not None:
+        return _client
+
+    if GOOGLE_OAUTH_REFRESH_TOKEN and GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET:
+        creds = UserCredentials(
+            None,
+            refresh_token=GOOGLE_OAUTH_REFRESH_TOKEN,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=GOOGLE_OAUTH_CLIENT_ID,
+            client_secret=GOOGLE_OAUTH_CLIENT_SECRET,
+            scopes=SCOPES,
+        )
+    elif GOOGLE_SERVICE_ACCOUNT_JSON:
+        info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
+        creds = Credentials.from_service_account_info(info, scopes=SCOPES)
+    else:
+        creds = Credentials.from_service_account_file(GOOGLE_SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+
+    _client = gspread.authorize(creds)
+    return _client
+
+
+def _get_or_create_worksheet(name: str, header: list[str]):
+    sh = get_client().open_by_key(SPREADSHEET_ID)
+    try:
+        ws = sh.worksheet(name)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=name, rows=1000, cols=len(header) + 2)
+        ws.append_row(header)
+        return ws
+
+    # Sheet lama mungkin dibuat waktu header masih lebih pendek (kolom fisiknya
+    # kekunci di jumlah lama) -> expand dulu kolomnya + lengkapin header baru
+    # kalau ternyata kurang, biar gak APIError pas nulis ke kolom yang baru.
+    if ws.col_count < len(header):
+        ws.resize(cols=len(header))
+    existing_header = ws.row_values(1)
+    if len(existing_header) < len(header):
+        ws.update(f"A1", [header])
+    return ws
+
+
+def get_absen_sheet():
+    return _get_or_create_worksheet(ABSEN_SHEET_NAME, ABSEN_HEADER)
+
+
+def get_config_sheet():
+    return _get_or_create_worksheet(CONFIG_SHEET_NAME, CONFIG_HEADER)
+
+
+def current_absen_day(now: datetime | None = None) -> str:
+    """
+    'Hari absen' dimulai jam 06:00 WIB dan berlaku 24 jam.
+    Kalau sekarang masih sebelum jam 6 pagi, dianggap masih bagian dari hari absen kemarin.
+    """
+    now = now or datetime.now(WIB)
+    day = now if now.hour >= 6 else now - timedelta(days=1)
+    return day.strftime("%Y-%m-%d")
+
+
+def already_absen(guild_id: str, user_id: str, absen_day: str) -> bool:
+    ws = get_absen_sheet()
+    records = ws.get_all_values()
+    for row in records[1:]:
+        if len(row) >= 7 and row[0] == guild_id and row[1] == absen_day and row[6] == user_id:
+            return True
+    return False
+
+
+def record_absen(guild_id: str, absen_day: str, nickname: str, username: str, user_id: str, role_name: str):
+    now = datetime.now(WIB)
+    ws = get_absen_sheet()
+    ws.append_row([
+        guild_id,
+        absen_day,
+        now.strftime("%Y-%m-%d"),
+        now.strftime("%H:%M:%S"),
+        nickname,
+        username,
+        user_id,
+        role_name,
+    ])
+
+
+def get_absen_user_ids(guild_id: str, absen_day: str) -> set[str]:
+    ws = get_absen_sheet()
+    records = ws.get_all_values()
+    result = set()
+    for row in records[1:]:
+        if len(row) >= 7 and row[0] == guild_id and row[1] == absen_day:
+            result.add(row[6])
+    return result
+
+
+# ---------- Config per server (guild) ----------
+
+def get_guild_config(guild_id: str) -> dict | None:
+    ws = get_config_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if row and row[0] == guild_id:
+            return {
+                "row": idx,
+                "guild_id": row[0],
+                "channel_id": row[1] if len(row) > 1 else "",
+                "role_id": row[2] if len(row) > 2 else "",
+                "reminder_hour": row[3] if len(row) > 3 else "",
+                "reminder_minute": row[4] if len(row) > 4 else "",
+                "reminder_enabled": row[5] if len(row) > 5 else "FALSE",
+                "absen_message": row[6] if len(row) > 6 and row[6] else DEFAULT_MESSAGE,
+                "current_round": row[7] if len(row) > 7 else "",
+                "highlight_channel_id": row[8] if len(row) > 8 else "",
+                "onboarding_enabled": row[9] if len(row) > 9 else "FALSE",
+                "onboarding_message": row[10] if len(row) > 10 and row[10] else DEFAULT_ONBOARDING_MESSAGE,
+            }
+    return None
+
+
+def upsert_guild_config(guild_id: str, **fields):
+    ws = get_config_sheet()
+    cfg = get_guild_config(guild_id)
+    if cfg is None:
+        ws.append_row([guild_id, "", "", "", "", "FALSE", "", "", "", "FALSE", ""])
+        cfg = get_guild_config(guild_id)
+
+    col_map = {
+        "channel_id": 2,
+        "role_id": 3,
+        "reminder_hour": 4,
+        "reminder_minute": 5,
+        "reminder_enabled": 6,
+        "absen_message": 7,
+        "current_round": 8,
+        "highlight_channel_id": 9,
+        "onboarding_enabled": 10,
+        "onboarding_message": 11,
+    }
+    for key, value in fields.items():
+        if key in col_map:
+            ws.update_cell(cfg["row"], col_map[key], str(value))
+
+
+# ---------- Auto-react per channel ----------
+
+def get_autoreact_sheet():
+    return _get_or_create_worksheet(AUTOREACT_SHEET_NAME, AUTOREACT_HEADER)
+
+
+def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
+    """Return {guild_id: {channel_id: [emoji, ...]}} buat semua server sekaligus."""
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    result: dict[str, dict[str, list[str]]] = {}
+    for row in records[1:]:
+        if len(row) < 3 or not row[2]:
+            continue
+        guild_id, channel_id, emojis_str = row[0], row[1], row[2]
+        result.setdefault(guild_id, {})[channel_id] = emojis_str.split("|")
+    return result
+
+
+def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    emojis_str = "|".join(emojis)
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.update_cell(idx, 3, emojis_str)
+            return
+    ws.append_row([guild_id, channel_id, emojis_str])
+
+
+def remove_autoreact_channel(guild_id: str, channel_id: str):
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.delete_rows(idx)
+            return
+
+
+# ---------- Kalender race (round + sirkuit, diisi sekali per season) ----------
+
+def get_calendar_sheet():
+    return _get_or_create_worksheet(CALENDAR_SHEET_NAME, CALENDAR_HEADER)
+
+
+def get_calendar(guild_id: str) -> list[dict]:
+    """Return list [{'round': '1', 'circuit': 'Monaco'}, ...] urut berdasarkan Round (numerik)."""
+    ws = get_calendar_sheet()
+    records = ws.get_all_values()
+    result = []
+    for row in records[1:]:
+        if len(row) >= 3 and row[0] == guild_id:
+            result.append({"round": row[1], "circuit": row[2]})
+    try:
+        result.sort(key=lambda r: int(r["round"]))
+    except ValueError:
+        pass
+    return result
+
+
+def replace_calendar(guild_id: str, rounds: list[tuple[str, str]]):
+    """Hapus kalender lama buat guild ini, ganti total sama list baru [(round, circuit), ...]."""
+    ws = get_calendar_sheet()
+    records = ws.get_all_values()
+    rows_to_delete = [idx for idx, row in enumerate(records[1:], start=2) if row and row[0] == guild_id]
+    for idx in reversed(rows_to_delete):
+        ws.delete_rows(idx)
+    new_rows = [[guild_id, r, c] for r, c in rounds]
+    if new_rows:
+        ws.append_rows(new_rows)
+
+
+def update_calendar_circuit(guild_id: str, round_no: str, new_circuit: str) -> bool:
+    """Edit nama sirkuit buat 1 round yang udah ada. Return False kalau round-nya gak ketemu."""
+    ws = get_calendar_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == round_no:
+            ws.update_cell(idx, 3, new_circuit)
+            return True
+    return False
+
+
+def add_calendar_round(guild_id: str, round_no: str, circuit: str):
+    """Tambah 1 round baru, tanpa nyentuh round yang udah ada."""
+    ws = get_calendar_sheet()
+    ws.append_row([guild_id, round_no, circuit])
+
+
+def remove_calendar_round(guild_id: str, round_no: str) -> bool:
+    """Hapus 1 round dari kalender. Return False kalau round-nya gak ketemu."""
+    ws = get_calendar_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == round_no:
+            ws.delete_rows(idx)
+            return True
+    return False
+
+
+# ---------- Highlight channel (repost otomatis kalau reaksi nyampe threshold) ----------
+
+def get_highlight_sheet():
+    return _get_or_create_worksheet(HIGHLIGHT_SHEET_NAME, HIGHLIGHT_HEADER)
+
+
+def get_all_highlight_watch() -> dict[str, dict[str, int]]:
+    """Return {guild_id: {channel_id: threshold}} buat semua server sekaligus."""
+    ws = get_highlight_sheet()
+    records = ws.get_all_values()
+    result: dict[str, dict[str, int]] = {}
+    for row in records[1:]:
+        if len(row) < 3 or not row[2]:
+            continue
+        guild_id, channel_id, threshold = row[0], row[1], row[2]
+        try:
+            result.setdefault(guild_id, {})[channel_id] = int(threshold)
+        except ValueError:
+            continue
+    return result
+
+
+def upsert_highlight_watch(guild_id: str, channel_id: str, threshold: int):
+    ws = get_highlight_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.update_cell(idx, 3, str(threshold))
+            return
+    ws.append_row([guild_id, channel_id, str(threshold)])
+
+
+def remove_highlight_watch(guild_id: str, channel_id: str):
+    ws = get_highlight_sheet()
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.delete_rows(idx)
+            return
+
+
+# ---------- Data lisensi driver (spreadsheet terpisah) ----------
+
+def get_license_sheet():
+    sh = get_client().open_by_key(LICENSE_SPREADSHEET_ID)
+    return sh.worksheet(LICENSE_SHEET_NAME)
+
+
+def get_license_data(nickname: str) -> dict | None:
+    """
+    Cari 1 baris berdasarkan Nickname (case-insensitive).
+    Struktur kolom: Nickname | Absen | Poster | Klasemen | WDC | Total Poin | Lisensi
+    (baris 1 = judul sheet, baris 2 = header, data mulai baris 3)
+    """
+    ws = get_license_sheet()
+    records = ws.get_all_values()
+    target = nickname.strip().lower()
+
+    def cell(row, i):
+        return row[i].strip() if len(row) > i else ""
+
+    for row in records[2:]:
+        if not row or not row[0]:
+            continue
+        if row[0].strip().lower() == target:
+            return {
+                "nickname": row[0].strip(),
+                "absen": cell(row, 1),
+                "poster": cell(row, 2),
+                "klasemen": cell(row, 3),
+                "wdc": cell(row, 4),
+                "total": cell(row, 5),
+                "lisensi": cell(row, 6),
+            }
+    return None
+
+
+# ---------- Market Value (spreadsheet terpisah, cuma kolom A/B/D/L) ----------
+
+def get_market_sheet():
+    sh = get_client().open_by_key(MARKET_SPREADSHEET_ID)
+    return sh.worksheet(MARKET_SHEET_NAME)
+
+
+def _parse_mv(raw) -> float | None:
+    """
+    Terima angka mentah (dari UNFORMATTED_VALUE) ATAU string.
+    Kalau masih string, dukung format Indonesia: titik = ribuan, koma = desimal
+    (mis. "58.125" -> 58125, "58.125,5" -> 58125.5).
+    """
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    try:
+        cleaned = str(raw).replace("¢", "").replace("p", "").strip()
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+        return float(cleaned)
+    except (ValueError, TypeError):
+        return None
+
+
+MARKET_DATA_END_MARKER = "SCORING RULES"
+MARKET_OVERVIEW_MARKER = "MARKET VALUE OVERVIEW"
+
+
+def _num_or_none(row, i):
+    return row[i] if len(row) > i and row[i] != "" else None
+
+
+def get_market_data(nickname: str) -> dict | None:
+    """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
+    ws = get_market_sheet()
+    # UNFORMATTED_VALUE: ambil angka asli dari Sheets, bukan string hasil format tampilan
+    # (biar "58.125" yang formatnya titik-ribuan gak ke-parse jadi 58,125 desimal).
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    target = nickname.strip().lower()
+
+    def cell(row, i):
+        return str(row[i]).strip() if len(row) > i and row[i] != "" else ""
+
+    for row in records[6:]:  # baris 1-6 = judul & header, data mulai baris 7
+        if not row or row[0] == "":
+            continue
+        first_cell = str(row[0]).strip()
+        if first_cell.upper() == MARKET_DATA_END_MARKER:
+            break  # udah lewat area data, masuk section "Scoring Rules"
+        if first_cell.lower() == target:
+            return {
+                "nickname": first_cell,
+                "role": cell(row, 1),
+                "license_tier": cell(row, 2),
+                "contract": cell(row, 3),
+                "performance": _num_or_none(row, 4),
+                "skill": _num_or_none(row, 5),
+                "achievement": _num_or_none(row, 6),
+                "demand": _num_or_none(row, 7),
+                "license_score": _num_or_none(row, 8),
+                "contract_score": _num_or_none(row, 9),
+                "mv_score": _num_or_none(row, 10),
+                # Simpan angka mentah (bukan string) biar _parse_mv gak salah
+                # anggap ".0" sebagai pemisah ribuan.
+                "market_value": _num_or_none(row, 11),
+                "previous_mv": _num_or_none(row, 12),
+                "mv_change": _num_or_none(row, 13),
+            }
+    return None
+
+
+def get_market_top(limit: int = 10, role: str | None = None) -> list[dict]:
+    """List driver/principal diurutin dari Market Value tertinggi. Bisa difilter per role."""
+    ws = get_market_sheet()
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    rows = []
+    role_target = role.strip().lower() if role else None
+    for row in records[6:]:
+        if not row or row[0] == "":
+            continue
+        first_cell = str(row[0]).strip()
+        if first_cell.upper() == MARKET_DATA_END_MARKER:
+            break
+        row_role = str(row[1]).strip() if len(row) > 1 and row[1] != "" else ""
+        if role_target and row_role.lower() != role_target:
+            continue
+        mv = _parse_mv(row[11]) if len(row) > 11 else None
+        if mv is None:
+            continue
+        rows.append({
+            "nickname": first_cell,
+            "role": row_role,
+            "market_value": mv,
+        })
+    rows.sort(key=lambda r: r["market_value"], reverse=True)
+    return rows[:limit]
+
+
+def get_market_rules() -> list[tuple[str, str]]:
+    """Baca section 'SCORING RULES' di spreadsheet (label di kolom A, penjelasan di kolom B)."""
+    ws = get_market_sheet()
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    rules: list[tuple[str, str]] = []
+    in_section = False
+    for row in records:
+        if not row or row[0] == "":
+            continue
+        label = str(row[0]).strip()
+        if label.upper() == MARKET_DATA_END_MARKER:
+            in_section = True
+            continue
+        if label.upper() == MARKET_OVERVIEW_MARKER:
+            break
+        if in_section:
+            desc = str(row[1]).strip() if len(row) > 1 and row[1] != "" else ""
+            rules.append((label, desc))
+    return rules
+
+
+def get_market_overview() -> list[tuple[str, object]]:
+    """Baca section 'MARKET VALUE OVERVIEW' di spreadsheet (Metric | Value)."""
+    ws = get_market_sheet()
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    overview: list[tuple[str, object]] = []
+    in_section = False
+    for row in records:
+        if not row or row[0] == "":
+            continue
+        label = str(row[0]).strip()
+        if label.upper() == MARKET_OVERVIEW_MARKER:
+            in_section = True
+            continue
+        if in_section:
+            if label.lower() == "metric":  # skip baris header "Metric | Value"
+                continue
+            value = row[1] if len(row) > 1 and row[1] != "" else None
+            overview.append((label, value))
+    return overview
