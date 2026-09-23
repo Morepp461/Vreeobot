@@ -21,12 +21,12 @@ def _fmt(value):
 def _build_embed(scope: str, name: str, data: dict) -> discord.Embed:
     embed = discord.Embed(title="Development", color=discord.Color.blue())
     if scope == "driver":
-        embed.description = f"**Driver:** {name}\n**Available DDP:** {_fmt(data['available_dp'])}\n**Used DDP:** {_fmt(data['used_dp'])}"
+        embed.description = f"**Driver:** {name}\n**Dev Point:** {_fmt(data['dev_point'])}\n**Used DDP:** {_fmt(data['used_dp'])}\n**Available DDP:** {_fmt(data['available_dp'])}"
         lines = ["**Driver Skill** | **Nilai Awal** | **Nilai Akhir**"]
         for item in data["skills"]:
             lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
     else:
-        embed.description = f"**Team:** {name}\n**Available TDP:** {_fmt(data['available_dp'])}\n**Used TDP:** {_fmt(data['used_dp'])}"
+        embed.description = f"**Team:** {name}\n**Dev Point:** {_fmt(data['dev_point'])}\n**Used TDP:** {_fmt(data['used_dp'])}\n**Available TDP:** {_fmt(data['available_dp'])}"
         lines = ["**Car Part** | **Nilai Awal** | **Nilai Akhir**"]
         for item in data["parts"]:
             lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
