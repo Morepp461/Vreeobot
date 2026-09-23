@@ -69,7 +69,7 @@ class Leaderboard(commands.Cog):
         description="Tampilkan leaderboard Team dan Driver.",
     )
     async def leaderboard(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
 
         try:
             if not is_admin_member(str(interaction.user.id)):
