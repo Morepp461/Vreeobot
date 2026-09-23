@@ -281,6 +281,70 @@ class Ticket(commands.GroupCog, name="ticket"):
         await channel.send(embed=embed, view=TicketPanelView(categories))
         await interaction.followup.send(f"Panel tiket diposting ke {channel.mention} ✅", ephemeral=True)
 
+    # ---------- Tambah/keluarin partisipan tiket ----------
+
+    async def _validate_ticket_thread(self, interaction: discord.Interaction) -> discord.Thread | None:
+        """Return thread kalau ini beneran thread tiket & user manggil dari dalamnya, else None (udah reply error)."""
+        channel = interaction.channel
+        if not isinstance(channel, discord.Thread):
+            await interaction.response.send_message("Command ini cuma bisa dipake di dalam thread tiket.", ephemeral=True)
+            return None
+
+        cfg = await asyncio.to_thread(sheets.get_ticket_config, str(interaction.guild_id))
+        if not cfg or str(channel.parent_id) != str(cfg.get("channel_id")):
+            await interaction.response.send_message("Command ini cuma bisa dipake di dalam thread tiket.", ephemeral=True)
+            return None
+
+        return channel
+
+    @app_commands.command(name="add", description="Tambahin member lain ke tiket ini (jalanin di dalam thread tiket)")
+    @app_commands.describe(member="Member yang mau ditambahin ke thread tiket ini")
+    async def add_member(self, interaction: discord.Interaction, member: discord.Member):
+        channel = await self._validate_ticket_thread(interaction)
+        if channel is None:
+            return
+
+        thread_members = await channel.fetch_members()
+        if not any(tm.id == interaction.user.id for tm in thread_members):
+            await interaction.response.send_message("Kamu bukan bagian dari tiket ini.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=False, thinking=False)
+        try:
+            await channel.add_user(member)
+        except discord.Forbidden:
+            await interaction.followup.send("Bot gak punya izin buat nambahin member ke thread ini.")
+            return
+        except Exception as e:
+            await interaction.followup.send(f"Gagal nambahin {member.mention}: `{e}`")
+            return
+
+        await interaction.followup.send(f"{member.mention} ditambahin ke tiket ini oleh {interaction.user.mention} ✅")
+
+    @app_commands.command(name="remove", description="Keluarin member dari tiket ini (jalanin di dalam thread tiket)")
+    @app_commands.describe(member="Member yang mau dikeluarin dari thread tiket ini")
+    async def remove_member(self, interaction: discord.Interaction, member: discord.Member):
+        channel = await self._validate_ticket_thread(interaction)
+        if channel is None:
+            return
+
+        thread_members = await channel.fetch_members()
+        if not any(tm.id == interaction.user.id for tm in thread_members):
+            await interaction.response.send_message("Kamu bukan bagian dari tiket ini.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=False, thinking=False)
+        try:
+            await channel.remove_user(member)
+        except discord.Forbidden:
+            await interaction.followup.send("Bot gak punya izin buat ngeluarin member dari thread ini.")
+            return
+        except Exception as e:
+            await interaction.followup.send(f"Gagal ngeluarin {member.mention}: `{e}`")
+            return
+
+        await interaction.followup.send(f"{member.mention} dikeluarin dari tiket ini oleh {interaction.user.mention}.")
+
     @app_commands.command(name="close", description="Tutup tiket ini (jalanin di dalam thread tiket)")
     async def close(self, interaction: discord.Interaction):
         channel = interaction.channel
