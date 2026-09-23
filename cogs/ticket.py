@@ -59,6 +59,16 @@ class TicketCategorySelect(discord.ui.Select):
         guild = interaction.guild
         guild_id = str(guild.id)
 
+        # Reset tampilan dropdown di pesan panel biar gak ada kategori yang "nyantol"
+        # keliatan ke-checklist dari pemilihan sebelumnya (kalau dibiarin, sebagian
+        # client Discord nganggep milih kategori yang sama = gak ada perubahan, jadi
+        # interaksinya gak kekirim ulang ke bot -> kelihatan kayak "macet").
+        try:
+            fresh_categories = await asyncio.to_thread(sheets.get_ticket_categories, guild_id)
+            await interaction.message.edit(view=TicketPanelView(fresh_categories))
+        except Exception:
+            pass  # gagal reset select gpp, gak fatal buat proses bikin tiket di bawah
+
         cfg = await asyncio.to_thread(sheets.get_ticket_config, guild_id)
         if not cfg or not cfg.get("channel_id"):
             await interaction.followup.send("Channel tiket belum di-setup admin.", ephemeral=True)
