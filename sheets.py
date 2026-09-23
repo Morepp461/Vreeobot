@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -563,12 +564,14 @@ def get_members_sheet():
 def get_member_by_discord_id(discord_user_id: str) -> dict | None:
     ws = get_members_sheet()
     records = ws.get_all_values()
+    target_id = re.sub(r"\\D", "", str(discord_user_id))
     for row in records[1:]:
         if len(row) < 7:
             continue
-        if row[0].strip() == str(discord_user_id).strip():
+        sheet_id = re.sub(r"\\D", "", str(row[0]))
+        if sheet_id == target_id and target_id:
             return {
-                "discord_user_id": row[0].strip(),
+                "discord_user_id": sheet_id,
                 "member_id": row[1].strip(),
                 "name": row[2].strip(),
                 "role": row[3].strip(),
