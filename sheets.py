@@ -457,7 +457,7 @@ def get_market_data(nickname: str) -> dict | None:
                 "performance": _num_or_none(row, 4),
                 "skill": _num_or_none(row, 5),
                 "achievement": _num_or_none(row, 6),
-                "demand": _num_or_none(row, 7),
+                "actifity": _num_or_none(row, 7),
                 "license_score": _num_or_none(row, 8),
                 "contract_score": _num_or_none(row, 9),
                 "mv_score": _num_or_none(row, 10),
