@@ -614,7 +614,7 @@ def read_driver_development(sheet_name: str) -> dict:
             initial = _num(row[1])
             final = _num(row[10])
             skills.append({"name": row[0], "initial": initial, "final": final})
-    return {"available_dp": available, "used_dp": used or 0, "skills": skills}
+    return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "skills": skills}
 
 
 def read_team_development(sheet_name: str) -> dict:
@@ -629,7 +629,7 @@ def read_team_development(sheet_name: str) -> dict:
             initial = _num(row[1])
             final = _num(row[10])
             parts.append({"name": row[0], "initial": initial, "final": final})
-    return {"available_dp": available, "used_dp": used or 0, "parts": parts}
+    return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "parts": parts}
 
 
 def _is_active_member(member: dict) -> bool:
