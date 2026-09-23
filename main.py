@@ -21,6 +21,7 @@ INITIAL_EXTENSIONS = [
     "cogs.onboarding",
     "cogs.ticket",
     "cogs.development",
+    "cogs.leaderboard",
 ]
 
 
