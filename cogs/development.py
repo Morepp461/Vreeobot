@@ -27,9 +27,17 @@ def _build_embed(scope: str, name: str, data: dict) -> discord.Embed:
             lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
     else:
         embed.description = f"**Team:** {name}\n**Dev Point:** {_fmt(data['dev_point'])}\n**Used TDP:** {_fmt(data['used_dp'])}\n**Available TDP:** {_fmt(data['available_dp'])}"
-        lines = ["**Car Part** | **Nilai Awal** | **Nilai Akhir**"]
+
+        premio_lines = ["**Car Part** | **Nilai Awal** | **Nilai Akhir**"]
         for item in data["parts"]:
-            lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
+            premio_lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
+        embed.add_field(name="PREMIO", value="\n".join(premio_lines), inline=False)
+
+        zwei_lines = ["**Car Part** | **Nilai Awal** | **Nilai Akhir**"]
+        for item in data["zwei_parts"]:
+            zwei_lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
+        embed.add_field(name="ZWEI", value="\n".join(zwei_lines), inline=False)
+        return embed
     embed.add_field(name="Stats", value="\n".join(lines), inline=False)
     return embed
 
