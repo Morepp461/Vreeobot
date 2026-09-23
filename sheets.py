@@ -582,6 +582,16 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
             }
     return None
 
+def is_admin_member(discord_user_id: str) -> bool:
+    """Backend check: hanya member aktif dengan Role/Kategori Admin yang boleh memakai command admin."""
+    member = get_member_by_discord_id(discord_user_id)
+    if not member or not _is_active_member(member):
+        return False
+    return (
+        member["category"].strip().lower() == "admin"
+        or member["role"].strip().lower() == "admin"
+    )
+
 
 def get_development_sheet(sheet_name: str):
     sh = get_development_spreadsheet()
@@ -644,6 +654,48 @@ def read_team_development(sheet_name: str) -> dict:
         "parts": parts,
         "zwei_parts": zwei_parts,
     }
+
+
+def get_leaderboard_data() -> dict:
+    """Baca seluruh data Leaderboard, lalu urutkan numerik terbesar -> terkecil."""
+    ws = get_development_sheet("Leaderboard")
+    rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+
+    team_rows = []
+    driver_rows = []
+    section = None
+
+    for row in rows:
+        label = str(row[0]).strip().upper() if row else ""
+        if label.startswith("TEAM") and "TOTAL UPGRADE" in label:
+            section = "team"
+            continue
+        if label.startswith("DRIVER") and "TOTAL UPGRADE" in label:
+            section = "driver"
+            continue
+
+        if section == "team":
+            if len(row) >= 3 and str(row[1]).strip():
+                value = _num(row[2])
+                if value is not None:
+                    team_rows.append({
+                        "team": str(row[1]).strip(),
+                        "total_upgrade": value,
+                    })
+        elif section == "driver":
+            if len(row) >= 4 and str(row[2]).strip():
+                value = _num(row[3])
+                if value is not None:
+                    driver_rows.append({
+                        "team": str(row[1]).strip(),
+                        "driver": str(row[2]).strip(),
+                        "total_upgrade": value,
+                    })
+
+    team_rows.sort(key=lambda item: item["total_upgrade"], reverse=True)
+    driver_rows.sort(key=lambda item: item["total_upgrade"], reverse=True)
+
+    return {"teams": team_rows, "drivers": driver_rows}
 
 
 def _is_active_member(member: dict) -> bool:
