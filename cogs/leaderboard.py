@@ -91,13 +91,11 @@ class Leaderboard(commands.Cog):
                 )
                 return
 
-            first = True
             for message in team_messages:
                 await interaction.followup.send(
                     message,
                     ephemeral=False,
                 )
-                first = False
 
             for message in driver_messages:
                 await interaction.followup.send(
