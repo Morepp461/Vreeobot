@@ -624,13 +624,70 @@ def read_team_development(sheet_name: str) -> dict:
     return {"available_dp": available or 0, "parts": parts}
 
 
+def _is_active_member(member: dict) -> bool:
+    return member["status"].strip().lower() in {"active", ""}
+
+
+def get_admin_development_targets() -> dict:
+    """Return all Development targets available to Admin."""
+    ws = get_members_sheet()
+    records = ws.get_all_values()
+    teams = []
+    drivers = []
+    seen_teams = set()
+    seen_drivers = set()
+
+    for row in records[1:]:
+        if len(row) < 7:
+            continue
+        member = {
+            "discord_user_id": row[0].strip(),
+            "member_id": row[1].strip(),
+            "name": row[2].strip(),
+            "role": row[3].strip(),
+            "team": row[4].strip(),
+            "category": row[5].strip(),
+            "status": row[6].strip(),
+        }
+        if not _is_active_member(member):
+            continue
+
+        category = member["category"].strip().lower()
+        role = member["role"].strip().lower()
+
+        if category == "driver" or role == "driver":
+            if member["name"] and member["name"].casefold() not in seen_drivers:
+                seen_drivers.add(member["name"].casefold())
+                drivers.append(member["name"])
+
+        if member["team"] and (
+            category in {"team", "team owner", "principal"}
+            or role in {"owner", "team owner", "principal"}
+            or (category == "driver" or role == "driver")
+        ):
+            key = member["team"].casefold()
+            if key not in seen_teams:
+                seen_teams.add(key)
+                teams.append(member["team"])
+
+    return {"teams": teams, "drivers": drivers}
+
+
 def get_member_development_access(discord_user_id: str) -> dict | None:
     member = get_member_by_discord_id(discord_user_id)
-    if not member or member["status"].lower() not in {"active", ""}:
+    if not member or not _is_active_member(member):
         return None
 
     category = member["category"].strip().lower()
     role = member["role"].strip().lower()
+
+    if category == "admin" or role == "admin":
+        return {
+            "scope": "admin",
+            "member": member,
+            "targets": get_admin_development_targets(),
+        }
+
     if category == "driver" or role == "driver":
         return {
             "scope": "driver",
