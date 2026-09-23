@@ -7,6 +7,10 @@ DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 
 SPREADSHEET_ID = os.getenv("SPREADSHEET_ID")
 
+# Spreadsheet master member + development (terpisah dari spreadsheet operasional)
+DEVELOPMENT_SPREADSHEET_ID = os.getenv("DEVELOPMENT_SPREADSHEET_ID")
+MEMBERS_SHEET_NAME = os.getenv("MEMBERS_SHEET_NAME", "Members")
+
 # --- Cara A: OAuth akun Google pribadi (dipakai kalau project kena kebijakan yang
 # ngeblokir pembuatan service account key). Diisi dari hasil get_refresh_token.py
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID")

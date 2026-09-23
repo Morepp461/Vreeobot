@@ -20,6 +20,7 @@ INITIAL_EXTENSIONS = [
     "cogs.market",
     "cogs.onboarding",
     "cogs.ticket",
+    "cogs.development",
 ]
 
 
