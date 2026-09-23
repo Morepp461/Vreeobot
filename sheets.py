@@ -30,6 +30,7 @@ from config import (
     TICKET_ROLE_SHEET_NAME,
     TICKET_LOG_SHEET_NAME,
     DEVELOPMENT_SPREADSHEET_ID,
+    MEMBERS_SPREADSHEET_ID,
     MEMBERS_SHEET_NAME,
 )
 
@@ -552,7 +553,7 @@ def get_development_spreadsheet():
 
 
 def get_members_sheet():
-    sh = get_development_spreadsheet()
+    sh = get_client().open_by_key(MEMBERS_SPREADSHEET_ID)
     try:
         return sh.worksheet(MEMBERS_SHEET_NAME)
     except gspread.WorksheetNotFound:

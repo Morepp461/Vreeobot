@@ -9,6 +9,7 @@ SPREADSHEET_ID = os.getenv("SPREADSHEET_ID")
 
 # Spreadsheet master member + development (terpisah dari spreadsheet operasional)
 DEVELOPMENT_SPREADSHEET_ID = os.getenv("DEVELOPMENT_SPREADSHEET_ID")
+MEMBERS_SPREADSHEET_ID = os.getenv("MEMBERS_SPREADSHEET_ID")
 MEMBERS_SHEET_NAME = os.getenv("MEMBERS_SHEET_NAME", "Members")
 
 # --- Cara A: OAuth akun Google pribadi (dipakai kalau project kena kebijakan yang
