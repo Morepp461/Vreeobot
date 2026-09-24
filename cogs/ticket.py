@@ -9,6 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
+from premium_data import record_development_event
 
 WIB = ZoneInfo("Asia/Jakarta")
 
@@ -607,6 +608,22 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
                 ephemeral=False,
             )
             return
+
+        try:
+            await asyncio.to_thread(
+                record_development_event,
+                user_id=str(interaction.user.id),
+                user_name=str(interaction.user),
+                scope=context["scope"],
+                target=context["target"],
+                category=self.category,
+                selections=list(self.pending),
+                result=data,
+            )
+        except Exception:
+            # The upgrade write already succeeded; logging must never make a valid
+            # Development submission appear failed.
+            pass
 
         self.stop()
         await interaction.followup.send(
