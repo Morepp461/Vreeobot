@@ -99,7 +99,9 @@ def _glow(im, box, color, blur=80, alpha=45):
     glow = glow.filter(ImageFilter.GaussianBlur(blur))
     return Image.alpha_composite(im, glow)
 
-\n\ndef _calendar_bg(height: int, accent=CYAN, second=PURPLE):\n    im = _dark(height, (7, 12, 25, 255))\n    glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))\n    gd = ImageDraw.Draw(glow, "RGBA")\n    gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))\n    gd.ellipse((1050, 120, 1860, 930), fill=second[:3] + (42,))\n    glow = glow.filter(ImageFilter.GaussianBlur(100))\n    im = Image.alpha_composite(im, glow)\n    d = ImageDraw.Draw(im, "RGBA")\n    pts = []\n    for i in range(240):\n        t = i / 239 * 6.3\n        pts.append((120 + i*5.6 + 80*math.sin(t), height*0.55 + 160*math.sin(t*1.25)))\n    d.line(pts, fill=(220, 235, 248, 24), width=72, joint="curve")\n    d.line(pts, fill=(3, 7, 15, 210), width=56, joint="curve")\n    d.line(pts, fill=accent[:3] + (80,), width=2, joint="curve")\n    return im\n
+
+
+def _calendar_bg(height: int, accent=TEAL, second=PURPLE):\n    im = _dark(height, (7, 12, 25, 255))\n    glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))\n    gd = ImageDraw.Draw(glow, "RGBA")\n    gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))\n    gd.ellipse((1050, 120, 1860, 930), fill=second[:3] + (42,))\n    glow = glow.filter(ImageFilter.GaussianBlur(100))\n    im = Image.alpha_composite(im, glow)\n    d = ImageDraw.Draw(im, "RGBA")\n    pts = []\n    for i in range(240):\n        t = i / 239 * 6.3\n        pts.append((120 + i*5.6 + 80*math.sin(t), height*0.55 + 160*math.sin(t*1.25)))\n    d.line(pts, fill=(220, 235, 248, 24), width=72, joint="curve")\n    d.line(pts, fill=(3, 7, 15, 210), width=56, joint="curve")\n    d.line(pts, fill=accent[:3] + (80,), width=2, joint="curve")\n    return im\n
 def render_calendar(rounds, current=""):
     cols, card_w, card_h = 5, 278, 202
     rows = 5
@@ -136,20 +138,30 @@ def render_calendar(rounds, current=""):
     return save(im)
 
 
+
+def _glass_panel(d, box, radius=24, fill=(18, 28, 45, 150), outline=(255,255,255,70), accent=None, width=2):
+    x1,y1,x2,y2=box
+    d.rounded_rectangle((x1+2,y1+4,x2+2,y2+4), radius, fill=(0,0,0,70))
+    d.rounded_rectangle((x1,y1,x2,y2), radius, fill=fill, outline=outline, width=width)
+    d.line((x1+radius, y1+2, x2-radius, y1+2), fill=(255,255,255,38), width=2)
+    if accent:
+        d.rounded_rectangle((x1+10,y1+10,x1+16,y2-10), 3, fill=accent)
+
 def render_race_center(current, nxt):
     h = 920
-    im = _paper(h, (246, 246, 243, 255))
+    im = _dark(h, (8, 13, 24, 255))
     im = _glow(im, (1040, -180, 1730, 520), RED, 95, 34)
+    im = _glow(im, (-250, 300, 600, 1050), BLUE, 110, 26)
     d = ImageDraw.Draw(im, "RGBA")
-    d.rectangle((0, 0, W, 190), fill=INK)
+    d.rectangle((0, 0, W, 190), fill=(8,14,25,205), outline=(255,255,255,35), width=2)
     sharp(d, (78, 38), "RACE CONTROL", F_HEAD, RED)
     sharp(d, (78, 78), "WEEKEND STATUS", F_TITLE, WHITE)
-    d.rectangle((1190, 0, W, 190), fill=RED)
+    d.rounded_rectangle((1180, 18, W-18, 172), 28, fill=(214,43,55,170), outline=(255,255,255,85), width=2)
     sharp(d, (1230, 48), "LIVE", F_BIG, WHITE)
     for i, (label, item) in enumerate([("NOW", current), ("NEXT", nxt)]):
         x = 78 + i * 735
-        d.rounded_rectangle((x, 240, x+680, 720), 8, fill=WHITE, outline=INK, width=2)
-        d.rectangle((x, 240, x+680, 292), fill=RED if i == 0 else INK)
+        _glass_panel(d, (x, 240, x+680, 720), 24, fill=(235,242,250,150), outline=(255,255,255,135), accent=RED if i == 0 else INK)
+        d.rounded_rectangle((x+1, 240, x+679, 292), 22, fill=RED if i == 0 else (24,31,42,205))
         sharp(d, (x+24, 253), label, F_HEAD, WHITE)
         if item:
             try:
@@ -157,21 +169,21 @@ def render_race_center(current, nxt):
                 round_text = f"ROUND {round_no:02d}"
             except (TypeError, ValueError):
                 round_text = f"ROUND {item['round']}"
-            sharp(d, (x+28, 330), round_text, F_BIG, RED if i == 0 else INK)
-            sharp(d, (x+28, 405), fit(d, item["circuit"], F_TITLE, 610), F_TITLE, INK)
+            sharp(d, (x+28, 330), round_text, F_BIG, RED if i == 0 else (28,35,48,255))
+            sharp(d, (x+28, 405), fit(d, item["circuit"], F_TITLE, 610), F_TITLE, (28,35,48,255))
             d.line((x+28, 505, x+650, 505), fill=(30,35,42,80), width=2)
-            sharp(d, (x+28, 545), "SESSION", F_TINY, (90,96,103,255))
-            sharp(d, (x+28, 580), "ON THE GRID" if i == 0 else "UP NEXT", F_BODY_B, RED if i == 0 else INK)
+            sharp(d, (x+28, 545), "SESSION", F_TINY, (75,85,100,255))
+            sharp(d, (x+28, 580), "ON THE GRID" if i == 0 else "UP NEXT", F_BODY_B, RED if i == 0 else (28,35,48,255))
         else:
             sharp(d, (x+28, 360), "NO DATA", F_BIG, (110,116,120,255))
-            sharp(d, (x+28, 430), "Set the season calendar first.", F_BODY, (90,96,103,255))
+            sharp(d, (x+28, 430), "Set the season calendar first.", F_BODY, (75,85,100,255))
     sharp(d, (78, 795), "TIMING TOWER  /  CHAMPIONSHIP OPERATIONS", F_TINY, INK)
     return save(im)
 
 
 def render_profile(member, dev, leaderboard=None):
     h = 1080
-    im = _dark(h, (8, 10, 14, 255))
+    im = _dark(h, (7, 12, 23, 255))
     d = ImageDraw.Draw(im, "RGBA")
     _grid(d, h, 120)
     accent = TEAL if member["category"].strip().lower() == "driver" else BLUE
@@ -190,7 +202,7 @@ def render_profile(member, dev, leaderboard=None):
     ]
     for i, (label, value) in enumerate(stats):
         x = 78 + i * 485
-        d.rounded_rectangle((x, 250, x+450, 390), 10, fill=(19,23,30,235), outline=(90,100,112,80), width=1)
+        _glass_panel(d, (x, 250, x+450, 390), 22, fill=(18,32,51,145), outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
         sharp(d, (x+24, 305), value, F_BIG, accent if i != 1 else WHITE)
     items = dev.get("skills") if "skills" in dev else dev.get("parts", [])
@@ -209,12 +221,13 @@ def render_profile(member, dev, leaderboard=None):
 
 def render_history(target, rows):
     h = 1160
-    im = _paper(h, (238, 233, 222, 255))
+    im = _dark(h, (11, 17, 30, 255))
+    im = _glow(im, (-200, 200, 700, 1100), RED, 120, 24)
     d = ImageDraw.Draw(im, "RGBA")
-    d.rectangle((0, 0, W, 145), fill=(43, 45, 48, 255))
+    d.rounded_rectangle((55, 25, W-55, 145), 26, fill=(20,28,43,175), outline=(255,255,255,65), width=2)
     sharp(d, (80, 32), "DEVELOPMENT LEDGER", F_TITLE, WHITE)
     sharp(d, (1210, 45), "HISTORY", F_HEAD, AMBER)
-    sharp(d, (82, 168), fit(d, target.upper(), F_SUB, 900), F_SUB, RED)
+    sharp(d, (82, 168), fit(d, target.upper(), F_SUB, 900), F_SUB, PINK)
     d.line((82, 214, 1518, 214), fill=RED, width=4)
     for x, label in [(84, "SEASON"), (230, "PERIOD"), (390, "ITEM"), (1010, "CHANGE"), (1210, "VALUE")]:
         sharp(d, (x, 245), label, F_HEAD, INK)
@@ -222,7 +235,7 @@ def render_history(target, rows):
         y = 292 + i * 61
         d.line((82, y+42, 1518, y+42), fill=(65,69,74,55), width=1)
         if i % 2 == 0:
-            d.rectangle((82, y-10, 1518, y+43), fill=(255,252,243,105))
+            d.rounded_rectangle((82, y-10, 1518, y+43), 12, fill=(255,255,255,28), outline=(255,255,255,25), width=1)
         sharp(d, (84, y), row["season"], F_SMALL, INK)
         sharp(d, (230, y), f"P{row['period']}", F_SMALL, RED)
         sharp(d, (390, y), fit(d, row["item"], F_BODY, 570), F_BODY, INK)
@@ -230,14 +243,16 @@ def render_history(target, rows):
         sharp(d, (1210, y), f"{row['before']} → {row['after']}", F_SMALL, (65,72,80,255))
     if not rows:
         sharp(d, (84, 350), "Belum ada riwayat upgrade yang tercatat.", F_BODY, MUTED)
-    d.rectangle((0, h-55, W, h), fill=INK)
+    d.rounded_rectangle((55, h-62, W-55, h-8), 22, fill=(8,14,25,175), outline=(255,255,255,45), width=1)
     sharp(d, (82, h-38), "AUDITABLE DEVELOPMENT RECORD  /  VREEOBOT", F_TINY, WHITE)
     return save(im)
 
 
 def render_hall(rows):
     h = 1080
-    im = _dark(h, (34, 17, 23, 255))
+    im = _dark(h, (13, 10, 25, 255))
+    im = _glow(im, (40, -180, 850, 700), PURPLE, 120, 30)
+    im = _glow(im, (850, 180, 1700, 1050), AMBER, 130, 20)
     d = ImageDraw.Draw(im, "RGBA")
     for x in range(0, W, 160):
         d.line((x, 0, x+80, h), fill=(120, 65, 50, 24), width=4)
@@ -248,7 +263,7 @@ def render_hall(rows):
     teams = [r for r in champions if r["type"] == "TEAM"]
     drivers = [r for r in champions if r["type"] == "DRIVER"]
     for x, title, data, accent in [(82, "TEAM CHAMPIONS", teams, AMBER), (818, "DRIVER CHAMPIONS", drivers, BLUE)]:
-        d.rounded_rectangle((x, 225, x+700, 930), 18, fill=(52, 24, 31, 245), outline=accent, width=2)
+        _glass_panel(d, (x, 225, x+700, 930), 28, fill=(38,28,48,145), outline=accent[:3]+(120,), accent=accent, width=2)
         sharp(d, (x+30, 255), title, F_SECTION, accent)
         for i, row in enumerate(data[:8]):
             y = 330 + i * 72
@@ -267,10 +282,11 @@ def render_hall(rows):
 
 def render_control(cfg, calendar_count, history_count, audit_count):
     h = 900
-    im = _dark(h, (5, 15, 12, 255))
+    im = _dark(h, (6, 15, 19, 255))
+    im = _glow(im, (-300, 100, 700, 900), GREEN, 120, 28)
     d = ImageDraw.Draw(im, "RGBA")
     _grid(d, h, 54)
-    d.rectangle((55, 35, 1545, 845), outline=GREEN, width=2)
+    d.rounded_rectangle((55, 35, 1545, 845), 30, fill=(8,30,29,125), outline=(180,255,220,75), width=2)
     sharp(d, (85, 65), "FIA // CONTROL CONSOLE", F_TITLE, GREEN)
     sharp(d, (88, 135), "ADMIN OPERATIONS TERMINAL", F_SUB, WHITE)
     cards = [
@@ -281,7 +297,7 @@ def render_control(cfg, calendar_count, history_count, audit_count):
     for i, (label, value) in enumerate(cards):
         x = 88 + (i % 3) * 490
         y = 215 + (i // 3) * 230
-        d.rectangle((x, y, x+450, y+190), outline=(75, 130, 104, 150), width=2)
+        _glass_panel(d, (x, y, x+450, y+190), 20, fill=(10,36,34,135), outline=(180,255,220,55), accent=GREEN, width=1)
         sharp(d, (x+24, y+25), f"> {label}", F_HEAD, MUTED)
         sharp(d, (x+24, y+75), value, F_BIG, GREEN if label != "BALANCING" or cfg["open"] else RED)
     sharp(d, (88, 710), f"> HISTORY {history_count}   > AUDIT EVENTS {audit_count}", F_SMALL, GREEN)
@@ -291,13 +307,15 @@ def render_control(cfg, calendar_count, history_count, audit_count):
 
 def render_audit(rows):
     h = 1220
-    im = _dark(h, (7, 15, 29, 255))
+    im = _dark(h, (7, 13, 27, 255))
+    im = _glow(im, (-260, 160, 650, 1050), BLUE, 110, 34)
+    im = _glow(im, (1000, 100, 1750, 850), TEAL, 120, 18)
     im = _glow(im, (-240, 260, 650, 1100), BLUE, 100, 40)
     d = ImageDraw.Draw(im, "RGBA")
     sharp(d, (82, 55), "SECURITY TRACE", F_TITLE, WHITE)
     sharp(d, (86, 132), "DEVELOPMENT AUDIT / EVENT STREAM", F_SUB, BLUE)
     d.line((84, 188, 1518, 188), fill=BLUE, width=4)
-    d.line((205, 250, 205, 1070), fill=(62,145,255,90), width=3)
+    d.line((205, 250, 205, 1070), fill=(150,210,255,100), width=3)
     for i, row in enumerate(rows[:16]):
         y = 255 + i * 50
         d.ellipse((191, y+8, 219, y+36), fill=BLUE if i < 3 else (62,145,255,90))

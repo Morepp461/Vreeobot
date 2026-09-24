@@ -22,9 +22,9 @@ SECTION_HEADER_H = 70
 COLUMN_HEADER_H = 54
 ROW_H = 50
 
-PANEL = (8, 12, 18, 225)
-PANEL_ALT = (14, 19, 27, 225)
-GRID = (108, 119, 132, 110)
+PANEL = (16, 28, 46, 145)
+PANEL_ALT = (30, 46, 68, 105)
+GRID = (180, 210, 235, 70)
 TEXT = (242, 245, 248, 255)
 MUTED = (170, 180, 191, 255)
 RED = (218, 25, 35, 255)
@@ -122,14 +122,14 @@ def _draw_section(draw, y, title, rows, kind):
         outline=(180, 190, 202, 80),
         width=2,
     )
-    draw.rectangle((x1, y, x1 + 7, y + panel_h), fill=RED)
+    draw.rounded_rectangle((x1+9, y+16, x1+15, y+panel_h-16), 3, fill=RED)
     _sharp_text(draw, (x1 + 30, y + 19), title, FONT_SECTION, TEXT)
     _sharp_text(draw, (x2 - 210, y + 25), "TOTAL UPGRADE", FONT_HEADER, MUTED)
 
     header_y = y + SECTION_HEADER_H
     draw.rectangle(
         (x1 + 1, header_y, x2 - 1, header_y + COLUMN_HEADER_H),
-        fill=(23, 31, 43, 235),
+        fill=(28, 47, 70, 150),
     )
     draw.line(
         (x1 + 1, header_y + COLUMN_HEADER_H, x2 - 1, header_y + COLUMN_HEADER_H),
@@ -221,7 +221,8 @@ def _build_racing_background(height: int) -> Image.Image:
 
     plate = Image.new("RGBA", (WIDTH, height), (0, 0, 0, 0))
     pd = ImageDraw.Draw(plate, "RGBA")
-    pd.rounded_rectangle((58, 24, 1115, 166), 26, fill=(8, 12, 19, 150), outline=(255, 255, 255, 30), width=2)
+    pd.rounded_rectangle((58, 24, 1115, 166), 26, fill=(12, 24, 41, 135), outline=(255, 255, 255, 55), width=2)
+    pd.line((88, 27, 1085, 27), fill=(255,255,255,45), width=2)
     plate = plate.filter(ImageFilter.GaussianBlur(0.4))
     image = Image.alpha_composite(image, plate)
     draw = ImageDraw.Draw(image, "RGBA")
@@ -262,7 +263,7 @@ def render_leaderboard(data: dict) -> io.BytesIO:
     height = TITLE_H + SECTION_GAP + team_h + SECTION_GAP + driver_h + 76
 
     image = _build_racing_background(height)
-    shade = Image.new("RGBA", (WIDTH, height), (4, 7, 11, 95))
+    shade = Image.new("RGBA", (WIDTH, height), (4, 8, 18, 55))
     image = Image.alpha_composite(image, shade)
     draw = ImageDraw.Draw(image, "RGBA")
     _draw_top_accent(draw)
