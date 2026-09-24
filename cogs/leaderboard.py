@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 import discord
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from discord import app_commands
 from discord.ext import commands
 
@@ -40,15 +40,15 @@ def _font(name: str, size: int):
     return ImageFont.load_default()
 
 
-FONT_TITLE = _font("LeagueSpartan-Black.ttf", 58)
-FONT_SUBTITLE = _font("Tektur-Medium.ttf", 24)
-FONT_SECTION = _font("LeagueSpartan-Black.ttf", 31)
-FONT_HEADER = _font("Tektur-Medium.ttf", 21)
-FONT_BODY = _font("Tektur-Medium.ttf", 22)
-FONT_BODY_BOLD = _font("LeagueSpartan-Black.ttf", 23)
-FONT_RANK = _font("LeagueSpartan-Black.ttf", 25)
-FONT_SCORE = _font("LeagueSpartan-Black.ttf", 30)
-FONT_FOOTER = _font("Tektur-Medium.ttf", 17)
+FONT_TITLE = _font("Philosopher-BoldItalic.ttf", 58)
+FONT_SUBTITLE = _font("Philosopher-BoldItalic.ttf", 24)
+FONT_SECTION = _font("Philosopher-BoldItalic.ttf", 31)
+FONT_HEADER = _font("Philosopher-BoldItalic.ttf", 21)
+FONT_BODY = _font("Philosopher-BoldItalic.ttf", 22)
+FONT_BODY_BOLD = _font("Philosopher-BoldItalic.ttf", 23)
+FONT_RANK = _font("Philosopher-BoldItalic.ttf", 25)
+FONT_SCORE = _font("Philosopher-BoldItalic.ttf", 30)
+FONT_FOOTER = _font("Philosopher-BoldItalic.ttf", 17)
 
 
 def _fmt(value):
@@ -170,61 +170,87 @@ def _draw_section(draw, y, title, rows, kind):
 
 
 def _build_racing_background(height: int) -> Image.Image:
-    image = Image.new("RGBA", (WIDTH, height), (7, 10, 15, 255))
-    draw = ImageDraw.Draw(image, "RGBA")
-
+    image = Image.new("RGBA", (WIDTH, height), (4, 6, 10, 255))
+    px = image.load()
     for y in range(height):
         t = y / max(1, height - 1)
-        r = int(13 - 5 * t)
-        g = int(17 - 7 * t)
-        b = int(25 - 8 * t)
-        draw.line((0, y, WIDTH, y), fill=(r, g, b, 255))
+        r = int(12 - 8 * t)
+        g = int(18 - 11 * t)
+        b = int(29 - 16 * t)
+        for x in range(WIDTH):
+            horizon = max(0.0, 1.0 - abs(y - height * 0.22) / (height * 0.5))
+            glow = int(5 * horizon)
+            px[x, y] = (r + glow, g + glow, b + glow, 255)
+
+    lights = Image.new("RGBA", (WIDTH, height), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(lights, "RGBA")
+    ld.ellipse((WIDTH - 760, -180, WIDTH + 100, 620), fill=(218, 25, 35, 45))
+    ld.ellipse((WIDTH - 1050, 80, WIDTH - 80, 850), fill=(42, 88, 145, 25))
+    lights = lights.filter(ImageFilter.GaussianBlur(85))
+    image = Image.alpha_composite(image, lights)
+
+    draw = ImageDraw.Draw(image, "RGBA")
+    for i in range(24):
+        x = 45 + i * 69
+        radius = 2 + i % 3
+        draw.ellipse((x-radius, 184-radius, x+radius, 184+radius), fill=(235, 239, 244, 105))
+        draw.line((x, 190, x-20, 285), fill=(210, 218, 230, 22), width=2)
 
     points = []
-    for i in range(220):
-        t = i / 219 * 6.2
-        x = 1160 + 390 * math.cos(t) + 95 * math.cos(3 * t)
-        y = 470 + 220 * math.sin(t) + 55 * math.sin(2 * t)
-        points.append((x, y))
-    draw.line(points, fill=(190, 198, 210, 75), width=105, joint="curve")
-    draw.line(points, fill=(55, 62, 73, 150), width=66, joint="curve")
-    draw.line(points, fill=(220, 226, 234, 65), width=3, joint="curve")
+    for i in range(260):
+        t = i / 259 * 6.15
+        points.append((1110 + 420 * math.cos(t) + 105 * math.cos(3*t),
+                       520 + 235 * math.sin(t) + 65 * math.sin(2*t)))
+    draw.line(points, fill=(240, 244, 248, 30), width=138, joint="curve")
+    draw.line(points, fill=(12, 16, 22, 250), width=112, joint="curve")
+    draw.line(points, fill=(55, 62, 73, 220), width=82, joint="curve")
+    draw.line(points, fill=(6, 9, 13, 255), width=70, joint="curve")
+    draw.line(points, fill=(225, 229, 235, 110), width=3, joint="curve")
+    edge = points[18:-18:4]
+    draw.line(edge, fill=(218, 25, 35, 125), width=7, joint="curve")
+    draw.line(edge, fill=(244, 190, 58, 70), width=2, joint="curve")
 
-    for i in range(10):
-        x = 20 + i * 175
-        draw.line((x, 0, x - 480, height), fill=(208, 23, 34, 105), width=14)
-    for i in range(6):
-        x = 120 + i * 250
-        draw.line((x, 0, x - 430, height), fill=(239, 180, 48, 65), width=5)
+    for i in range(9):
+        x = 80 + i * 190
+        draw.line((x, 30, x - 520, height), fill=(218, 25, 35, 34), width=24)
+    for i in range(7):
+        x = 180 + i * 245
+        draw.line((x, 70, x - 470, height), fill=(244, 190, 58, 20), width=8)
 
-    cx, cy = 1220, 120
-    draw.rounded_rectangle(
-        (cx - 230, cy - 12, cx + 220, cy + 32),
-        14,
-        fill=(15, 18, 24, 230),
-    )
-    draw.polygon(
-        [
-            (cx - 170, cy - 14),
-            (cx - 70, cy - 62),
-            (cx + 70, cy - 52),
-            (cx + 175, cy - 8),
-            (cx + 235, cy + 2),
-            (cx + 150, cy + 8),
-            (cx - 200, cy + 8),
-        ],
-        fill=(29, 33, 40, 240),
-    )
-    draw.polygon(
-        [(cx - 55, cy - 54), (cx + 55, cy - 50), (cx + 95, cy - 28), (cx - 35, cy - 27)],
-        fill=(190, 18, 28, 190),
-    )
-    for wx in (cx - 150, cx + 135):
-        draw.ellipse((wx - 32, cy + 6, wx + 32, cy + 70), fill=(3, 4, 6, 245))
-        draw.ellipse((wx - 18, cy + 20, wx + 18, cy + 56), fill=(46, 50, 58, 245))
+    plate = Image.new("RGBA", (WIDTH, height), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(plate, "RGBA")
+    pd.rounded_rectangle((58, 24, 1115, 166), 26, fill=(8, 12, 19, 150), outline=(255, 255, 255, 30), width=2)
+    plate = plate.filter(ImageFilter.GaussianBlur(0.4))
+    image = Image.alpha_composite(image, plate)
+    draw = ImageDraw.Draw(image, "RGBA")
 
-    return image
+    cx, cy = 1240, 112
+    shadow = Image.new("RGBA", (WIDTH, height), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow, "RGBA")
+    sd.ellipse((cx-270, cy+18, cx+250, cy+100), fill=(0, 0, 0, 165))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(18))
+    image = Image.alpha_composite(image, shadow)
+    draw = ImageDraw.Draw(image, "RGBA")
+    draw.polygon([(cx-225,cy+10),(cx-120,cy-26),(cx-54,cy-62),(cx+62,cy-56),
+                  (cx+132,cy-22),(cx+238,cy+4),(cx+170,cy+19),(cx-205,cy+22)],
+                 fill=(38,43,51,245), outline=(150,158,169,100))
+    draw.polygon([(cx-70,cy-55),(cx+55,cy-51),(cx+103,cy-27),(cx-35,cy-30)],
+                 fill=(8,11,16,250))
+    draw.polygon([(cx-180,cy+8),(cx-42,cy-2),(cx+160,cy+6),(cx+225,cy+10),
+                  (cx+120,cy+17),(cx-205,cy+17)], fill=(205,24,34,220))
+    draw.line((cx-190,cy+3,cx+195,cy+9), fill=(246,190,58,155), width=3)
+    for wx in (cx-165, cx+145):
+        draw.ellipse((wx-34,cy+8,wx+34,cy+76), fill=(2,3,5,250))
+        draw.ellipse((wx-20,cy+22,wx+20,cy+62), fill=(51,57,66,240))
+        draw.ellipse((wx-10,cy+31,wx+10,cy+51), fill=(10,12,16,255))
 
+    mask = Image.new("L", (WIDTH, height), 0)
+    md = ImageDraw.Draw(mask)
+    md.ellipse((-100, -140, WIDTH+100, height+140), fill=220)
+    mask = mask.filter(ImageFilter.GaussianBlur(85))
+    overlay = Image.new("RGBA", (WIDTH, height), (0,0,0,90))
+    overlay.putalpha(Image.eval(mask, lambda p: 255-p))
+    return Image.alpha_composite(image, overlay)
 
 def render_leaderboard(data: dict) -> io.BytesIO:
     teams = data.get("teams", [])
