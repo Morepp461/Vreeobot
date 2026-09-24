@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from discord import app_commands
 from discord.ext import commands
 
-from sheets import get_leaderboard_data, is_admin_member
+from sheets import get_leaderboard_data
 
 
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
@@ -293,13 +293,6 @@ class Leaderboard(commands.Cog):
         await interaction.response.defer(ephemeral=False)
 
         try:
-            if not is_admin_member(str(interaction.user.id)):
-                await interaction.followup.send(
-                    "Khusus Admin yang bisa menjalankan /leaderboard.",
-                    ephemeral=True,
-                )
-                return
-
             data = get_leaderboard_data()
             if not data["teams"] and not data["drivers"]:
                 await interaction.followup.send("Data Leaderboard kosong.", ephemeral=True)

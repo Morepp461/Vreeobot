@@ -8,6 +8,7 @@ import sheets
 HISTORY_SHEET = "DevelopmentHistory"
 AUDIT_SHEET = "DevelopmentAuditLog"
 ARCHIVE_SHEET = "SeasonArchive"
+HALL_SHEET = "HallOfFame"
 
 HISTORY_HEADER = [
     "Season", "Period", "Timestamp", "Scope", "Target", "Category",
@@ -18,6 +19,9 @@ AUDIT_HEADER = [
 ]
 ARCHIVE_HEADER = [
     "Season", "Archived At", "Type", "Rank", "Team", "Driver", "Total Upgrade",
+]
+HALL_HEADER = [
+    "Season", "Type", "Rank", "Team", "Driver", "Total Upgrade", "Source", "Recorded At",
 ]
 
 
@@ -50,7 +54,6 @@ def record_development_event(
     history = _sheet(HISTORY_SHEET, HISTORY_HEADER)
     audit = _sheet(AUDIT_SHEET, AUDIT_HEADER)
 
-    lookup = {}
     if scope == "driver":
         lookup = {item["name"].strip().casefold(): item["final"] for item in result.get("skills", [])}
     elif category == "PREMIO":
@@ -95,16 +98,9 @@ def get_development_history(target: str, limit: int = 12) -> list[dict]:
         if len(row) < 12 or row[4].strip().casefold() != key:
             continue
         rows.append({
-            "season": row[0],
-            "period": row[1],
-            "timestamp": row[2],
-            "scope": row[3],
-            "target": row[4],
-            "category": row[5],
-            "item": row[6],
-            "amount": row[7],
-            "before": row[8],
-            "after": row[9],
+            "season": row[0], "period": row[1], "timestamp": row[2],
+            "scope": row[3], "target": row[4], "category": row[5],
+            "item": row[6], "amount": row[7], "before": row[8], "after": row[9],
         })
     return rows[-limit:][::-1]
 
@@ -123,6 +119,73 @@ def get_audit_log(limit: int = 16) -> list[dict]:
     return rows[-limit:][::-1]
 
 
+def _append_hall_rows(entries: list[dict], source: str):
+    if not entries:
+        return
+    ws = _sheet(HALL_SHEET, HALL_HEADER)
+    timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+    existing = ws.get_all_values()
+    existing_keys = {
+        (str(r[0]).strip(), str(r[1]).strip().upper(), str(r[2]).strip(),
+         str(r[3]).strip().casefold(), str(r[4]).strip().casefold())
+        for r in existing[1:] if len(r) >= 5
+    }
+    rows = []
+    for e in entries:
+        key = (
+            str(e["season"]), str(e["type"]).upper(), str(e["rank"]),
+            str(e.get("team", "")).strip().casefold(),
+            str(e.get("driver", "")).strip().casefold(),
+        )
+        if key in existing_keys:
+            continue
+        rows.append([
+            str(e["season"]), str(e["type"]).upper(), str(e["rank"]),
+            e.get("team", ""), e.get("driver", ""), str(e["total"]),
+            source, timestamp,
+        ])
+        existing_keys.add(key)
+    if rows:
+        ws.append_rows(rows)
+
+
+def add_hall_of_fame_entry(
+    *,
+    season: int,
+    entry_type: str,
+    rank: int,
+    team: str,
+    driver: str,
+    total: float,
+    actor: str,
+):
+    entry_type = entry_type.strip().upper()
+    if entry_type not in {"TEAM", "DRIVER"}:
+        raise ValueError("Type Hall of Fame harus TEAM atau DRIVER.")
+    if season < 1:
+        raise ValueError("Season harus >= 1.")
+    if rank < 1:
+        raise ValueError("Rank harus >= 1.")
+    if total < 0:
+        raise ValueError("Total Upgrade tidak boleh negatif.")
+    if entry_type == "TEAM" and not team.strip():
+        raise ValueError("Nama Team wajib diisi untuk entry TEAM.")
+    if entry_type == "DRIVER" and (not driver.strip() or not team.strip()):
+        raise ValueError("Team dan Driver wajib diisi untuk entry DRIVER.")
+
+    _append_hall_rows([{
+        "season": season, "type": entry_type, "rank": rank,
+        "team": team.strip(), "driver": driver.strip(), "total": total,
+    }], "MANUAL")
+    audit = _sheet(AUDIT_SHEET, AUDIT_HEADER)
+    audit.append_row([
+        datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S"),
+        "HALL_OF_FAME_INPUT", str(actor), actor, entry_type,
+        team.strip() or driver.strip(),
+        f"Season {season} • Rank {rank} • {total:g}",
+    ])
+
+
 def archive_current_season() -> dict:
     cfg = sheets.get_development_config()
     archive = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
@@ -134,20 +197,33 @@ def archive_current_season() -> dict:
     data = sheets.get_leaderboard_data()
     timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
     rows = []
+    hall_entries = []
 
     for rank, item in enumerate(data.get("teams", []), start=1):
         rows.append([
-            str(cfg["season"]), timestamp, "TEAM", str(rank),
+            season_key, timestamp, "TEAM", str(rank),
             item["team"], "", str(item["total_upgrade"]),
         ])
+        if rank == 1:
+            hall_entries.append({
+                "season": cfg["season"], "type": "TEAM", "rank": 1,
+                "team": item["team"], "driver": "", "total": item["total_upgrade"],
+            })
+
     for rank, item in enumerate(data.get("drivers", []), start=1):
         rows.append([
-            str(cfg["season"]), timestamp, "DRIVER", str(rank),
+            season_key, timestamp, "DRIVER", str(rank),
             item["team"], item["driver"], str(item["total_upgrade"]),
         ])
+        if rank == 1:
+            hall_entries.append({
+                "season": cfg["season"], "type": "DRIVER", "rank": 1,
+                "team": item["team"], "driver": item["driver"], "total": item["total_upgrade"],
+            })
 
     if rows:
         archive.append_rows(rows)
+    _append_hall_rows(hall_entries, "AUTO_ARCHIVE")
     return {
         "season": cfg["season"],
         "teams": len(data.get("teams", [])),
@@ -156,19 +232,22 @@ def archive_current_season() -> dict:
 
 
 def get_hall_of_fame() -> list[dict]:
-    ws = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    ws = _sheet(HALL_SHEET, HALL_HEADER)
     records = ws.get_all_values()
     rows = []
     for row in records[1:]:
-        if len(row) < 7:
+        if len(row) < 6:
             continue
         try:
-            rank = int(float(row[3]))
-            total = float(row[6])
+            season = int(float(row[0]))
+            rank = int(float(row[2]))
+            total = float(row[5])
         except (TypeError, ValueError):
             continue
         rows.append({
-            "season": row[0], "type": row[2], "rank": rank,
-            "team": row[4], "driver": row[5], "total": total,
+            "season": str(season), "type": row[1].strip().upper(), "rank": rank,
+            "team": row[3].strip(), "driver": row[4].strip(), "total": total,
+            "source": row[6].strip() if len(row) > 6 else "",
         })
+    rows.sort(key=lambda r: (int(r["season"]), r["type"], r["rank"]), reverse=True)
     return rows
