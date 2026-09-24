@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -98,37 +99,40 @@ def _glow(im, box, color, blur=80, alpha=45):
     glow = glow.filter(ImageFilter.GaussianBlur(blur))
     return Image.alpha_composite(im, glow)
 
-
+\n\ndef _calendar_bg(height: int, accent=CYAN, second=PURPLE):\n    im = _dark(height, NAVY)\n    glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))\n    gd = ImageDraw.Draw(glow, "RGBA")\n    gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))\n    gd.ellipse((1050, 120, 1860, 930), fill=second[:3] + (42,))\n    glow = glow.filter(ImageFilter.GaussianBlur(100))\n    im = Image.alpha_composite(im, glow)\n    d = ImageDraw.Draw(im, "RGBA")\n    pts = []\n    for i in range(240):\n        t = i / 239 * 6.3\n        pts.append((120 + i*5.6 + 80*math.sin(t), height*0.55 + 160*math.sin(t*1.25)))\n    d.line(pts, fill=(220, 235, 248, 24), width=72, joint="curve")\n    d.line(pts, fill=(3, 7, 15, 210), width=56, joint="curve")\n    d.line(pts, fill=accent[:3] + (80,), width=2, joint="curve")\n    return im\n
 def render_calendar(rounds, current=""):
-    cols, card_w, card_h = 5, 278, 190
-    h = 1270
-    im = _paper(h)
+    cols, card_w, card_h = 5, 278, 202
+    rows = 5
+    h = 270 + rows * (card_h + 18) + 80
+    im = _calendar_bg(h, CYAN, PURPLE)
     d = ImageDraw.Draw(im, "RGBA")
-    d.rectangle((0, 0, W, 126), fill=INK)
-    sharp(d, (78, 28), "VREEOBOT // SEASON 01", F_HEAD, AMBER)
-    sharp(d, (78, 67), "RACE CALENDAR", F_TITLE, WHITE)
-    sharp(d, (1160, 45), "25 ROUNDS", F_SECTION, AMBER)
+    sharp(d, (82, 62), "SEASON RACE CALENDAR", F_TITLE, TEXT)
+    sharp(d, (86, 139), "25-ROUND CHAMPIONSHIP SCHEDULE", F_SUB, CYAN)
+    d.line((82, 184, W-82, 184), fill=GRID, width=2)
+    d.rectangle((82, 184, 330, 188), fill=CYAN)
     rounds = rounds[:25]
     for i in range(25):
-        x = 74 + (i % cols) * (card_w + 18)
-        y = 158 + (i // cols) * (card_h + 18)
-        active = i < len(rounds) and str(rounds[i]["round"]) == str(current)
-        d.rounded_rectangle(
-            (x, y, x+card_w, y+card_h), 12,
-            fill=(255,255,250,245) if i < len(rounds) else (225,227,222,170),
-            outline=RED if active else (31,36,43,100),
-            width=3 if active else 1,
-        )
-        sharp(d, (x+18, y+16), f"R{i+1:02d}", F_HEAD, RED if active else INK)
-        if i < len(rounds):
-            r = rounds[i]
-            sharp(d, (x+18, y+55), fit(d, r["circuit"], F_BODY_B, card_w-36), F_BODY_B, INK)
-            sharp(d, (x+18, y+108), "GRAND PRIX", F_TINY, (82,88,94,255))
-            sharp(d, (x+18, y+133), "CURRENT" if active else "SCHEDULED", F_SMALL, RED if active else (85,92,100,255))
-        else:
-            sharp(d, (x+18, y+62), "TBA", F_BIG, (130,136,140,180))
-    d.rectangle((0, h-62, W, h), fill=INK)
-    sharp(d, (74, h-43), "RACE OPERATIONS  /  OFFICIAL SEASON SCHEDULE", F_TINY, WHITE)
+        x = 82 + (i % cols) * (card_w + 18)
+        y = 218 + (i // cols) * (card_h + 18)
+        if i >= len(rounds):
+            d.rounded_rectangle((x, y, x+card_w, y+card_h), 18, fill=(8,14,27,130), outline=(70,88,115,35), width=1)
+            sharp(d, (x+22, y+24), "—", F_BIG, (75,92,115,150))
+            continue
+        r = rounds[i]
+        active = str(r["round"]) == str(current)
+        fill = (18, 37, 54, 245) if active else (12, 20, 37, 232)
+        outline = CYAN if active else GRID
+        d.rounded_rectangle((x, y, x+card_w, y+card_h), 18, fill=fill, outline=outline, width=2)
+        try:
+            round_no = int(float(r["round"]))
+            round_text = f"ROUND {round_no:02d}"
+        except (TypeError, ValueError):
+            round_text = f"ROUND {str(r['round']).strip()[:4]}"
+        sharp(d, (x+20, y+18), round_text, F_HEAD, CYAN if active else MUTED)
+        sharp(d, (x+20, y+60), fit(d, r["circuit"], F_BODY_B, card_w-40), F_BODY_B, TEXT)
+        sharp(d, (x+20, y+108), "GRAND PRIX", F_TINY, MUTED)
+        sharp(d, (x+20, y+138), "CURRENT ROUND" if active else "CHAMPIONSHIP", F_SMALL, PINK if active else (112,130,153,255))
+    sharp(d, (82, h-44), "VREEOBOT  •  RACE OPERATIONS  •  SEASON CALENDAR", F_TINY, MUTED)
     return save(im)
 
 
