@@ -61,9 +61,9 @@ def fit(d, text, f, width):
     return (text.rstrip() + "…") if text else "…"
 
 
-def save(im):
+def save(im, optimize=True):
     out = io.BytesIO()
-    im.convert("RGB").save(out, "PNG", optimize=True)
+    im.convert("RGB").save(out, "PNG", optimize=optimize)
     out.seek(0)
     return out
 
@@ -103,8 +103,14 @@ def _glow(im, box, color, blur=80, alpha=45):
 
 
 @lru_cache(maxsize=2)
+@lru_cache(maxsize=2)
 def _calendar_bg(height: int, accent=TEAL, second=PURPLE):
-    im = _dark(height, (7, 12, 25, 255))
+    gradient = Image.new("RGBA", (1, height), (0, 0, 0, 0))
+    gd0 = ImageDraw.Draw(gradient, "RGBA")
+    for y in range(height):
+        t = y / max(1, height - 1)
+        gd0.point((0, y), fill=(7 + int(8 * t), 12 + int(8 * t), 25 + int(13 * t), 255))
+    im = gradient.resize((W, height), Image.Resampling.BILINEAR)
     glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow, "RGBA")
     gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))
