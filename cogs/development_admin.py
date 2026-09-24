@@ -67,6 +67,34 @@ class DevelopmentAdmin(commands.Cog):
             ephemeral=True,
         )
 
+    @app_commands.command(name="development-cap", description="Admin: ubah Development Cap season aktif.")
+    @app_commands.describe(team_cap="Cap Team Development", driver_cap="Cap Driver Development")
+    async def development_cap(
+        self,
+        interaction: discord.Interaction,
+        team_cap: app_commands.Range[int, 1, 1000],
+        driver_cap: app_commands.Range[int, 1, 1000],
+    ):
+        if not await self._require_admin(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        cfg = await asyncio.to_thread(sheets.get_development_config)
+        if cfg["open"]:
+            await interaction.followup.send(
+                "Tutup Development/Balance dulu sebelum mengubah cap season.",
+                ephemeral=True,
+            )
+            return
+        await asyncio.to_thread(
+            sheets.set_development_config,
+            team_cap=int(team_cap),
+            driver_cap=int(driver_cap),
+        )
+        await interaction.followup.send(
+            f"Cap season **{cfg['season']}** diubah: Team **{team_cap}**, Driver **{driver_cap}**. ✅",
+            ephemeral=True,
+        )
+
     @app_commands.command(name="development-status", description="Admin: lihat status season, balancing, dan cap.")
     async def development_status(self, interaction: discord.Interaction):
         if not await self._require_admin(interaction):
