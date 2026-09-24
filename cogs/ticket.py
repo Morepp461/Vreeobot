@@ -222,7 +222,15 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
     amount = discord.ui.TextInput(label="Jumlah Dev Point", placeholder="Minimal 10", required=True, max_length=4)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=False)
+        # Lock the UI immediately so repeated clicks cannot submit the same draft
+        # while the spreadsheet operation is still running.
+        self.submitting = True
+        for child in self.children:
+            child.disabled = True
+        button.disabled = True
+        button.label = "⏳ Memproses..."
+        await interaction.response.edit_message(view=self)
+
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=False)
@@ -491,6 +499,7 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
         self.data = data
         self.owner_id = int(owner_id)
         self.pending: list[tuple[str, int]] = []
+        self.submitting = False
         self.items = data["skills"] if scope == "driver" else (
             data["parts"] if category == "PREMIO" else data["zwei_parts"]
         )
