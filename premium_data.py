@@ -172,3 +172,61 @@ def get_hall_of_fame() -> list[dict]:
             "team": row[4], "driver": row[5], "total": total,
         })
     return rows
+
+
+def add_hall_of_fame_record(
+    *,
+    season: int,
+    record_type: str,
+    rank: int,
+    team: str,
+    driver: str = "",
+    total: float = 0,
+) -> dict:
+    """Manually add one Hall of Fame record. Intended for Admin/FIA input."""
+    record_type = record_type.strip().upper()
+    if record_type not in {"TEAM", "DRIVER"}:
+        raise ValueError("Type Hall of Fame harus TEAM atau DRIVER.")
+    if season < 1:
+        raise ValueError("Season harus minimal 1.")
+    if rank < 1:
+        raise ValueError("Rank harus minimal 1.")
+    if not team.strip():
+        raise ValueError("Nama Team wajib diisi.")
+    if record_type == "DRIVER" and not driver.strip():
+        raise ValueError("Nama Driver wajib diisi untuk record DRIVER.")
+    if total < 0:
+        raise ValueError("Total Upgrade tidak boleh negatif.")
+
+    archive = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    existing = archive.get_all_values()
+    for row in existing[1:]:
+        if len(row) < 7:
+            continue
+        if (
+            row[0].strip() == str(season)
+            and row[2].strip().upper() == record_type
+            and row[3].strip() == str(rank)
+        ):
+            raise ValueError(
+                f"Record {record_type} Season {season} Rank {rank} sudah ada."
+            )
+
+    timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+    archive.append_row([
+        str(season),
+        timestamp,
+        record_type,
+        str(rank),
+        team.strip(),
+        driver.strip() if record_type == "DRIVER" else "",
+        str(float(total)).rstrip("0").rstrip(".") if "." in str(float(total)) else str(int(total)),
+    ])
+    return {
+        "season": season,
+        "type": record_type,
+        "rank": rank,
+        "team": team.strip(),
+        "driver": driver.strip() if record_type == "DRIVER" else "",
+        "total": float(total),
+    }
