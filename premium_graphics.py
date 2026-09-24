@@ -237,7 +237,7 @@ def _render_team_profile_section(member, dev, items, section, accent, variant):
     # Team profile sengaja dipisah menjadi PREMIO dan ZWEI supaya 16+16
     # telemetry tidak dipaksa masuk satu canvas. Keduanya tetap liquid-glass,
     # tetapi punya visual identity berbeda.
-    h = 1040
+    h = 1080
     base = (7, 12, 23, 255) if variant == "premio" else (10, 9, 24, 255)
     im = _dark(h, base)
     im = _glow(im, (-220, 180, 650, 980), accent, 110, 32)
@@ -281,7 +281,7 @@ def _render_team_profile_section(member, dev, items, section, accent, variant):
         sharp(d, (1380, y-2), f"{item['final']:g}", F_SMALL, accent)
 
     footer = "PREMIO / PRIMARY PACKAGE" if variant == "premio" else "ZWEI / SECONDARY PACKAGE • ALL 16 CAR PARTS"
-    sharp(d, (78, 990), footer, F_TINY, MUTED)
+    sharp(d, (78, 1035), footer, F_TINY, MUTED)
     return save(im)
 
 
