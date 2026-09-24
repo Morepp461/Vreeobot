@@ -85,11 +85,15 @@ class DevelopmentAdmin(commands.Cog):
                 ephemeral=True,
             )
             return
-        await asyncio.to_thread(
-            sheets.set_development_config,
-            team_cap=int(team_cap),
-            driver_cap=int(driver_cap),
-        )
+        try:
+            await asyncio.to_thread(
+                sheets.set_development_config,
+                team_cap=int(team_cap),
+                driver_cap=int(driver_cap),
+            )
+        except ValueError as e:
+            await interaction.followup.send(str(e), ephemeral=True)
+            return
         await interaction.followup.send(
             f"Cap season **{cfg['season']}** diubah: Team **{team_cap}**, Driver **{driver_cap}**. ✅",
             ephemeral=True,
