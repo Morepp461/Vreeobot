@@ -907,12 +907,13 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             col_letter = chr(ord("A") + period_col - 1)
             updates.append({"range": f"{col_letter}{row_idx}", "values": [[current + amount]]})
 
-        # Satu batch write: kalau salah satu range gagal, request tidak diterapkan parsial.
-        sh = get_development_spreadsheet()
-        sh.values_batch_update({
-            "valueInputOption": "USER_ENTERED",
-            "data": updates,
-        })
+        # Tulis ke worksheet yang tepat. Spreadsheet.values_batch_update() menerima
+        # range level-spreadsheet, sedangkan range di sini sengaja relatif ke worksheet.
+        # Satu batch write menjaga seluruh draft tetap satu operasi.
+        ws.batch_update(
+            updates,
+            value_input_option="USER_ENTERED",
+        )
         return read_driver_development(sheet_name) if scope == "driver" else read_team_development(sheet_name)
 
 
