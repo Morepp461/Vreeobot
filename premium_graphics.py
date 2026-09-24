@@ -99,7 +99,9 @@ def _glow(im, box, color, blur=80, alpha=45):
     glow = glow.filter(ImageFilter.GaussianBlur(blur))
     return Image.alpha_composite(im, glow)
 
-\n\ndef _calendar_bg(height: int, accent=CYAN, second=PURPLE):\n    im = _dark(height, (7, 12, 25, 255))\n    glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))\n    gd = ImageDraw.Draw(glow, "RGBA")\n    gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))\n    gd.ellipse((1050, 120, 1860, 930), fill=second[:3] + (42,))\n    glow = glow.filter(ImageFilter.GaussianBlur(100))\n    im = Image.alpha_composite(im, glow)\n    d = ImageDraw.Draw(im, "RGBA")\n    pts = []\n    for i in range(240):\n        t = i / 239 * 6.3\n        pts.append((120 + i*5.6 + 80*math.sin(t), height*0.55 + 160*math.sin(t*1.25)))\n    d.line(pts, fill=(220, 235, 248, 24), width=72, joint="curve")\n    d.line(pts, fill=(3, 7, 15, 210), width=56, joint="curve")\n    d.line(pts, fill=accent[:3] + (80,), width=2, joint="curve")\n    return im\n
+
+
+def _calendar_bg(height: int, accent=TEAL, second=PURPLE):\n    im = _dark(height, (7, 12, 25, 255))\n    glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))\n    gd = ImageDraw.Draw(glow, "RGBA")\n    gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))\n    gd.ellipse((1050, 120, 1860, 930), fill=second[:3] + (42,))\n    glow = glow.filter(ImageFilter.GaussianBlur(100))\n    im = Image.alpha_composite(im, glow)\n    d = ImageDraw.Draw(im, "RGBA")\n    pts = []\n    for i in range(240):\n        t = i / 239 * 6.3\n        pts.append((120 + i*5.6 + 80*math.sin(t), height*0.55 + 160*math.sin(t*1.25)))\n    d.line(pts, fill=(220, 235, 248, 24), width=72, joint="curve")\n    d.line(pts, fill=(3, 7, 15, 210), width=56, joint="curve")\n    d.line(pts, fill=accent[:3] + (80,), width=2, joint="curve")\n    return im\n
 def render_calendar(rounds, current=""):
     cols, card_w, card_h = 5, 278, 202
     rows = 5
@@ -167,14 +169,14 @@ def render_race_center(current, nxt):
                 round_text = f"ROUND {round_no:02d}"
             except (TypeError, ValueError):
                 round_text = f"ROUND {item['round']}"
-            sharp(d, (x+28, 330), round_text, F_BIG, RED if i == 0 else INK)
-            sharp(d, (x+28, 405), fit(d, item["circuit"], F_TITLE, 610), F_TITLE, INK)
+            sharp(d, (x+28, 330), round_text, F_BIG, RED if i == 0 else (28,35,48,255))
+            sharp(d, (x+28, 405), fit(d, item["circuit"], F_TITLE, 610), F_TITLE, (28,35,48,255))
             d.line((x+28, 505, x+650, 505), fill=(30,35,42,80), width=2)
-            sharp(d, (x+28, 545), "SESSION", F_TINY, (90,96,103,255))
-            sharp(d, (x+28, 580), "ON THE GRID" if i == 0 else "UP NEXT", F_BODY_B, RED if i == 0 else INK)
+            sharp(d, (x+28, 545), "SESSION", F_TINY, (75,85,100,255))
+            sharp(d, (x+28, 580), "ON THE GRID" if i == 0 else "UP NEXT", F_BODY_B, RED if i == 0 else (28,35,48,255))
         else:
             sharp(d, (x+28, 360), "NO DATA", F_BIG, (110,116,120,255))
-            sharp(d, (x+28, 430), "Set the season calendar first.", F_BODY, (90,96,103,255))
+            sharp(d, (x+28, 430), "Set the season calendar first.", F_BODY, (75,85,100,255))
     sharp(d, (78, 795), "TIMING TOWER  /  CHAMPIONSHIP OPERATIONS", F_TINY, INK)
     return save(im)
 
@@ -225,7 +227,7 @@ def render_history(target, rows):
     d.rounded_rectangle((55, 25, W-55, 145), 26, fill=(20,28,43,175), outline=(255,255,255,65), width=2)
     sharp(d, (80, 32), "DEVELOPMENT LEDGER", F_TITLE, WHITE)
     sharp(d, (1210, 45), "HISTORY", F_HEAD, AMBER)
-    sharp(d, (82, 168), fit(d, target.upper(), F_SUB, 900), F_SUB, RED)
+    sharp(d, (82, 168), fit(d, target.upper(), F_SUB, 900), F_SUB, PINK)
     d.line((82, 214, 1518, 214), fill=RED, width=4)
     for x, label in [(84, "SEASON"), (230, "PERIOD"), (390, "ITEM"), (1010, "CHANGE"), (1210, "VALUE")]:
         sharp(d, (x, 245), label, F_HEAD, INK)
