@@ -222,16 +222,16 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
     amount = discord.ui.TextInput(label="Jumlah Dev Point", placeholder="Minimal 10", required=True, max_length=4)
 
     async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
             return
         try:
             amount = int(str(self.amount.value).strip())
         except ValueError:
-            await interaction.response.send_message("Jumlah Dev Point harus angka bulat. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Jumlah Dev Point harus angka bulat. Input ulang.", ephemeral=True)
             return
-        await interaction.response.defer(ephemeral=True)
         try:
             data = await asyncio.to_thread(sheets.add_development_points, context["target"], context["scope"], amount)
         except ValueError as e:
@@ -266,18 +266,18 @@ class DevelopmentUpgradeModal(discord.ui.Modal):
         self.add_item(self.points)
 
     async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context or context["scope"] != self.scope:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
             return
         try:
             values = [int(p.strip()) for p in str(self.points.value).split(",") if p.strip()]
             if len(values) != len(self.names):
                 raise ValueError("Jumlah point harus sama dengan jumlah item yang dipilih.")
         except ValueError as e:
-            await interaction.response.send_message(f"{e} Input ulang.", ephemeral=True)
+            await interaction.followup.send(f"{e} Input ulang.", ephemeral=True)
             return
-        await interaction.response.defer(ephemeral=True)
         try:
             data = await asyncio.to_thread(
                 sheets.apply_development_upgrades,
@@ -302,17 +302,11 @@ class DevelopmentUpgradeSelect(discord.ui.Select):
         super().__init__(placeholder="Pilih satu atau beberapa item...", min_values=1, max_values=len(options), options=options)
 
     async def callback(self, interaction: discord.Interaction):
-        context = await _dev_context(interaction)
-        if not context or context["scope"] != self.scope:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
-            return
-        items = context["development"]["skills"] if self.scope == "driver" else (
-            context["development"]["parts"] if self.category == "PREMIO" else context["development"]["zwei_parts"]
-        )
-        allowed = {i["name"].strip().casefold(): i["name"] for i in items}
-        names = [allowed.get(v.strip().casefold()) for v in self.values]
-        if any(n is None for n in names):
-            await interaction.response.send_message("Ada item yang sudah tidak valid. Input ulang.", ephemeral=True)
+        # The select options are generated from the latest screened data, while the modal
+        # re-reads the sheet and revalidates everything before writing.
+        names = list(self.values)
+        if not names:
+            await interaction.response.send_message("Pilih minimal satu item. Input ulang.", ephemeral=True)
             return
         await interaction.response.send_modal(DevelopmentUpgradeModal(self.scope, self.category, names))
 
@@ -332,19 +326,19 @@ class DevelopmentTicketView(discord.ui.View):
 
     @discord.ui.button(label="Request Dev Point", style=discord.ButtonStyle.primary, custom_id="devticket:dp")
     async def request_dp(self, interaction, button):
-        if await _dev_context(interaction):
-            await interaction.response.send_modal(DevelopmentPointModal())
+        await interaction.response.send_modal(DevelopmentPointModal())
 
     @discord.ui.button(label="PREMIO", style=discord.ButtonStyle.secondary, custom_id="devticket:premio")
     async def premio(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
             return
         if context["scope"] != "team":
-            await interaction.response.send_message("PREMIO hanya untuk Team Development.", ephemeral=True)
+            await interaction.followup.send("PREMIO hanya untuk Team Development.", ephemeral=True)
             return
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Pilih car part yang mau di-upgrade:",
             view=DevelopmentUpgradeChoiceView("team", "PREMIO", context["development"]),
             ephemeral=True,
@@ -352,14 +346,15 @@ class DevelopmentTicketView(discord.ui.View):
 
     @discord.ui.button(label="ZWEI", style=discord.ButtonStyle.secondary, custom_id="devticket:zwei")
     async def zwei(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
             return
         if context["scope"] != "team":
-            await interaction.response.send_message("ZWEI hanya untuk Team Development.", ephemeral=True)
+            await interaction.followup.send("ZWEI hanya untuk Team Development.", ephemeral=True)
             return
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Pilih car part ZWEI yang mau di-upgrade:",
             view=DevelopmentUpgradeChoiceView("team", "ZWEI", context["development"]),
             ephemeral=True,
@@ -367,14 +362,15 @@ class DevelopmentTicketView(discord.ui.View):
 
     @discord.ui.button(label="Driver Skills", style=discord.ButtonStyle.secondary, custom_id="devticket:driver")
     async def driver(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
             return
         if context["scope"] != "driver":
-            await interaction.response.send_message("Pilihan ini hanya untuk Driver Development.", ephemeral=True)
+            await interaction.followup.send("Pilihan ini hanya untuk Driver Development.", ephemeral=True)
             return
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Pilih driver skill yang mau di-upgrade:",
             view=DevelopmentUpgradeChoiceView("driver", None, context["development"]),
             ephemeral=True,
