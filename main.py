@@ -22,6 +22,7 @@ INITIAL_EXTENSIONS = [
     "cogs.ticket",
     "cogs.development",
     "cogs.leaderboard",
+    "cogs.premium_center",
     "cogs.development_admin",
     "cogs.tutup",
 ]
