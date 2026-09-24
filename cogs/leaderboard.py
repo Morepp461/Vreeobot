@@ -44,11 +44,8 @@ def _standings_lines(rows: list[dict], kind: str) -> list[str]:
 def _build_team_embed(rows: list[dict]) -> discord.Embed:
     embed = discord.Embed(
         title="🏆  DEVELOPMENT CHAMPIONSHIP",
-        description="### 🏁 TEAM STANDINGS
-
-"
-        + ("
-".join(_standings_lines(rows, "team")) or "_Belum ada data team._"),
+        description="### 🏁 TEAM STANDINGS\\n\\n"
+        + ("\\n".join(_standings_lines(rows, "team")) or "_Belum ada data team._"),
         color=discord.Color.gold(),
     )
     embed.set_footer(text=f"{len(rows)} team • Total Upgrade")
@@ -58,8 +55,7 @@ def _build_team_embed(rows: list[dict]) -> discord.Embed:
 def _build_driver_embed(rows: list[dict]) -> discord.Embed:
     embed = discord.Embed(
         title="🏎️  DRIVER STANDINGS",
-        description="
-".join(_standings_lines(rows, "driver"))
+        description="\\n".join(_standings_lines(rows, "driver"))
         or "_Belum ada data driver._",
         color=discord.Color.dark_grey(),
     )
