@@ -7,7 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
-from premium_data import get_audit_log, get_development_history, get_hall_of_fame
+from premium_data import get_audit_log, get_development_history, get_hall_of_fame, get_history_count
 from premium_graphics import (
     render_audit, render_control, render_hall, render_history,
     render_profile, render_race_center,
@@ -80,9 +80,9 @@ class PremiumCenter(commands.GroupCog, name="race"):
         await interaction.response.defer(ephemeral=True)
         cfg = await asyncio.to_thread(sheets.get_development_config)
         rounds = await asyncio.to_thread(sheets.get_calendar, str(interaction.guild_id))
-        history = await asyncio.to_thread(get_development_history, "__CONTROL_UNUSED__")
+        history_count = await asyncio.to_thread(get_history_count)
         audit = await asyncio.to_thread(get_audit_log)
-        image = await asyncio.to_thread(render_control, cfg, len(rounds), len(history), len(audit))
+        image = await asyncio.to_thread(render_control, cfg, len(rounds), history_count, len(audit))
         await interaction.followup.send(file=discord.File(image, filename="fia-control-center.png"), ephemeral=True)
 
     @app_commands.command(name="audit", description="Admin: tampilkan Development Audit Log.")
