@@ -242,7 +242,7 @@ def render_profile(member, dev, leaderboard=None):
     ]
     for i, (label, value) in enumerate(stats):
         x = 78 + i * 485
-        _glass_panel(d, (x, 250, x+450, 390), 22, fill=(18,32,51,145), outline=(255,255,255,65), accent=accent, width=1)
+        d.rounded_rectangle((x, 250, x+450, 390), 22, fill=(18,32,51,255), outline=(255,255,255,70), width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
         sharp(d, (x+24, 305), value, F_PROFILE_STAT, accent if i != 1 else WHITE)
     items = dev.get("skills", [])
@@ -294,11 +294,8 @@ def _render_team_profile_section(member, dev, items, section, accent, variant):
 
     for i, item in enumerate(items[:16]):
         y = 505 + i * 31
-        _glass_panel(
-            d, (82, y-8, 1518, y+28), 10,
-            fill=(18,32,51,105) if variant == "premio" else (27,22,50,110),
-            outline=(255,255,255,34), accent=None, width=1,
-        )
+        row_fill = (18,32,51,255) if variant == "premio" else (27,22,50,255)
+        d.rounded_rectangle((82, y-8, 1518, y+28), 10, fill=row_fill, outline=(255,255,255,55), width=1)
         sharp(d, (100, y), fit(d, item["name"], F_SMALL, 520), F_PROFILE_VALUE, WHITE)
         sharp(d, (690, y), f"{item['initial']:g}", F_PROFILE_VALUE, MUTED)
         d.rectangle((775, y+8, 1345, y+17), fill=(37,44,53,220))
