@@ -1,27 +1,33 @@
 from __future__ import annotations
 
 import io
-import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FONT_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
 W = 1600
-TEXT = (241, 245, 249, 255)
-MUTED = (154, 169, 185, 255)
-CYAN = (73, 224, 214, 255)
-VIOLET = (151, 112, 255, 255)
-PINK = (244, 92, 169, 255)
-NAVY = (7, 12, 25, 255)
-PANEL = (12, 20, 37, 232)
-PANEL2 = (18, 28, 48, 236)
-LINE = (116, 139, 168, 85)
+TEXT = (242, 245, 248, 255)
+MUTED = (165, 174, 184, 255)
+WHITE = (250, 250, 248, 255)
+INK = (19, 22, 28, 255)
+RED = (214, 43, 55, 255)
+AMBER = (245, 174, 66, 255)
+BLUE = (62, 145, 255, 255)
+TEAL = (53, 204, 178, 255)
+PURPLE = (143, 105, 255, 255)
+PINK = (239, 87, 145, 255)
+GREEN = (112, 221, 133, 255)
+GRID = (120, 130, 142, 70)
 STROKE = 1
 
 
 def font(size: int, bold: bool = False):
-    names = ["LeagueSpartan-Black.ttf", "BigShoulders-Bold.ttf", "Magz.otf"] if bold else ["BigShoulders-Bold.ttf", "Magz.otf", "LeagueSpartan-Black.ttf"]
+    names = (
+        ["LeagueSpartan-Black.ttf", "BigShoulders-Bold.ttf", "Magz.otf"]
+        if bold
+        else ["BigShoulders-Bold.ttf", "Magz.otf", "LeagueSpartan-Black.ttf"]
+    )
     for name in names:
         path = FONT_DIR / name
         if path.exists():
@@ -30,68 +36,27 @@ def font(size: int, bold: bool = False):
 
 
 F_TITLE = font(58, True)
-F_SUB = font(23, True)
-F_SECTION = font(29, True)
-F_HEAD = font(20, True)
-F_BODY = font(23)
+F_SUB = font(22, True)
+F_SECTION = font(30, True)
+F_HEAD = font(19, True)
+F_BODY = font(22)
 F_BODY_B = font(24, True)
 F_SMALL = font(17)
-F_BIG = font(40, True)
-F_TINY = font(15, True)
+F_BIG = font(43, True)
+F_TINY = font(14, True)
 
 
-def sharp(draw, xy, text, f, fill=TEXT):
-    draw.text(xy, str(text), font=f, fill=fill, stroke_width=STROKE, stroke_fill=fill)
+def sharp(d, xy, text, f, fill=TEXT):
+    d.text(xy, str(text), font=f, fill=fill, stroke_width=STROKE, stroke_fill=fill)
 
 
-def fit(draw, text, f, width):
+def fit(d, text, f, width):
     text = str(text)
-    if draw.textbbox((0, 0), text, font=f)[2] <= width:
+    if d.textbbox((0, 0), text, font=f)[2] <= width:
         return text
-    while text and draw.textbbox((0, 0), text + "…", font=f)[2] > width:
+    while text and d.textbbox((0, 0), text + "…", font=f)[2] > width:
         text = text[:-1]
     return (text.rstrip() + "…") if text else "…"
-
-
-def bg(height: int, accent=CYAN, second=VIOLET):
-    im = Image.new("RGBA", (W, height), NAVY)
-    d = ImageDraw.Draw(im, "RGBA")
-    for y in range(height):
-        t = y / max(1, height - 1)
-        d.line((0, y, W, y), fill=(6 + int(5*t), 11 + int(8*t), 24 + int(12*t), 255))
-    glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow, "RGBA")
-    gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))
-    gd.ellipse((1050, 120, 1860, 930), fill=second[:3] + (42,))
-    gd.ellipse((420, height-360, 1250, height+300), fill=PINK[:3] + (18,))
-    glow = glow.filter(ImageFilter.GaussianBlur(100))
-    im = Image.alpha_composite(im, glow)
-    d = ImageDraw.Draw(im, "RGBA")
-
-    # abstract racing ribbon
-    pts = []
-    for i in range(240):
-        t = i / 239 * 6.3
-        pts.append((120 + i*5.6 + 80*math.sin(t), height*0.55 + 160*math.sin(t*1.25)))
-    d.line(pts, fill=(220, 235, 248, 24), width=72, joint="curve")
-    d.line(pts, fill=(3, 7, 15, 210), width=56, joint="curve")
-    d.line(pts, fill=accent[:3] + (80,), width=2, joint="curve")
-
-    for i in range(10):
-        x = i * 190 - 250
-        d.line((x, 0, x-420, height), fill=second[:3] + (16,), width=9)
-
-    overlay = Image.new("RGBA", (W, height), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay, "RGBA")
-    od.rounded_rectangle((54, 30, W-54, height-34), 30, fill=(3, 7, 16, 88), outline=(255,255,255,22), width=2)
-    return Image.alpha_composite(im, overlay)
-
-
-def header(draw, title, subtitle, accent=CYAN):
-    sharp(draw, (82, 62), title, F_TITLE, TEXT)
-    sharp(draw, (86, 139), subtitle, F_SUB, accent)
-    draw.line((82, 184, W-82, 184), fill=LINE, width=2)
-    draw.rectangle((82, 184, 330, 188), fill=accent)
 
 
 def save(im):
@@ -101,180 +66,243 @@ def save(im):
     return out
 
 
-def round_label(value) -> str:
-    try:
-        return f"{int(float(value)):02d}"
-    except (TypeError, ValueError):
-        return str(value).strip()[:4] or "—"
+def _grid(d, height, cell=70, fill=GRID):
+    for x in range(0, W, cell):
+        d.line((x, 0, x, height), fill=fill, width=1)
+    for y in range(0, height, cell):
+        d.line((0, y, W, y), fill=fill, width=1)
+
+
+def _paper(height, top=(238, 239, 234, 255)):
+    im = Image.new("RGBA", (W, height), top)
+    d = ImageDraw.Draw(im, "RGBA")
+    _grid(d, height, 88)
+    for x in range(-200, W + 300, 260):
+        d.line((x, 0, x - 260, height), fill=(255, 255, 255, 35), width=30)
+    return im
+
+
+def _dark(height, base=(10, 14, 20, 255)):
+    im = Image.new("RGBA", (W, height), base)
+    d = ImageDraw.Draw(im, "RGBA")
+    for y in range(height):
+        t = y / max(1, height - 1)
+        d.line((0, y, W, y), fill=(10 + int(8*t), 14 + int(8*t), 20 + int(13*t), 255))
+    return im
+
+
+def _glow(im, box, color, blur=80, alpha=45):
+    glow = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    g = ImageDraw.Draw(glow, "RGBA")
+    g.ellipse(box, fill=color[:3] + (alpha,))
+    glow = glow.filter(ImageFilter.GaussianBlur(blur))
+    return Image.alpha_composite(im, glow)
 
 
 def render_calendar(rounds, current=""):
-    cols, card_w, card_h = 5, 278, 202
-    rows = 5
-    h = 270 + rows * (card_h + 18) + 80
-    im = bg(h, CYAN, VIOLET)
+    cols, card_w, card_h = 5, 278, 190
+    h = 1270
+    im = _paper(h)
     d = ImageDraw.Draw(im, "RGBA")
-    header(d, "SEASON RACE CALENDAR", "25-ROUND CHAMPIONSHIP SCHEDULE", CYAN)
+    d.rectangle((0, 0, W, 126), fill=INK)
+    sharp(d, (78, 28), "VREEOBOT // SEASON 01", F_HEAD, AMBER)
+    sharp(d, (78, 67), "RACE CALENDAR", F_TITLE, WHITE)
+    sharp(d, (1160, 45), "25 ROUNDS", F_SECTION, AMBER)
     rounds = rounds[:25]
     for i in range(25):
-        x = 82 + (i % cols) * (card_w + 18)
-        y = 218 + (i // cols) * (card_h + 18)
-        if i >= len(rounds):
-            d.rounded_rectangle((x,y,x+card_w,y+card_h), 18, fill=(8,14,27,130), outline=(70,88,115,35), width=1)
-            sharp(d,(x+22,y+24),"—",F_BIG,(75,92,115,150))
-            continue
-        r = rounds[i]
-        active = str(r["round"]) == str(current)
-        fill = (18, 37, 54, 245) if active else PANEL
-        outline = CYAN if active else LINE
-        d.rounded_rectangle((x,y,x+card_w,y+card_h),18,fill=fill,outline=outline,width=2)
-        sharp(d,(x+20,y+18),f"ROUND {int(float(r['round'])):02d}",F_HEAD,CYAN if active else MUTED)
-        sharp(d,(x+20,y+60),fit(d,r["circuit"],F_BODY_B,card_w-40),F_BODY_B,TEXT)
-        sharp(d,(x+20,y+108),"GRAND PRIX",F_TINY,MUTED)
-        if active:
-            sharp(d,(x+20,y+138),"CURRENT ROUND",F_SMALL,PINK)
+        x = 74 + (i % cols) * (card_w + 18)
+        y = 158 + (i // cols) * (card_h + 18)
+        active = i < len(rounds) and str(rounds[i]["round"]) == str(current)
+        d.rounded_rectangle(
+            (x, y, x+card_w, y+card_h), 12,
+            fill=(255,255,250,245) if i < len(rounds) else (225,227,222,170),
+            outline=RED if active else (31,36,43,100),
+            width=3 if active else 1,
+        )
+        sharp(d, (x+18, y+16), f"R{i+1:02d}", F_HEAD, RED if active else INK)
+        if i < len(rounds):
+            r = rounds[i]
+            sharp(d, (x+18, y+55), fit(d, r["circuit"], F_BODY_B, card_w-36), F_BODY_B, INK)
+            sharp(d, (x+18, y+108), "GRAND PRIX", F_TINY, (82,88,94,255))
+            sharp(d, (x+18, y+133), "CURRENT" if active else "SCHEDULED", F_SMALL, RED if active else (85,92,100,255))
         else:
-            sharp(d,(x+20,y+138),"CHAMPIONSHIP",F_SMALL,(112,130,153,255))
-    sharp(d,(82,h-44),"VREEOBOT  •  RACE OPERATIONS  •  SEASON CALENDAR",F_TINY,MUTED)
+            sharp(d, (x+18, y+62), "TBA", F_BIG, (130,136,140,180))
+    d.rectangle((0, h-62, W, h), fill=INK)
+    sharp(d, (74, h-43), "RACE OPERATIONS  /  OFFICIAL SEASON SCHEDULE", F_TINY, WHITE)
     return save(im)
 
 
 def render_race_center(current, nxt):
-    h=930
-    im=bg(h,PINK,CYAN)
-    d=ImageDraw.Draw(im,"RGBA")
-    header(d,"RACE WEEKEND CENTER","LIVE CHAMPIONSHIP OPERATIONS",PINK)
-    cards=[("CURRENT ROUND",current),( "NEXT ROUND",nxt)]
-    for i,(label,item) in enumerate(cards):
-        x=82+i*735
-        d.rounded_rectangle((x,235,x+690,735),26,fill=PANEL,outline=(244,92,169,80) if i==0 else (73,224,214,70),width=2)
-        sharp(d,(x+34,270),label,F_HEAD,PINK if i==0 else CYAN)
+    h = 920
+    im = _paper(h, (246, 246, 243, 255))
+    im = _glow(im, (1040, -180, 1730, 520), RED, 95, 34)
+    d = ImageDraw.Draw(im, "RGBA")
+    d.rectangle((0, 0, W, 190), fill=INK)
+    sharp(d, (78, 38), "RACE CONTROL", F_HEAD, RED)
+    sharp(d, (78, 78), "WEEKEND STATUS", F_TITLE, WHITE)
+    d.rectangle((1190, 0, W, 190), fill=RED)
+    sharp(d, (1230, 48), "LIVE", F_BIG, WHITE)
+    for i, (label, item) in enumerate([("NOW", current), ("NEXT", nxt)]):
+        x = 78 + i * 735
+        d.rounded_rectangle((x, 240, x+680, 720), 8, fill=WHITE, outline=INK, width=2)
+        d.rectangle((x, 240, x+680, 292), fill=RED if i == 0 else INK)
+        sharp(d, (x+24, 253), label, F_HEAD, WHITE)
         if item:
-            sharp(d,(x+34,335),f"ROUND {int(float(item['round'])):02d}",F_BIG,TEXT)
-            sharp(d,(x+34,410),fit(d,item["circuit"],F_TITLE,610),F_TITLE,TEXT)
-            sharp(d,(x+36,505),"GRAND PRIX • CHAMPIONSHIP",F_SMALL,MUTED)
-            d.line((x+34,570,x+650,570),fill=LINE,width=2)
-            sharp(d,(x+34,606),"STATUS",F_TINY,MUTED)
-            sharp(d,(x+34,638),"ON THE GRID" if i==0 else "UP NEXT",F_BODY_B,PINK if i==0 else CYAN)
+            try:
+                round_no = int(float(item["round"]))
+                round_text = f"ROUND {round_no:02d}"
+            except (TypeError, ValueError):
+                round_text = f"ROUND {item['round']}"
+            sharp(d, (x+28, 330), round_text, F_BIG, RED if i == 0 else INK)
+            sharp(d, (x+28, 405), fit(d, item["circuit"], F_TITLE, 610), F_TITLE, INK)
+            d.line((x+28, 505, x+650, 505), fill=(30,35,42,80), width=2)
+            sharp(d, (x+28, 545), "SESSION", F_TINY, (90,96,103,255))
+            sharp(d, (x+28, 580), "ON THE GRID" if i == 0 else "UP NEXT", F_BODY_B, RED if i == 0 else INK)
         else:
-            sharp(d,(x+34,360),"NO DATA",F_BIG,MUTED)
-            sharp(d,(x+34,440),"Set the season calendar first.",F_BODY,MUTED)
-    sharp(d,(82,820),"VREEOBOT  •  RACE CONTROL  •  LIVE FROM CALENDAR DATA",F_TINY,MUTED)
+            sharp(d, (x+28, 360), "NO DATA", F_BIG, (110,116,120,255))
+            sharp(d, (x+28, 430), "Set the season calendar first.", F_BODY, (90,96,103,255))
+    sharp(d, (78, 795), "TIMING TOWER  /  CHAMPIONSHIP OPERATIONS", F_TINY, INK)
     return save(im)
 
 
 def render_profile(member, dev, leaderboard=None):
-    h=1100
-    im=bg(h,VIOLET,CYAN)
-    d=ImageDraw.Draw(im,"RGBA")
-    name=member["name"] if member["category"].strip().lower()=="driver" else member["team"]
-    subtitle="DRIVER PROFILE" if member["category"].strip().lower()=="driver" else "TEAM PROFILE"
-    header(d,name.upper(),"VREEOBOT • "+subtitle,VIOLET)
-    d.rounded_rectangle((82,225,1518,430),26,fill=PANEL,outline=(151,112,255,70),width=2)
-    sharp(d,(118,260),"AVAILABLE",F_TINY,MUTED)
-    unit="DDP" if member["category"].strip().lower()=="driver" else "TDP"
-    sharp(d,(118,300),f"{dev['available_dp']:g} {unit}",F_BIG,VIOLET)
-    sharp(d,(560,260),"DEV POINT",F_TINY,MUTED)
-    sharp(d,(560,300),f"{dev['dev_point']:g}",F_BIG,TEXT)
-    sharp(d,(900,260),"USED",F_TINY,MUTED)
-    sharp(d,(900,300),f"{dev['used_dp']:g}",F_BIG,PINK)
-    d.rounded_rectangle((82,465,1518,955),26,fill=PANEL,outline=LINE,width=2)
-    if "skills" in dev:
-        items=dev["skills"]
-        sharp(d,(118,505),"DRIVER SKILLS",F_SECTION,VIOLET)
-    else:
-        items=dev["parts"]
-        sharp(d,(118,505),"PREMIO CAR DEVELOPMENT",F_SECTION,VIOLET)
-    for i,item in enumerate(items[:8]):
-        col=i//4; row=i%4
-        x=118+col*690; y=570+row*88
-        sharp(d,(x,y),fit(d,item["name"],F_BODY,410),F_BODY,TEXT)
-        sharp(d,(x+470,y),f"{item['initial']:g}",F_SMALL,MUTED)
-        sharp(d,(x+555,y),f"→ {item['final']:g}",F_BODY_B,CYAN)
-        d.line((x,y+43,x+620,y+43),fill=LINE,width=1)
-    sharp(d,(82,1030),"VREEOBOT  •  DEVELOPMENT PROFILE",F_TINY,MUTED)
+    h = 1080
+    im = _dark(h, (8, 10, 14, 255))
+    d = ImageDraw.Draw(im, "RGBA")
+    _grid(d, h, 120)
+    accent = TEAL if member["category"].strip().lower() == "driver" else BLUE
+    im = _glow(im, (-200, 300, 620, 1100), accent, 100, 34)
+    d = ImageDraw.Draw(im, "RGBA")
+    name = member["name"] if member["category"].strip().lower() == "driver" else member["team"]
+    subtitle = "DRIVER" if member["category"].strip().lower() == "driver" else "TEAM"
+    sharp(d, (78, 48), "VREEOBOT / PROFILE", F_HEAD, accent)
+    sharp(d, (78, 92), fit(d, name.upper(), F_TITLE, 1020), F_TITLE, WHITE)
+    sharp(d, (80, 172), subtitle + " DEVELOPMENT TELEMETRY", F_SUB, MUTED)
+    d.line((78, 215, 1522, 215), fill=accent, width=4)
+    stats = [
+        ("AVAILABLE", f"{dev['available_dp']:g} {'DDP' if subtitle == 'DRIVER' else 'TDP'}"),
+        ("DEV POINT", f"{dev['dev_point']:g}"),
+        ("USED", f"{dev['used_dp']:g}"),
+    ]
+    for i, (label, value) in enumerate(stats):
+        x = 78 + i * 485
+        d.rounded_rectangle((x, 250, x+450, 390), 10, fill=(19,23,30,235), outline=(90,100,112,80), width=1)
+        sharp(d, (x+24, 270), label, F_TINY, MUTED)
+        sharp(d, (x+24, 305), value, F_BIG, accent if i != 1 else WHITE)
+    items = dev.get("skills") if "skills" in dev else dev.get("parts", [])
+    sharp(d, (78, 450), "DEVELOPMENT TELEMETRY", F_SECTION, accent)
+    for i, item in enumerate(items[:8]):
+        y = 515 + i * 60
+        sharp(d, (82, y), fit(d, item["name"], F_BODY, 560), F_BODY, WHITE)
+        sharp(d, (700, y), f"{item['initial']:g}", F_SMALL, MUTED)
+        d.rectangle((790, y+10, 1380, y+23), fill=(37,44,53,255))
+        ratio = max(0, min(1, float(item["final"] or 0) / 100))
+        d.rectangle((790, y+10, 790 + int(590*ratio), y+23), fill=accent)
+        sharp(d, (1405, y-3), f"{item['final']:g}", F_BODY_B, accent)
+    sharp(d, (78, 1025), "TELEMETRY CARD  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
     return save(im)
 
 
 def render_history(target, rows):
-    h=1160
-    im=bg(h,VIOLET,PINK)
-    d=ImageDraw.Draw(im,"RGBA")
-    header(d,"DEVELOPMENT HISTORY",fit(d,target.upper(),F_SUB,950),VIOLET)
-    d.rounded_rectangle((82,225,1518,1010),26,fill=PANEL,outline=LINE,width=2)
-    sharp(d,(120,265),"SEASON",F_HEAD,MUTED)
-    sharp(d,(270,265),"PERIOD",F_HEAD,MUTED)
-    sharp(d,(385,265),"ITEM",F_HEAD,MUTED)
-    sharp(d,(1020,265),"CHANGE",F_HEAD,MUTED)
-    sharp(d,(1225,265),"VALUE",F_HEAD,MUTED)
-    for i,row in enumerate(rows[:12]):
-        y=315+i*55
-        if i%2==0: d.rectangle((102,y-7,1498,y+45),fill=PANEL2)
-        sharp(d,(120,y),row["season"],F_SMALL,MUTED)
-        sharp(d,(270,y),f"P{row['period']}",F_SMALL,VIOLET)
-        sharp(d,(385,y),fit(d,row["item"],F_BODY,590),F_BODY,TEXT)
-        sharp(d,(1020,y),f"+{row['amount']}",F_BODY_B,PINK)
-        sharp(d,(1225,y),f"{row['before']} → {row['after']}",F_SMALL,CYAN)
-    if not rows: sharp(d,(120,360),"Belum ada riwayat upgrade yang tercatat.",F_BODY,MUTED)
-    sharp(d,(82,1080),"VREEOBOT  •  DEVELOPMENT LEDGER",F_TINY,MUTED)
+    h = 1160
+    im = _paper(h, (238, 233, 222, 255))
+    d = ImageDraw.Draw(im, "RGBA")
+    d.rectangle((0, 0, W, 145), fill=(43, 45, 48, 255))
+    sharp(d, (80, 32), "DEVELOPMENT LEDGER", F_TITLE, WHITE)
+    sharp(d, (1210, 45), "HISTORY", F_HEAD, AMBER)
+    sharp(d, (82, 168), fit(d, target.upper(), F_SUB, 900), F_SUB, RED)
+    d.line((82, 214, 1518, 214), fill=RED, width=4)
+    for x, label in [(84, "SEASON"), (230, "PERIOD"), (390, "ITEM"), (1010, "CHANGE"), (1210, "VALUE")]:
+        sharp(d, (x, 245), label, F_HEAD, INK)
+    for i, row in enumerate(rows[:12]):
+        y = 292 + i * 61
+        d.line((82, y+42, 1518, y+42), fill=(65,69,74,55), width=1)
+        if i % 2 == 0:
+            d.rectangle((82, y-10, 1518, y+43), fill=(255,252,243,105))
+        sharp(d, (84, y), row["season"], F_SMALL, INK)
+        sharp(d, (230, y), f"P{row['period']}", F_SMALL, RED)
+        sharp(d, (390, y), fit(d, row["item"], F_BODY, 570), F_BODY, INK)
+        sharp(d, (1010, y), f"+{row['amount']}", F_BODY_B, RED)
+        sharp(d, (1210, y), f"{row['before']} → {row['after']}", F_SMALL, (65,72,80,255))
+    if not rows:
+        sharp(d, (84, 350), "Belum ada riwayat upgrade yang tercatat.", F_BODY, MUTED)
+    d.rectangle((0, h-55, W, h), fill=INK)
+    sharp(d, (82, h-38), "AUDITABLE DEVELOPMENT RECORD  /  VREEOBOT", F_TINY, WHITE)
     return save(im)
 
 
 def render_hall(rows):
-    h=1080
-    im=bg(h,(244,190,58,255),VIOLET)
-    d=ImageDraw.Draw(im,"RGBA")
-    header(d,"HALL OF FAME","SEASON ARCHIVE • CHAMPIONSHIP RECORDS",(244,190,58,255))
-    teams=[r for r in rows if r["type"]=="TEAM" and r["rank"]==1]
-    drivers=[r for r in rows if r["type"]=="DRIVER" and r["rank"]==1]
-    for x,title,data,accent in [(82,"TEAM CHAMPIONS",teams,(244,190,58,255)),(810,"DRIVER CHAMPIONS",drivers,CYAN)]:
-        d.rounded_rectangle((x,225,x+708,900),26,fill=PANEL,outline=accent[:3]+(80,),width=2)
-        sharp(d,(x+32,262),title,F_SECTION,accent)
-        for i,row in enumerate(data[-7:][::-1]):
-            y=335+i*76
-            sharp(d,(x+32,y),f"S{row['season']}",F_HEAD,MUTED)
-            label=row["team"] if row["type"]=="TEAM" else row["driver"]
-            sharp(d,(x+150,y),fit(d,label,F_BODY_B,410),F_BODY_B,TEXT)
-            sharp(d,(x+580,y),f"{row['total']:g}",F_SMALL,accent)
-    if not teams and not drivers:
-        sharp(d,(120,360),"Belum ada season yang diarsipkan.",F_BODY,MUTED)
-    sharp(d,(82,1000),"VREEOBOT  •  ARCHIVE VAULT",F_TINY,MUTED)
+    h = 1080
+    im = _dark(h, (34, 17, 23, 255))
+    d = ImageDraw.Draw(im, "RGBA")
+    for x in range(0, W, 160):
+        d.line((x, 0, x+80, h), fill=(120, 65, 50, 24), width=4)
+    sharp(d, (82, 52), "CHAMPIONS GALLERY", F_TITLE, WHITE)
+    sharp(d, (86, 130), "HALL OF FAME  /  SEASON CHAMPIONS", F_SUB, AMBER)
+    d.line((82, 182, 1518, 182), fill=AMBER, width=4)
+    champions = [r for r in rows if r["rank"] == 1]
+    teams = [r for r in champions if r["type"] == "TEAM"]
+    drivers = [r for r in champions if r["type"] == "DRIVER"]
+    for x, title, data, accent in [(82, "TEAM CHAMPIONS", teams, AMBER), (818, "DRIVER CHAMPIONS", drivers, BLUE)]:
+        d.rounded_rectangle((x, 225, x+700, 930), 18, fill=(52, 24, 31, 245), outline=accent, width=2)
+        sharp(d, (x+30, 255), title, F_SECTION, accent)
+        for i, row in enumerate(data[:8]):
+            y = 330 + i * 72
+            d.ellipse((x+28, y, x+74, y+46), fill=accent)
+            sharp(d, (x+41, y+11), str(i+1), F_HEAD, INK)
+            label = row["team"] if row["type"] == "TEAM" else row["driver"]
+            sharp(d, (x+98, y+4), fit(d, label, F_BODY_B, 410), F_BODY_B, WHITE)
+            if row["type"] == "DRIVER":
+                sharp(d, (x+98, y+36), fit(d, row["team"], F_TINY, 410), F_TINY, MUTED)
+            sharp(d, (x+570, y+12), f"{row['total']:g}", F_SMALL, accent)
+        if not data:
+            sharp(d, (x+30, 340), "Belum ada champion.", F_BODY, MUTED)
+    sharp(d, (82, 1000), "ARCHIVE VAULT  /  MANUAL + AUTO SEASON RECORDS", F_TINY, MUTED)
     return save(im)
 
 
 def render_control(cfg, calendar_count, history_count, audit_count):
-    h=900
-    im=bg(h,CYAN,PINK)
-    d=ImageDraw.Draw(im,"RGBA")
-    header(d,"FIA CONTROL CENTER","SEASON OPERATIONS • ADMIN VIEW",CYAN)
-    cards=[
-        ("SEASON",str(cfg["season"]),VIOLET),("BALANCING","OPEN" if cfg["open"] else "CLOSED",CYAN),
-        ("PERIOD",str(cfg["period"]),PINK),("TEAM CAP",f"{cfg['team_cap']:g} TDP",VIOLET),
-        ("DRIVER CAP",f"{cfg['driver_cap']:g} DDP",CYAN),("CALENDAR",f"{calendar_count} ROUNDS",PINK),
+    h = 900
+    im = _dark(h, (5, 15, 12, 255))
+    d = ImageDraw.Draw(im, "RGBA")
+    _grid(d, h, 54)
+    d.rectangle((55, 35, 1545, 845), outline=GREEN, width=2)
+    sharp(d, (85, 65), "FIA // CONTROL CONSOLE", F_TITLE, GREEN)
+    sharp(d, (88, 135), "ADMIN OPERATIONS TERMINAL", F_SUB, WHITE)
+    cards = [
+        ("SEASON", str(cfg["season"])), ("BALANCING", "OPEN" if cfg["open"] else "CLOSED"),
+        ("PERIOD", str(cfg["period"])), ("TEAM CAP", f"{cfg['team_cap']:g} TDP"),
+        ("DRIVER CAP", f"{cfg['driver_cap']:g} DDP"), ("CALENDAR", f"{calendar_count} ROUNDS"),
     ]
-    for i,(label,value,accent) in enumerate(cards):
-        x=82+(i%3)*495; y=225+(i//3)*260
-        d.rounded_rectangle((x,y,x+455,y+220),24,fill=PANEL,outline=accent[:3]+(75,),width=2)
-        sharp(d,(x+28,y+30),label,F_HEAD,MUTED)
-        sharp(d,(x+28,y+82),value,F_BIG,accent)
-    sharp(d,(82,760),f"HISTORY ENTRIES  {history_count}   •   AUDIT EVENTS  {audit_count}",F_SMALL,MUTED)
+    for i, (label, value) in enumerate(cards):
+        x = 88 + (i % 3) * 490
+        y = 215 + (i // 3) * 230
+        d.rectangle((x, y, x+450, y+190), outline=(75, 130, 104, 150), width=2)
+        sharp(d, (x+24, y+25), f"> {label}", F_HEAD, MUTED)
+        sharp(d, (x+24, y+75), value, F_BIG, GREEN if label != "BALANCING" or cfg["open"] else RED)
+    sharp(d, (88, 710), f"> HISTORY {history_count}   > AUDIT EVENTS {audit_count}", F_SMALL, GREEN)
+    sharp(d, (88, 770), "> STATUS: READY", F_HEAD, GREEN)
     return save(im)
 
 
 def render_audit(rows):
-    h=1220
-    im=bg(h,PINK,VIOLET)
-    d=ImageDraw.Draw(im,"RGBA")
-    header(d,"DEVELOPMENT AUDIT","SECURITY & CHANGE TRACE",PINK)
-    d.rounded_rectangle((82,225,1518,1070),26,fill=PANEL,outline=LINE,width=2)
-    for i,row in enumerate(rows[:16]):
-        y=270+i*48
-        if i%2==0: d.rectangle((102,y-6,1498,y+38),fill=PANEL2)
-        sharp(d,(120,y),row["timestamp"][5:16],F_TINY,MUTED)
-        sharp(d,(290,y),fit(d,row["actor"],F_SMALL,230),F_SMALL,TEXT)
-        sharp(d,(545,y),fit(d,row["target"],F_SMALL,270),F_SMALL,CYAN)
-        sharp(d,(840,y),fit(d,row["action"],F_TINY,230),F_TINY,PINK)
-        sharp(d,(1090,y),fit(d,row["details"],F_SMALL,380),F_SMALL,TEXT)
-    if not rows: sharp(d,(120,360),"Belum ada event audit.",F_BODY,MUTED)
-    sharp(d,(82,1150),"VREEOBOT  •  AUDIT TRAIL",F_TINY,MUTED)
+    h = 1220
+    im = _dark(h, (7, 15, 29, 255))
+    im = _glow(im, (-240, 260, 650, 1100), BLUE, 100, 40)
+    d = ImageDraw.Draw(im, "RGBA")
+    sharp(d, (82, 55), "SECURITY TRACE", F_TITLE, WHITE)
+    sharp(d, (86, 132), "DEVELOPMENT AUDIT / EVENT STREAM", F_SUB, BLUE)
+    d.line((84, 188, 1518, 188), fill=BLUE, width=4)
+    d.line((205, 250, 205, 1070), fill=(62,145,255,90), width=3)
+    for i, row in enumerate(rows[:16]):
+        y = 255 + i * 50
+        d.ellipse((191, y+8, 219, y+36), fill=BLUE if i < 3 else (62,145,255,90))
+        sharp(d, (95, y), row["timestamp"][5:16], F_TINY, MUTED)
+        sharp(d, (245, y), fit(d, row["action"], F_HEAD, 250), F_HEAD, BLUE)
+        sharp(d, (515, y), fit(d, row["actor"], F_SMALL, 220), F_SMALL, WHITE)
+        sharp(d, (760, y), fit(d, row["target"], F_SMALL, 280), F_SMALL, TEAL)
+        sharp(d, (1070, y), fit(d, row["details"], F_SMALL, 430), F_SMALL, WHITE)
+    if not rows:
+        sharp(d, (95, 300), "Belum ada event audit.", F_BODY, MUTED)
+    sharp(d, (82, 1150), "SECURITY TRACE  /  READ-ONLY AUDIT STREAM", F_TINY, MUTED)
     return save(im)
