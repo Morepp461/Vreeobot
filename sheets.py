@@ -1098,6 +1098,54 @@ def log_ticket_open(guild_id: str, thread_id: str, category: str, user_id: str, 
     ])
 
 
+def get_ticket_log_entry(guild_id: str, thread_id: str) -> dict | None:
+    ws = get_ticket_log_sheet()
+    records = ws.get_all_values()
+    for row in records[1:]:
+        if len(row) >= 6 and row[0] == guild_id and row[1] == thread_id:
+            return {
+                "guild_id": row[0],
+                "thread_id": row[1],
+                "category": row[2].strip(),
+                "opened_by_id": row[3].strip(),
+                "opened_by": row[4].strip(),
+                "opened_at": row[5].strip(),
+                "closed_by_id": row[6].strip() if len(row) > 6 else "",
+                "closed_by": row[7].strip() if len(row) > 7 else "",
+                "closed_at": row[8].strip() if len(row) > 8 else "",
+            }
+    return None
+
+
+def get_development_ticket_context(guild_id: str, thread_id: str, user_id: str) -> dict | None:
+    ticket = get_ticket_log_entry(guild_id, thread_id)
+    if not ticket:
+        return None
+    category = ticket["category"].strip().casefold()
+    if category not in {"team development", "driver development"}:
+        return None
+    if ticket["opened_by_id"] != str(user_id):
+        return None
+    if ticket["closed_by_id"]:
+        return None
+
+    access = get_member_development_access(str(user_id))
+    if not access or access["scope"] == "admin":
+        return None
+    if category == "team development" and access["scope"] != "team":
+        return None
+    if category == "driver development" and access["scope"] != "driver":
+        return None
+
+    return {
+        "ticket": ticket,
+        "scope": access["scope"],
+        "member": access["member"],
+        "target": access["member"]["team"] if access["scope"] == "team" else access["member"]["name"],
+        "development": access["development"],
+    }
+
+
 def log_ticket_close(guild_id: str, thread_id: str, closed_by_id: str, closed_by_name: str):
     ws = get_ticket_log_sheet()
     records = ws.get_all_values()
