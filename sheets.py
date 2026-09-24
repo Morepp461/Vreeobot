@@ -849,6 +849,12 @@ def add_development_points(sheet_name: str, scope: str, amount: int) -> dict:
             raise ValueError("Development/Balance sedang ditutup.")
         ws = get_development_sheet(sheet_name)
         rows, dev_point, used = _development_sheet_snapshot(ws, scope)
+        cap = cfg["team_cap"] if scope == "team" else cfg["driver_cap"]
+        if dev_point + amount > cap:
+            raise ValueError(
+                f"Request Dev Point ditolak: Development Cap {cap:g} akan terlewati "
+                f"({dev_point + amount:g})."
+            )
         ws.update("E3", [[dev_point + amount]])
         return {
             "dev_point": dev_point + amount,
