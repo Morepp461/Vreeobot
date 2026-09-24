@@ -288,6 +288,7 @@ class DevelopmentUpgradeModal(discord.ui.Modal):
             return
 
         self.session.pending.append((self.item_name, amount))
+        self.session._refresh_select()
         total = sum(value for _, value in self.session.pending)
         lines = [f"• {name}: +{value}" for name, value in self.session.pending]
         await interaction.followup.send(
@@ -346,7 +347,9 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
         self._refresh_select()
 
     def _refresh_select(self):
-        self.clear_items()
+        for child in list(self.children):
+            if isinstance(child, DevelopmentUpgradeSelect):
+                self.remove_item(child)
         available = [
             item for item in self.items
             if item["name"].strip().casefold()
