@@ -245,7 +245,7 @@ def render_profile(member, dev, leaderboard=None):
         x = 78 + i * 485
         _glass_panel(d, (x, 250, x+450, 390), 22, fill=(18,32,51,145), outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
-        sharp(d, (x+24, 305), value, F_PROFILE_TOTAL, accent if i != 1 else WHITE)
+        sharp(d, (x+24, 305), value, F_PROFILE_STAT, accent if i != 1 else WHITE)
     items = dev.get("skills", [])
     sharp(d, (78, 450), "DRIVER SKILLS", F_SECTION, accent)
     for i, item in enumerate(items[:8]):
