@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Iterable
+
+import sheets
+
+HISTORY_SHEET = "DevelopmentHistory"
+AUDIT_SHEET = "DevelopmentAuditLog"
+ARCHIVE_SHEET = "SeasonArchive"
+
+HISTORY_HEADER = [
+    "Season", "Period", "Timestamp", "Scope", "Target", "Category",
+    "Item", "Amount", "Before", "After", "User ID", "User",
+]
+AUDIT_HEADER = [
+    "Timestamp", "Action", "Actor ID", "Actor", "Scope", "Target", "Details",
+]
+ARCHIVE_HEADER = [
+    "Season", "Archived At", "Type", "Rank", "Team", "Driver", "Total Upgrade",
+]
+
+
+def _sheet(name: str, header: list[str]):
+    sh = sheets.get_development_spreadsheet()
+    try:
+        ws = sh.worksheet(name)
+    except Exception:
+        ws = sh.add_worksheet(title=name, rows=2000, cols=max(12, len(header)))
+        ws.append_row(header)
+        return ws
+    existing = ws.row_values(1)
+    if len(existing) < len(header):
+        ws.update("A1", [header])
+    return ws
+
+
+def record_development_event(
+    *,
+    user_id: str,
+    user_name: str,
+    scope: str,
+    target: str,
+    category: str | None,
+    selections: Iterable[tuple[str, int]],
+    result: dict,
+):
+    cfg = sheets.get_development_config()
+    timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+    history = _sheet(HISTORY_SHEET, HISTORY_HEADER)
+    audit = _sheet(AUDIT_SHEET, AUDIT_HEADER)
+
+    lookup = {}
+    if scope == "driver":
+        lookup = {item["name"].strip().casefold(): item["final"] for item in result.get("skills", [])}
+    elif category == "PREMIO":
+        lookup = {item["name"].strip().casefold(): item["final"] for item in result.get("parts", [])}
+    else:
+        lookup = {item["name"].strip().casefold(): item["final"] for item in result.get("zwei_parts", [])}
+
+    history_rows = []
+    detail = []
+    for name, amount in selections:
+        after = lookup.get(name.strip().casefold())
+        if after is None:
+            continue
+        after_num = float(after)
+        before_num = after_num - int(amount)
+        history_rows.append([
+            str(cfg["season"]), str(cfg["period"]), timestamp, scope, target,
+            category or "", name, str(int(amount)), str(before_num), str(after_num),
+            str(user_id), user_name,
+        ])
+        detail.append(f"{name} +{int(amount)}")
+
+    if history_rows:
+        history.append_rows(history_rows)
+    audit.append_row([
+        timestamp, "DEVELOPMENT_UPGRADE", str(user_id), user_name,
+        scope, target, "; ".join(detail),
+    ])
+
+
+def get_development_history(target: str, limit: int = 12) -> list[dict]:
+    ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
+    records = ws.get_all_values()
+    rows = []
+    key = target.strip().casefold()
+    for row in records[1:]:
+        if len(row) < 12 or row[4].strip().casefold() != key:
+            continue
+        rows.append({
+            "season": row[0],
+            "period": row[1],
+            "timestamp": row[2],
+            "scope": row[3],
+            "target": row[4],
+            "category": row[5],
+            "item": row[6],
+            "amount": row[7],
+            "before": row[8],
+            "after": row[9],
+        })
+    return rows[-limit:][::-1]
+
+
+def get_audit_log(limit: int = 16) -> list[dict]:
+    ws = _sheet(AUDIT_SHEET, AUDIT_HEADER)
+    records = ws.get_all_values()
+    rows = []
+    for row in records[1:]:
+        if len(row) < 7:
+            continue
+        rows.append({
+            "timestamp": row[0], "action": row[1], "actor": row[3],
+            "scope": row[4], "target": row[5], "details": row[6],
+        })
+    return rows[-limit:][::-1]
+
+
+def archive_current_season() -> dict:
+    cfg = sheets.get_development_config()
+    data = sheets.get_leaderboard_data()
+    archive = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+    rows = []
+
+    for rank, item in enumerate(data.get("teams", []), start=1):
+        rows.append([
+            str(cfg["season"]), timestamp, "TEAM", str(rank),
+            item["team"], "", str(item["total_upgrade"]),
+        ])
+    for rank, item in enumerate(data.get("drivers", []), start=1):
+        rows.append([
+            str(cfg["season"]), timestamp, "DRIVER", str(rank),
+            item["team"], item["driver"], str(item["total_upgrade"]),
+        ])
+
+    if rows:
+        archive.append_rows(rows)
+    return {
+        "season": cfg["season"],
+        "teams": len(data.get("teams", [])),
+        "drivers": len(data.get("drivers", [])),
+    }
+
+
+def get_hall_of_fame() -> list[dict]:
+    ws = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    records = ws.get_all_values()
+    rows = []
+    for row in records[1:]:
+        if len(row) < 7:
+            continue
+        try:
+            rank = int(float(row[3]))
+            total = float(row[6])
+        except (TypeError, ValueError):
+            continue
+        rows.append({
+            "season": row[0], "type": row[2], "rank": rank,
+            "team": row[4], "driver": row[5], "total": total,
+        })
+    return rows
