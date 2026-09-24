@@ -90,12 +90,7 @@ def _draw_title(draw):
     x = MARGIN_X
     y = 34
     draw.text((x, y), "DEVELOPMENT CHAMPIONSHIP", font=FONT_TITLE, fill=TEXT)
-    draw.text(
-        (x + 4, y + 73),
-        "F1-STYLE TEAM & DRIVER STANDINGS",
-        font=FONT_SUBTITLE,
-        fill=GOLD,
-    )
+    _sharp_text(draw, (x + 4, y + 73), "F1-STYLE TEAM & DRIVER STANDINGS", FONT_SUBTITLE, GOLD)
     draw.line(
         (x, y + 108, WIDTH - MARGIN_X, y + 108),
         fill=(180, 190, 202, 95),
@@ -116,12 +111,7 @@ def _draw_section(draw, y, title, rows, kind):
     )
     draw.rectangle((x1, y, x1 + 7, y + panel_h), fill=RED)
     draw.text((x1 + 30, y + 19), title, font=FONT_SECTION, fill=TEXT)
-    draw.text(
-        (x2 - 210, y + 25),
-        "TOTAL UPGRADE",
-        font=FONT_HEADER,
-        fill=MUTED,
-    )
+    _sharp_text(draw, (x2 - 210, y + 25), "TOTAL UPGRADE", FONT_HEADER, MUTED)
 
     header_y = y + SECTION_HEADER_H
     draw.rectangle(
@@ -270,12 +260,7 @@ def render_leaderboard(data: dict) -> io.BytesIO:
     y += SECTION_GAP
     _draw_section(draw, y, "DRIVER STANDINGS", drivers, "driver")
 
-    draw.text(
-        (MARGIN_X, height - 45),
-        "VREEOBOT  •  DEVELOPMENT DATA  •  LIVE FROM GOOGLE SHEETS",
-        font=FONT_FOOTER,
-        fill=MUTED,
-    )
+    _sharp_text(draw, (MARGIN_X, height - 45), "VREEOBOT  •  DEVELOPMENT DATA  •  LIVE FROM GOOGLE SHEETS", FONT_FOOTER, MUTED)
 
     output = io.BytesIO()
     image.convert("RGB").save(output, format="PNG", optimize=True)
