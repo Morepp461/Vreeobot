@@ -581,23 +581,42 @@ def get_development_config() -> dict:
 
 
 def set_development_config(**fields):
-    ws = get_development_config_sheet()
-    cfg = get_development_config()
-    values = {
-        "season": cfg["season"],
-        "open": "TRUE" if cfg["open"] else "FALSE",
-        "period": cfg["period"],
-        "team_cap": cfg["team_cap"],
-        "driver_cap": cfg["driver_cap"],
-    }
-    values.update(fields)
-    ws.update("A2:E2", [[
-        str(values["season"]),
-        str(values["open"]).upper() if isinstance(values["open"], str) else ("TRUE" if values["open"] else "FALSE"),
-        str(values["period"]),
-        str(values["team_cap"]),
-        str(values["driver_cap"]),
-    ])
+    with _development_write_lock:
+        ws = get_development_config_sheet()
+        cfg = get_development_config()
+        values = {
+            "season": cfg["season"],
+            "open": "TRUE" if cfg["open"] else "FALSE",
+            "period": cfg["period"],
+            "team_cap": cfg["team_cap"],
+            "driver_cap": cfg["driver_cap"],
+        }
+        values.update(fields)
+
+        if "team_cap" in fields or "driver_cap" in fields:
+            teams, drivers = _season_target_sheet_names()
+            if "team_cap" in fields:
+                team_cap = float(values["team_cap"])
+                for name in teams:
+                    rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+                    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
+                    if used is not None and used > team_cap:
+                        raise ValueError(f"Team cap {team_cap:g} lebih kecil dari Used TDP {used:g} pada {name}.")
+            if "driver_cap" in fields:
+                driver_cap = float(values["driver_cap"])
+                for name in drivers:
+                    rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+                    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
+                    if used is not None and used > driver_cap:
+                        raise ValueError(f"Driver cap {driver_cap:g} lebih kecil dari Used DDP {used:g} pada {name}.")
+
+        ws.update("A2:E2", [[
+            str(values["season"]),
+            str(values["open"]).upper() if isinstance(values["open"], str) else ("TRUE" if values["open"] else "FALSE"),
+            str(values["period"]),
+            str(values["team_cap"]),
+            str(values["driver_cap"]),
+        ]])
 
 
 def get_members_sheet():
