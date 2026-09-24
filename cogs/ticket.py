@@ -222,15 +222,7 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
     amount = discord.ui.TextInput(label="Jumlah Dev Point", placeholder="Minimal 10", required=True, max_length=4)
 
     async def on_submit(self, interaction: discord.Interaction):
-        # Lock the UI immediately so repeated clicks cannot submit the same draft
-        # while the spreadsheet operation is still running.
-        self.submitting = True
-        for child in self.children:
-            child.disabled = True
-        button.disabled = True
-        button.label = "⏳ Memproses..."
-        await interaction.response.edit_message(view=self)
-
+        await interaction.response.defer(ephemeral=False)
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=False)
@@ -566,7 +558,13 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
             )
             return
 
-        await interaction.response.defer(ephemeral=False)
+        # Acknowledge by disabling this session immediately. This prevents repeated
+        # clicks while the Google Sheets write is still running.
+        self.submitting = True
+        for child in self.children:
+            child.disabled = True
+        button.label = "⏳ Memproses..."
+        await interaction.response.edit_message(view=self)
         context = await _dev_context(interaction)
         if not context or context["scope"] != self.scope:
             self.submitting = False
