@@ -364,8 +364,10 @@ class DevelopmentUpgradeEditSelect(discord.ui.Select):
                 ephemeral=False,
             )
             return
-        await interaction.response.send_modal(
-            DevelopmentUpgradeEditModal(self.session, self.values[0])
+        self.view.selected_item = self.values[0]
+        await interaction.response.send_message(
+            f"**{self.values[0]}** dipilih. Sekarang pilih **Edit Nilai** atau **Hapus dari Draft**.",
+            ephemeral=False,
         )
 
 
@@ -417,7 +419,69 @@ class DevelopmentUpgradeEditView(discord.ui.View):
     def __init__(self, session):
         super().__init__(timeout=120)
         self.session = session
+        self.selected_item = None
         self.add_item(DevelopmentUpgradeEditSelect(session))
+
+    @discord.ui.button(label="Edit Nilai", style=discord.ButtonStyle.primary)
+    async def edit_value(self, interaction: discord.Interaction, button):
+        if interaction.user.id != self.session.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa diubah oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
+        if not self.selected_item:
+            await interaction.response.send_message(
+                "Pilih dulu part/skill yang mau diedit.",
+                ephemeral=False,
+            )
+            return
+        await interaction.response.send_modal(
+            DevelopmentUpgradeEditModal(self.session, self.selected_item)
+        )
+
+    @discord.ui.button(label="Hapus dari Draft", style=discord.ButtonStyle.danger)
+    async def remove_item(self, interaction: discord.Interaction, button):
+        if interaction.user.id != self.session.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa diubah oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
+        if not self.selected_item:
+            await interaction.response.send_message(
+                "Pilih dulu part/skill yang mau dihapus.",
+                ephemeral=False,
+            )
+            return
+
+        key = self.selected_item.strip().casefold()
+        original_len = len(self.session.pending)
+        self.session.pending = [
+            (name, amount)
+            for name, amount in self.session.pending
+            if name.strip().casefold() != key
+        ]
+        if len(self.session.pending) == original_len:
+            await interaction.response.send_message(
+                "Item itu sudah tidak ada di draft.",
+                ephemeral=False,
+            )
+            return
+
+        removed_name = self.selected_item
+        self.selected_item = None
+        self.session._refresh_select()
+        total = sum(value for _, value in self.session.pending)
+        lines = [f"• {name}: +{value}" for name, value in self.session.pending]
+
+        await interaction.response.send_message(
+            f"**{removed_name}** dihapus dari draft. Item tersebut sekarang bisa dipilih lagi.\n"
+            + ("\n".join(lines) if lines else "Draft sekarang kosong.")
+            + f"\n\n**Total draft: {total} DP**",
+            view=self.session,
+            ephemeral=False,
+        )
 
 class DevelopmentUpgradeSessionView(discord.ui.View):
     def __init__(self, scope, category, data, owner_id):
