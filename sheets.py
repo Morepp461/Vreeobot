@@ -708,7 +708,9 @@ def read_team_development(sheet_name: str) -> dict:
             parts.append({"name": row[0], "initial": initial, "final": final})
 
     zwei_parts = []
-    excluded_zwei = {"race pace", "qualifying pace", "engine power"}
+    excluded_zwei = set() if sheet_name.strip().casefold() == "ardent gp" else {
+        "race pace", "qualifying pace", "engine power"
+    }
     for row in rows[27:43]:
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
             initial = _num(row[1])
@@ -815,12 +817,14 @@ def get_admin_development_targets() -> dict:
     return {"teams": teams, "drivers": drivers}
 
 
-def _development_rows(rows, scope: str, category: str | None = None):
+def _development_rows(rows, scope: str, category: str | None = None, sheet_name: str | None = None):
     if scope == "driver":
         return [(idx, row) for idx, row in enumerate(rows[4:12], start=5) if len(row) >= 11 and row[0]]
     if category == "PREMIO":
         return [(idx, row) for idx, row in enumerate(rows[6:22], start=7) if len(row) >= 11 and row[0]]
-    excluded = {"race pace", "qualifying pace", "engine power"}
+    excluded = set() if (sheet_name or "").strip().casefold() == "ardent gp" else {
+        "race pace", "qualifying pace", "engine power"
+    }
     return [
         (idx, row) for idx, row in enumerate(rows[27:43], start=28)
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded
@@ -885,7 +889,7 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
         if used + total > cap:
             raise ValueError(f"Upgrade ditolak: Development Cap {cap} akan terlewati ({used + total}).")
 
-        targets = _development_rows(rows, scope, category)
+        targets = _development_rows(rows, scope, category, sheet_name)
         by_name = {row[0].strip().casefold(): (idx, row) for idx, row in targets}
         normalized = {}
         for name, amount in selections:
@@ -947,7 +951,7 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             })
 
         zwei_parts = []
-        for row_idx, row in _development_rows(rows, "team", "ZWEI"):
+        for row_idx, row in _development_rows(rows, "team", "ZWEI", sheet_name):
             zwei_parts.append({
                 "name": row[0],
                 "initial": _num(row[1]),
