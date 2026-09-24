@@ -191,9 +191,11 @@ class PremiumCenter(commands.GroupCog, name="race"):
             return
 
         label = result["driver"] if result["type"] == "DRIVER" else result["team"]
+        image = await asyncio.to_thread(render_hall, await asyncio.to_thread(get_hall_of_fame))
         await interaction.followup.send(
             f"Hall of Fame tersimpan: S{result['season']} • {result['type']} • #{result['rank']} • {label} "
             f"({result['total']:g} upgrade).",
+            file=discord.File(image, filename="hall-of-fame-updated.png"),
             ephemeral=True,
         )
 
