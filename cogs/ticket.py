@@ -365,7 +365,7 @@ class DevelopmentTicketView(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context:
-            await interaction.response.send_message("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
             return
         if context["scope"] != "driver":
             await interaction.followup.send("Pilihan ini hanya untuk Driver Development.", ephemeral=True)
