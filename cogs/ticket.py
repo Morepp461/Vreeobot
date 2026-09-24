@@ -254,70 +254,169 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
 
 
 class DevelopmentUpgradeModal(discord.ui.Modal):
-    def __init__(self, scope, category, names):
+    def __init__(self, session, item_name):
         super().__init__(title="Input Upgrade Point")
-        self.scope, self.category, self.names = scope, category, names
+        self.session = session
+        self.item_name = item_name
         self.points = discord.ui.TextInput(
-            label="Point sesuai urutan pilihan",
-            placeholder="Contoh: 2,3,5",
+            label=f"Upgrade untuk {item_name[:40]}",
+            placeholder="Contoh: 5",
             required=True,
-            max_length=80,
+            max_length=3,
         )
         self.add_item(self.points)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
+        try:
+            amount = int(str(self.points.value).strip())
+            if amount <= 0:
+                raise ValueError
+        except ValueError:
+            await interaction.followup.send(
+                "Jumlah upgrade harus angka bulat positif. Input ulang.",
+                ephemeral=True,
+            )
+            return
+
+        key = self.item_name.strip().casefold()
+        if key in {name.strip().casefold() for name, _ in self.session.pending}:
+            await interaction.followup.send(
+                f"**{self.item_name}** sudah ada di daftar sementara. Pilih part/skill lain.",
+                ephemeral=True,
+            )
+            return
+
+        self.session.pending.append((self.item_name, amount))
+        self.session._refresh_select()
+        total = sum(value for _, value in self.session.pending)
+        lines = [f"• {name}: +{value}" for name, value in self.session.pending]
+        await interaction.followup.send(
+            f"**Draft upgrade:**\n"
+            + "\n".join(lines)
+            + f"\n\n**Total draft: {total} DP**\n"
+            "Belum ditulis ke spreadsheet. Pilih item lain atau tekan **Selesai & Ajukan**.",
+            view=self.session,
+            ephemeral=True,
+        )
+
+
+class DevelopmentUpgradeSelect(discord.ui.Select):
+    def __init__(self, session, items):
+        self.session = session
+        options = [
+            discord.SelectOption(
+                label=i["name"][:100],
+                value=i["name"][:100],
+            )
+            for i in items
+            if i["name"].strip().casefold()
+            not in {name.strip().casefold() for name, _ in session.pending}
+        ]
+        if not options:
+            options = [discord.SelectOption(label="Semua item sudah dipilih", value="__none__", default=True)]
+        super().__init__(
+            placeholder="Pilih part/skill berikutnya...",
+            min_values=1,
+            max_values=1,
+            options=options,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if self.values[0] == "__none__":
+            await interaction.response.send_message(
+                "Semua item yang tersedia sudah dipilih.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(
+            DevelopmentUpgradeModal(self.session, self.values[0])
+        )
+
+
+class DevelopmentUpgradeSessionView(discord.ui.View):
+    def __init__(self, scope, category, data):
+        super().__init__(timeout=300)
+        self.scope = scope
+        self.category = category
+        self.data = data
+        self.pending: list[tuple[str, int]] = []
+        self.items = data["skills"] if scope == "driver" else (
+            data["parts"] if category == "PREMIO" else data["zwei_parts"]
+        )
+        self._refresh_select()
+
+    def _refresh_select(self):
+        for child in list(self.children):
+            if isinstance(child, DevelopmentUpgradeSelect):
+                self.remove_item(child)
+        available = [
+            item for item in self.items
+            if item["name"].strip().casefold()
+            not in {name.strip().casefold() for name, _ in self.pending}
+        ]
+        if available:
+            self.add_item(DevelopmentUpgradeSelect(self, available))
+        else:
+            self.add_item(
+                discord.ui.Button(
+                    label="Semua item sudah dipilih",
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                )
+            )
+
+    @discord.ui.button(label="Selesai & Ajukan", style=discord.ButtonStyle.success)
+    async def submit(self, interaction: discord.Interaction, button):
+        if not self.pending:
+            await interaction.response.send_message(
+                "Belum ada upgrade yang dipilih.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
         context = await _dev_context(interaction)
         if not context or context["scope"] != self.scope:
-            await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
+            await interaction.followup.send(
+                "Tiket/data tidak valid. Input ulang.",
+                ephemeral=True,
+            )
             return
-        try:
-            values = [int(p.strip()) for p in str(self.points.value).split(",") if p.strip()]
-            if len(values) != len(self.names):
-                raise ValueError("Jumlah point harus sama dengan jumlah item yang dipilih.")
-        except ValueError as e:
-            await interaction.followup.send(f"{e} Input ulang.", ephemeral=True)
-            return
+
         try:
             data = await asyncio.to_thread(
                 sheets.apply_development_upgrades,
-                context["target"], self.scope, self.category, list(zip(self.names, values)),
+                context["target"],
+                self.scope,
+                self.category,
+                list(self.pending),
             )
         except ValueError as e:
-            await interaction.followup.send(f"{e} Input ulang.", ephemeral=True)
+            # Tidak ada write parsial: apply_development_upgrades memvalidasi seluruh draft
+            # sebelum melakukan satu batch write.
+            await interaction.followup.send(f"{e} Draft tidak diterapkan. Input ulang.", ephemeral=True)
             return
         except Exception:
-            await interaction.followup.send("Upgrade gagal. Tidak ada perubahan yang dianggap berhasil. Input ulang.", ephemeral=True)
+            await interaction.followup.send(
+                "Upgrade gagal. Draft tidak diterapkan. Input ulang.",
+                ephemeral=True,
+            )
             return
+
+        self.stop()
         await interaction.followup.send(
             embed=_development_embed(context["scope"], context["target"], data),
             ephemeral=False,
         )
 
-
-class DevelopmentUpgradeSelect(discord.ui.Select):
-    def __init__(self, scope, category, items):
-        self.scope, self.category = scope, category
-        options = [discord.SelectOption(label=i["name"][:100], value=i["name"][:100]) for i in items]
-        super().__init__(placeholder="Pilih satu atau beberapa item...", min_values=1, max_values=len(options), options=options)
-
-    async def callback(self, interaction: discord.Interaction):
-        # The select options are generated from the latest screened data, while the modal
-        # re-reads the sheet and revalidates everything before writing.
-        names = list(self.values)
-        if not names:
-            await interaction.response.send_message("Pilih minimal satu item. Input ulang.", ephemeral=True)
-            return
-        await interaction.response.send_modal(DevelopmentUpgradeModal(self.scope, self.category, names))
-
-
-class DevelopmentUpgradeChoiceView(discord.ui.View):
-    def __init__(self, scope, category, data):
-        super().__init__(timeout=180)
-        items = data["skills"] if scope == "driver" else (
-            data["parts"] if category == "PREMIO" else data["zwei_parts"]
+    @discord.ui.button(label="Batal", style=discord.ButtonStyle.danger)
+    async def cancel(self, interaction: discord.Interaction, button):
+        self.stop()
+        await interaction.response.send_message(
+            "Draft upgrade dibatalkan. Tidak ada perubahan ke spreadsheet.",
+            ephemeral=True,
         )
-        self.add_item(DevelopmentUpgradeSelect(scope, category, items))
 
 
 class DevelopmentTicketView(discord.ui.View):
@@ -340,7 +439,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part yang mau di-upgrade:",
-            view=DevelopmentUpgradeChoiceView("team", "PREMIO", context["development"]),
+            view=DevelopmentUpgradeSessionView("team", "PREMIO", context["development"]),
             ephemeral=True,
         )
 
@@ -356,7 +455,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part ZWEI yang mau di-upgrade:",
-            view=DevelopmentUpgradeChoiceView("team", "ZWEI", context["development"]),
+            view=DevelopmentUpgradeSessionView("team", "ZWEI", context["development"]),
             ephemeral=True,
         )
 
@@ -372,7 +471,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih driver skill yang mau di-upgrade:",
-            view=DevelopmentUpgradeChoiceView("driver", None, context["development"]),
+            view=DevelopmentUpgradeSessionView("driver", None, context["development"]),
             ephemeral=True,
         )
 
