@@ -101,6 +101,13 @@ def save(im):
     return out
 
 
+def round_label(value) -> str:
+    try:
+        return f"{int(float(value)):02d}"
+    except (TypeError, ValueError):
+        return str(value).strip()[:4] or "—"
+
+
 def render_calendar(rounds, current=""):
     cols, card_w, card_h = 5, 278, 202
     rows = max(1, math.ceil(min(len(rounds), 25) / cols))
