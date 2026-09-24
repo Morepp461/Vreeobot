@@ -14,50 +14,57 @@ def _fmt(value):
     return f"{value:g}"
 
 
-def _chunk_lines(lines: list[str], max_length: int = MAX_MESSAGE_LENGTH) -> list[str]:
-    chunks = []
-    current = ""
+def _medal(rank: int) -> str:
+    return {
+        1: "🥇",
+        2: "🥈",
+        3: "🥉",
+    }.get(rank, f"**{rank}.**")
 
-    for line in lines:
-        if not current:
-            current = line
-            continue
 
-        candidate = f"{current}\n{line}"
-        if len(candidate) <= max_length:
-            current = candidate
+def _standings_lines(rows: list[dict], kind: str) -> list[str]:
+    lines = []
+
+    for rank, item in enumerate(rows, start=1):
+        medal = _medal(rank)
+        total = _fmt(item["total_upgrade"])
+
+        if kind == "team":
+            lines.append(
+                f"{medal}  **{item['team']}**  ·  **{total} UP**"
+            )
         else:
-            chunks.append(current)
-            current = line
+            lines.append(
+                f"{medal}  **{item['driver']}**  ·  {item['team']}  ·  **{total} UP**"
+            )
 
-    if current:
-        chunks.append(current)
-
-    return chunks
+    return lines
 
 
-def _team_messages(rows: list[dict]) -> list[str]:
-    lines = [
-        "**🏆 TEAM LEADERBOARD — TOTAL UPGRADE**",
-        "",
-    ]
-    for rank, item in enumerate(rows, start=1):
-        lines.append(
-            f"**{rank}.** {item['team']} — **{_fmt(item['total_upgrade'])}**"
-        )
-    return _chunk_lines(lines)
+def _build_team_embed(rows: list[dict]) -> discord.Embed:
+    embed = discord.Embed(
+        title="🏆  DEVELOPMENT CHAMPIONSHIP",
+        description="### 🏁 TEAM STANDINGS
+
+"
+        + ("
+".join(_standings_lines(rows, "team")) or "_Belum ada data team._"),
+        color=discord.Color.gold(),
+    )
+    embed.set_footer(text=f"{len(rows)} team • Total Upgrade")
+    return embed
 
 
-def _driver_messages(rows: list[dict]) -> list[str]:
-    lines = [
-        "**🏎️ DRIVER LEADERBOARD — TOTAL UPGRADE**",
-        "",
-    ]
-    for rank, item in enumerate(rows, start=1):
-        lines.append(
-            f"**{rank}.** {item['driver']} — {item['team']} — **{_fmt(item['total_upgrade'])}**"
-        )
-    return _chunk_lines(lines)
+def _build_driver_embed(rows: list[dict]) -> discord.Embed:
+    embed = discord.Embed(
+        title="🏎️  DRIVER STANDINGS",
+        description="
+".join(_standings_lines(rows, "driver"))
+        or "_Belum ada data driver._",
+        color=discord.Color.dark_grey(),
+    )
+    embed.set_footer(text=f"{len(rows)} driver • Total Upgrade")
+    return embed
 
 
 class Leaderboard(commands.Cog):
@@ -81,9 +88,6 @@ class Leaderboard(commands.Cog):
 
             data = get_leaderboard_data()
 
-            team_messages = _team_messages(data["teams"])
-            driver_messages = _driver_messages(data["drivers"])
-
             if not data["teams"] and not data["drivers"]:
                 await interaction.followup.send(
                     "Data Leaderboard kosong.",
@@ -91,17 +95,13 @@ class Leaderboard(commands.Cog):
                 )
                 return
 
-            for message in team_messages:
-                await interaction.followup.send(
-                    message,
-                    ephemeral=False,
-                )
-
-            for message in driver_messages:
-                await interaction.followup.send(
-                    message,
-                    ephemeral=False,
-                )
+            await interaction.followup.send(
+                embeds=[
+                    _build_team_embed(data["teams"]),
+                    _build_driver_embed(data["drivers"]),
+                ],
+                ephemeral=False,
+            )
 
         except Exception:
             await interaction.followup.send(
