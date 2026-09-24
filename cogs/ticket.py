@@ -51,7 +51,7 @@ class TicketCategorySelect(discord.ui.Select):
         if category in (NONE_VALUE, PLACEHOLDER_VALUE):
             await interaction.response.send_message(
                 "Panel ini belum siap / belum ada kategori. Hubungi admin buat `/ticket panel` ulang.",
-                ephemeral=True,
+                ephemeral=False,
             )
             return
 
@@ -222,7 +222,7 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
     amount = discord.ui.TextInput(label="Jumlah Dev Point", placeholder="Minimal 10", required=True, max_length=4)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=True)
@@ -323,6 +323,12 @@ class DevelopmentUpgradeSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.session.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa diubah oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
         if self.values[0] == "__none__":
             await interaction.response.send_message(
                 "Semua item yang tersedia sudah dipilih.",
@@ -352,6 +358,12 @@ class DevelopmentUpgradeEditSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.session.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa diubah oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
         await interaction.response.send_modal(
             DevelopmentUpgradeEditModal(self.session, self.values[0])
         )
@@ -408,11 +420,12 @@ class DevelopmentUpgradeEditView(discord.ui.View):
         self.add_item(DevelopmentUpgradeEditSelect(session))
 
 class DevelopmentUpgradeSessionView(discord.ui.View):
-    def __init__(self, scope, category, data):
+    def __init__(self, scope, category, data, owner_id):
         super().__init__(timeout=300)
         self.scope = scope
         self.category = category
         self.data = data
+        self.owner_id = int(owner_id)
         self.pending: list[tuple[str, int]] = []
         self.items = data["skills"] if scope == "driver" else (
             data["parts"] if category == "PREMIO" else data["zwei_parts"]
@@ -441,6 +454,12 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
 
     @discord.ui.button(label="Edit Upgrade", style=discord.ButtonStyle.primary, row=1)
     async def edit_upgrade(self, interaction: discord.Interaction, button):
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa diubah oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
         if not self.pending:
             await interaction.response.send_message(
                 "Belum ada upgrade yang dipilih untuk diedit.",
@@ -455,6 +474,12 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
 
     @discord.ui.button(label="Selesai & Ajukan", style=discord.ButtonStyle.success)
     async def submit(self, interaction: discord.Interaction, button):
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa diajukan oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
         if not self.pending:
             await interaction.response.send_message(
                 "Belum ada upgrade yang dipilih.",
@@ -499,6 +524,12 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
 
     @discord.ui.button(label="Batal", style=discord.ButtonStyle.danger)
     async def cancel(self, interaction: discord.Interaction, button):
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "Draft ini hanya bisa dibatalkan oleh pemilik tiket.",
+                ephemeral=False,
+            )
+            return
         self.stop()
         await interaction.response.send_message(
             "Draft upgrade dibatalkan. Tidak ada perubahan ke spreadsheet.",
@@ -526,7 +557,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part yang mau di-upgrade:",
-            view=DevelopmentUpgradeSessionView("team", "PREMIO", context["development"]),
+            view=DevelopmentUpgradeSessionView("team", "PREMIO", context["development"], interaction.user.id),
             ephemeral=True,
         )
 
@@ -542,7 +573,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part ZWEI yang mau di-upgrade:",
-            view=DevelopmentUpgradeSessionView("team", "ZWEI", context["development"]),
+            view=DevelopmentUpgradeSessionView("team", "ZWEI", context["development"], interaction.user.id),
             ephemeral=True,
         )
 
@@ -558,7 +589,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih driver skill yang mau di-upgrade:",
-            view=DevelopmentUpgradeSessionView("driver", None, context["development"]),
+            view=DevelopmentUpgradeSessionView("driver", None, context["development"], interaction.user.id),
             ephemeral=True,
         )
 
