@@ -334,6 +334,79 @@ class DevelopmentUpgradeSelect(discord.ui.Select):
         )
 
 
+class DevelopmentUpgradeEditSelect(discord.ui.Select):
+    def __init__(self, session):
+        self.session = session
+        options = [
+            discord.SelectOption(
+                label=f"{name[:80]} (+{amount})",
+                value=name[:100],
+            )
+            for name, amount in session.pending
+        ]
+        super().__init__(
+            placeholder="Pilih part/skill yang mau diedit...",
+            min_values=1,
+            max_values=1,
+            options=options,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(
+            DevelopmentUpgradeEditModal(self.session, self.values[0])
+        )
+
+
+class DevelopmentUpgradeEditModal(discord.ui.Modal):
+    def __init__(self, session, item_name):
+        super().__init__(title="Edit Upgrade Point")
+        self.session = session
+        self.item_name = item_name
+        current = next((value for name, value in session.pending if name.casefold() == item_name.casefold()), 0)
+        self.points = discord.ui.TextInput(
+            label=f"Upgrade untuk {item_name[:40]}",
+            placeholder=f"Nilai sekarang: {current}",
+            default=str(current),
+            required=True,
+            max_length=3,
+        )
+        self.add_item(self.points)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            amount = int(str(self.points.value).strip())
+            if amount <= 0:
+                raise ValueError
+        except ValueError:
+            await interaction.followup.send(
+                "Jumlah upgrade harus angka bulat positif. Input ulang.",
+                ephemeral=True,
+            )
+            return
+
+        for index, (name, _) in enumerate(self.session.pending):
+            if name.casefold() == self.item_name.casefold():
+                self.session.pending[index] = (name, amount)
+                break
+
+        total = sum(value for _, value in self.session.pending)
+        lines = [f"• {name}: +{value}" for name, value in self.session.pending]
+        await interaction.followup.send(
+            "**Draft upgrade diperbarui:**\n"
+            + "\n".join(lines)
+            + f"\n\n**Total draft: {total} DP**",
+            view=self.session,
+            ephemeral=True,
+        )
+
+
+class DevelopmentUpgradeEditView(discord.ui.View):
+    def __init__(self, session):
+        super().__init__(timeout=120)
+        self.session = session
+        self.add_item(DevelopmentUpgradeEditSelect(session))
+
 class DevelopmentUpgradeSessionView(discord.ui.View):
     def __init__(self, scope, category, data):
         super().__init__(timeout=300)
@@ -365,6 +438,20 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
                     disabled=True,
                 )
             )
+
+    @discord.ui.button(label="Edit Upgrade", style=discord.ButtonStyle.primary, row=1)
+    async def edit_upgrade(self, interaction: discord.Interaction, button):
+        if not self.pending:
+            await interaction.response.send_message(
+                "Belum ada upgrade yang dipilih untuk diedit.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            "Pilih part/skill yang ingin diedit. Total draft akan dihitung ulang otomatis.",
+            view=DevelopmentUpgradeEditView(self),
+            ephemeral=True,
+        )
 
     @discord.ui.button(label="Selesai & Ajukan", style=discord.ButtonStyle.success)
     async def submit(self, interaction: discord.Interaction, button):
