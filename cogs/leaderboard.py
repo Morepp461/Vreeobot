@@ -171,16 +171,15 @@ def _draw_section(draw, y, title, rows, kind):
 
 def _build_racing_background(height: int) -> Image.Image:
     image = Image.new("RGBA", (WIDTH, height), (4, 6, 10, 255))
-    px = image.load()
+    draw = ImageDraw.Draw(image, "RGBA")
     for y in range(height):
         t = y / max(1, height - 1)
         r = int(12 - 8 * t)
         g = int(18 - 11 * t)
         b = int(29 - 16 * t)
-        for x in range(WIDTH):
-            horizon = max(0.0, 1.0 - abs(y - height * 0.22) / (height * 0.5))
-            glow = int(5 * horizon)
-            px[x, y] = (r + glow, g + glow, b + glow, 255)
+        horizon = max(0.0, 1.0 - abs(y - height * 0.22) / (height * 0.5))
+        glow = int(5 * horizon)
+        draw.line((0, y, WIDTH, y), fill=(r + glow, g + glow, b + glow, 255))
 
     lights = Image.new("RGBA", (WIDTH, height), (0, 0, 0, 0))
     ld = ImageDraw.Draw(lights, "RGBA")
