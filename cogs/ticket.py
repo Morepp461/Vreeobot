@@ -233,8 +233,15 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
         except Exception:
             await interaction.followup.send("Request gagal. Tidak ada perubahan yang dianggap berhasil. Input ulang.", ephemeral=True)
             return
+        context = await asyncio.to_thread(
+            sheets.get_development_ticket_context,
+            str(interaction.guild_id), str(interaction.channel_id), str(interaction.user.id),
+        )
+        if not context:
+            await interaction.followup.send("Dev Point berhasil diproses, tetapi screening ulang gagal. Cek /development.", ephemeral=True)
+            return
         await interaction.followup.send(
-            embed=_development_embed(context["scope"], context["target"], data),
+            embed=_development_embed(context["scope"], context["target"], context["development"]),
             ephemeral=False,
         )
 
