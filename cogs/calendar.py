@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
+from premium_graphics import render_calendar
 
 
 def _parse_rounds(raw: str) -> list[tuple[str, str]]:
@@ -67,11 +68,11 @@ class Calendar(commands.GroupCog, name="calendar"):
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
         current = cfg.get("current_round") if cfg else ""
 
-        lines = []
-        for r in rounds:
-            marker = " 👈" if r["round"] == current else ""
-            lines.append(f"Round {r['round']}: {r['circuit']}{marker}")
-        await interaction.followup.send("**jadwal Race**\n" + "\n".join(lines))
+        image = await asyncio.to_thread(render_calendar, rounds, current)
+        await interaction.followup.send(
+            file=discord.File(image, filename="season-calendar.png"),
+            ephemeral=False,
+        )
 
     @app_commands.command(name="current", description="Lihat round yang lagi berjalan/berikutnya")
     async def current(self, interaction: discord.Interaction):
