@@ -110,7 +110,7 @@ def round_label(value) -> str:
 
 def render_calendar(rounds, current=""):
     cols, card_w, card_h = 5, 278, 202
-    rows = max(1, math.ceil(min(len(rounds), 25) / cols))
+    rows = 5
     h = 270 + rows * (card_h + 18) + 80
     im = bg(h, CYAN, VIOLET)
     d = ImageDraw.Draw(im, "RGBA")
