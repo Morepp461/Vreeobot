@@ -817,6 +817,8 @@ def _development_sheet_snapshot(ws, scope: str):
 
 
 def add_development_points(sheet_name: str, scope: str, amount: int) -> dict:
+    if scope not in {"team", "driver"}:
+        raise ValueError("Scope Development tidak valid.")
     if amount < 10:
         raise ValueError("Request Dev Point minimal 10.")
     if not get_development_config()["open"]:
