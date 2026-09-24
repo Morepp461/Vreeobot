@@ -11,6 +11,7 @@ SPREADSHEET_ID = os.getenv("SPREADSHEET_ID")
 DEVELOPMENT_SPREADSHEET_ID = os.getenv("DEVELOPMENT_SPREADSHEET_ID")
 MEMBERS_SPREADSHEET_ID = os.getenv("MEMBERS_SPREADSHEET_ID")
 MEMBERS_SHEET_NAME = os.getenv("MEMBERS_SHEET_NAME", "Members")
+DEVELOPMENT_CONFIG_SHEET_NAME = os.getenv("DEVELOPMENT_CONFIG_SHEET_NAME", "DevelopmentConfig")
 
 # --- Cara A: OAuth akun Google pribadi (dipakai kalau project kena kebijakan yang
 # ngeblokir pembuatan service account key). Diisi dari hasil get_refresh_token.py
