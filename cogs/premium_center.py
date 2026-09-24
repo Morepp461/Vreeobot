@@ -7,10 +7,20 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
-from premium_data import get_audit_log, get_development_history, get_hall_of_fame, get_history_count
+from premium_data import (
+    add_hall_of_fame_entry,
+    get_audit_log,
+    get_development_history,
+    get_hall_of_fame,
+    get_history_count,
+)
 from premium_graphics import (
-    render_audit, render_control, render_hall, render_history,
-    render_profile, render_race_center,
+    render_audit,
+    render_control,
+    render_hall,
+    render_history,
+    render_profile,
+    render_race_center,
 )
 
 
@@ -21,12 +31,56 @@ def _next_round(rounds, current):
     return rounds[0] if rounds else None
 
 
+def _resolve_admin_target(target: str) -> tuple[str, dict] | None:
+    key = target.strip().casefold()
+    if not key:
+        return None
+    targets = sheets.get_admin_development_targets()
+    if key in {x.strip().casefold() for x in targets["teams"]}:
+        return "team", sheets.read_team_development(target)
+    if key in {x.strip().casefold() for x in targets["drivers"]}:
+        return "driver", sheets.read_driver_development(target)
+    return None
+
+
+class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
+    season = discord.ui.TextInput(label="Season", placeholder="Contoh: 1", max_length=4)
+    entry_type = discord.ui.TextInput(label="Type", placeholder="TEAM atau DRIVER", max_length=6)
+    rank = discord.ui.TextInput(label="Rank", placeholder="Contoh: 1", max_length=3)
+    team = discord.ui.TextInput(label="Team", placeholder="Wajib untuk TEAM dan DRIVER", max_length=100)
+    driver = discord.ui.TextInput(label="Driver", placeholder="Wajib jika type DRIVER", required=False, max_length=100)
+    total = discord.ui.TextInput(label="Total Upgrade", placeholder="Contoh: 42", max_length=12)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not sheets.is_admin_member(str(interaction.user.id)):
+            await interaction.response.send_message("Khusus Admin.", ephemeral=True)
+            return
+        try:
+            await asyncio.to_thread(
+                add_hall_of_fame_entry,
+                season=int(self.season.value.strip()),
+                entry_type=self.entry_type.value.strip(),
+                rank=int(self.rank.value.strip()),
+                team=self.team.value.strip(),
+                driver=self.driver.value.strip(),
+                total=float(self.total.value.strip().replace(",", ".")),
+                actor=str(interaction.user),
+            )
+        except (ValueError, TypeError) as exc:
+            await interaction.response.send_message(f"Input ditolak: {exc}", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "Hall of Fame berhasil ditambahkan ke Google Sheets. 🏆",
+            ephemeral=True,
+        )
+
+
 class PremiumCenter(commands.GroupCog, name="race"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
 
-    @app_commands.command(name="weekend", description="Tampilkan Race Weekend Center premium.")
+    @app_commands.command(name="weekend", description="Tampilkan Race Weekend Center.")
     async def weekend(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=False)
         guild_id = str(interaction.guild_id)
@@ -38,13 +92,34 @@ class PremiumCenter(commands.GroupCog, name="race"):
         image = await asyncio.to_thread(render_race_center, cur, nxt)
         await interaction.followup.send(file=discord.File(image, filename="race-weekend.png"))
 
-    @app_commands.command(name="profile", description="Tampilkan Team/Driver Profile premium.")
-    async def profile(self, interaction: discord.Interaction):
+    @app_commands.command(name="profile", description="Tampilkan profile Team/Driver.")
+    @app_commands.describe(target="Khusus Admin: nama Team atau Driver yang ingin dilihat.")
+    async def profile(self, interaction: discord.Interaction, target: str = ""):
         await interaction.response.defer(ephemeral=False)
         member = await asyncio.to_thread(sheets.get_member_by_discord_id, str(interaction.user.id))
         if not member or member["status"].strip().lower() not in {"", "active"}:
             await interaction.followup.send("Akun kamu belum punya profile aktif.", ephemeral=True)
             return
+
+        is_admin = await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id))
+        if is_admin:
+            if not target.strip():
+                await interaction.followup.send("Admin: isi target dengan nama Team atau Driver.", ephemeral=True)
+                return
+            resolved = await asyncio.to_thread(_resolve_admin_target, target)
+            if not resolved:
+                await interaction.followup.send("Target tidak ditemukan di daftar Development aktif.", ephemeral=True)
+                return
+            scope, dev = resolved
+            admin_member = {
+                "name": target if scope == "driver" else "",
+                "team": target,
+                "category": "driver" if scope == "driver" else "team",
+            }
+            image = await asyncio.to_thread(render_profile, admin_member, dev)
+            await interaction.followup.send(file=discord.File(image, filename="profile.png"))
+            return
+
         access = await asyncio.to_thread(sheets.get_member_development_access, str(interaction.user.id))
         if not access or access["scope"] == "admin":
             await interaction.followup.send("Profile Development hanya tersedia untuk Team/Driver.", ephemeral=True)
@@ -52,24 +127,47 @@ class PremiumCenter(commands.GroupCog, name="race"):
         image = await asyncio.to_thread(render_profile, member, access["development"])
         await interaction.followup.send(file=discord.File(image, filename="profile.png"))
 
-    @app_commands.command(name="history", description="Tampilkan Development History milikmu.")
-    async def history(self, interaction: discord.Interaction):
+    @app_commands.command(name="history", description="Tampilkan Development History.")
+    @app_commands.describe(target="Khusus Admin: nama Team atau Driver.")
+    async def history(self, interaction: discord.Interaction, target: str = ""):
         await interaction.response.defer(ephemeral=False)
+        is_admin = await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id))
+        if is_admin:
+            if not target.strip():
+                await interaction.followup.send("Admin: isi target dengan nama Team atau Driver.", ephemeral=True)
+                return
+            resolved = await asyncio.to_thread(_resolve_admin_target, target)
+            if not resolved:
+                await interaction.followup.send("Target tidak ditemukan di daftar Development aktif.", ephemeral=True)
+                return
+            rows = await asyncio.to_thread(get_development_history, target)
+            image = await asyncio.to_thread(render_history, target, rows)
+            await interaction.followup.send(file=discord.File(image, filename="development-history.png"))
+            return
+
         member = await asyncio.to_thread(sheets.get_member_by_discord_id, str(interaction.user.id))
         if not member or member["status"].strip().lower() not in {"", "active"}:
             await interaction.followup.send("Akun kamu belum punya profile aktif.", ephemeral=True)
             return
-        target = member["team"] if member["category"].strip().lower() in {"team", "team owner", "principal"} else member["name"]
-        rows = await asyncio.to_thread(get_development_history, target)
-        image = await asyncio.to_thread(render_history, target, rows)
+        target_name = member["team"] if member["category"].strip().lower() in {"team", "team owner", "principal"} else member["name"]
+        rows = await asyncio.to_thread(get_development_history, target_name)
+        image = await asyncio.to_thread(render_history, target_name, rows)
         await interaction.followup.send(file=discord.File(image, filename="development-history.png"))
 
-    @app_commands.command(name="hall", description="Tampilkan Hall of Fame season.")
+    @app_commands.command(name="hall", description="Tampilkan Hall of Fame.")
     async def hall(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=False)
         rows = await asyncio.to_thread(get_hall_of_fame)
         image = await asyncio.to_thread(render_hall, rows)
         await interaction.followup.send(file=discord.File(image, filename="hall-of-fame.png"))
+
+    @app_commands.command(name="hall-input", description="Admin: input record Hall of Fame.")
+    async def hall_input(self, interaction: discord.Interaction):
+        allowed = await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id))
+        if not allowed:
+            await interaction.response.send_message("Khusus Admin.", ephemeral=True)
+            return
+        await interaction.response.send_modal(HallInputModal())
 
     @app_commands.command(name="control", description="Admin: tampilkan FIA Control Center.")
     async def control(self, interaction: discord.Interaction):
