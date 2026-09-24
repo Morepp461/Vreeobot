@@ -5,6 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
+from premium_data import archive_current_season
 
 
 class Tutup(commands.GroupCog, name="tutup"):
@@ -21,6 +22,9 @@ class Tutup(commands.GroupCog, name="tutup"):
 
         await interaction.response.defer(ephemeral=True)
         try:
+            # Archive the season before rollover. If archiving fails, the rollover
+            # is aborted so historical records are never silently lost.
+            await asyncio.to_thread(archive_current_season)
             result = await asyncio.to_thread(sheets.close_development_season)
         except ValueError as e:
             await interaction.followup.send(str(e), ephemeral=True)
