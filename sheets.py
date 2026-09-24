@@ -694,7 +694,7 @@ def read_driver_development(sheet_name: str) -> dict:
     return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "skills": skills}
 
 
-def read_team_development(sheet_name: str) -> dict:
+def read_team_development(sheet_name: str, include_all_zwei: bool = False) -> dict:
     ws = get_development_sheet(sheet_name)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     dev_point = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
@@ -708,7 +708,7 @@ def read_team_development(sheet_name: str) -> dict:
             parts.append({"name": row[0], "initial": initial, "final": final})
 
     zwei_parts = []
-    excluded_zwei = set() if sheet_name.strip().casefold() == "ardent gp" else {
+    excluded_zwei = set() if (include_all_zwei or sheet_name.strip().casefold() == "ardent gp") else {
         "race pace", "qualifying pace", "engine power"
     }
     for row in rows[27:43]:

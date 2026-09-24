@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import math
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -60,9 +61,9 @@ def fit(d, text, f, width):
     return (text.rstrip() + "…") if text else "…"
 
 
-def save(im):
+def save(im, optimize=True):
     out = io.BytesIO()
-    im.convert("RGB").save(out, "PNG", optimize=True)
+    im.convert("RGB").save(out, "PNG", optimize=optimize)
     out.seek(0)
     return out
 
@@ -101,8 +102,14 @@ def _glow(im, box, color, blur=80, alpha=45):
 
 
 
+@lru_cache(maxsize=2)
 def _calendar_bg(height: int, accent=TEAL, second=PURPLE):
-    im = _dark(height, (7, 12, 25, 255))
+    gradient = Image.new("RGBA", (1, height), (0, 0, 0, 0))
+    gd0 = ImageDraw.Draw(gradient, "RGBA")
+    for y in range(height):
+        t = y / max(1, height - 1)
+        gd0.point((0, y), fill=(7 + int(8 * t), 12 + int(8 * t), 25 + int(13 * t), 255))
+    im = gradient.resize((W, height), Image.Resampling.BILINEAR)
     glow = Image.new("RGBA", (W, height), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow, "RGBA")
     gd.ellipse((-260, -260, 650, 700), fill=accent[:3] + (48,))
@@ -140,19 +147,19 @@ def render_calendar(rounds, current=""):
         r = rounds[i]
         active = str(r["round"]) == str(current)
         fill = (18, 37, 54, 245) if active else (12, 20, 37, 232)
-        outline = CYAN if active else GRID
+        outline = TEAL if active else GRID
         d.rounded_rectangle((x, y, x+card_w, y+card_h), 18, fill=fill, outline=outline, width=2)
         try:
             round_no = int(float(r["round"]))
             round_text = f"ROUND {round_no:02d}"
         except (TypeError, ValueError):
             round_text = f"ROUND {str(r['round']).strip()[:4]}"
-        sharp(d, (x+20, y+18), round_text, F_HEAD, CYAN if active else MUTED)
+        sharp(d, (x+20, y+18), round_text, F_HEAD, TEAL if active else MUTED)
         sharp(d, (x+20, y+60), fit(d, r["circuit"], F_BODY_B, card_w-40), F_BODY_B, TEXT)
         sharp(d, (x+20, y+108), "GRAND PRIX", F_TINY, MUTED)
         sharp(d, (x+20, y+138), "CURRENT ROUND" if active else "CHAMPIONSHIP", F_SMALL, PINK if active else (112,130,153,255))
     sharp(d, (82, h-44), "VREEOBOT  •  RACE OPERATIONS  •  SEASON CALENDAR", F_TINY, MUTED)
-    return save(im)
+    return save(im, optimize=False)
 
 
 
