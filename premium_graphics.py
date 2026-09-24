@@ -53,14 +53,16 @@ F_PROFILE_STAT = font(43, True)
 
 # Total Development cards intentionally use a lighter, regular-weight font.
 def _thin_font(size: int):
+    # Use a genuinely light system font; never fall back to the project's bold display fonts.
     candidates = [
-        Path(ImageFont.__file__).resolve().parent / "fonts" / "DejaVuSans.ttf",
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-ExtraLight.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Light.ttf"),
+        Path("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"),
     ]
     for path in candidates:
         if path.exists():
             return ImageFont.truetype(str(path), size)
-    return font(size, False)
+    return ImageFont.load_default()
 
 
 F_PROFILE_TOTAL = _thin_font(43)
