@@ -708,8 +708,9 @@ def read_team_development(sheet_name: str) -> dict:
             parts.append({"name": row[0], "initial": initial, "final": final})
 
     zwei_parts = []
+    excluded_zwei = {"race pace", "qualifying pace", "engine power"}
     for row in rows[27:43]:
-        if len(row) >= 11 and row[0]:
+        if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
             initial = _num(row[1])
             final = _num(row[10])
             zwei_parts.append({"name": row[0], "initial": initial, "final": final})
