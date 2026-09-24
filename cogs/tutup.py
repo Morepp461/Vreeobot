@@ -22,6 +22,14 @@ class Tutup(commands.GroupCog, name="tutup"):
 
         await interaction.response.defer(ephemeral=True)
         try:
+            cfg = await asyncio.to_thread(sheets.get_development_config)
+            if cfg["open"]:
+                await interaction.followup.send(
+                    "Tutup Development/Balance terlebih dahulu sebelum /tutup season.",
+                    ephemeral=True,
+                )
+                return
+
             # Archive the season before rollover. If archiving fails, the rollover
             # is aborted so historical records are never silently lost.
             await asyncio.to_thread(archive_current_season)
