@@ -46,9 +46,24 @@ F_BODY_B = font(24, True)
 F_SMALL = font(17)
 F_BIG = font(43, True)
 F_TINY = font(14, True)
-# Race Profile uses a dedicated geometric font so numeric glyphs (especially 5/6) stay distinct.
+
+# Race Profile telemetry values use League Spartan for compact, distinct numerals.
 F_PROFILE_VALUE = font(17, True)
 F_PROFILE_STAT = font(43, True)
+
+# Total Development cards intentionally use a lighter, regular-weight font.
+def _thin_font(size: int):
+    candidates = [
+        Path(ImageFont.__file__).resolve().parent / "fonts" / "DejaVuSans.ttf",
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    ]
+    for path in candidates:
+        if path.exists():
+            return ImageFont.truetype(str(path), size)
+    return font(size, False)
+
+
+F_PROFILE_TOTAL = _thin_font(43)
 
 
 def sharp(d, xy, text, f, fill=TEXT):
@@ -228,7 +243,7 @@ def render_profile(member, dev, leaderboard=None):
         x = 78 + i * 485
         _glass_panel(d, (x, 250, x+450, 390), 22, fill=(18,32,51,145), outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
-        sharp(d, (x+24, 305), value, F_PROFILE_STAT, accent if i != 1 else WHITE)
+        sharp(d, (x+24, 305), value, F_PROFILE_TOTAL, accent if i != 1 else WHITE)
     items = dev.get("skills", [])
     sharp(d, (78, 450), "DRIVER SKILLS", F_SECTION, accent)
     for i, item in enumerate(items[:8]):
@@ -270,7 +285,7 @@ def _render_team_profile_section(member, dev, items, section, accent, variant):
         fill = (18,32,51,145) if variant == "premio" else (25,20,49,150)
         _glass_panel(d, (x, 250, x+450, 390), 22, fill=fill, outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
-        sharp(d, (x+24, 305), value, F_PROFILE_STAT, accent if i != 1 else WHITE)
+        sharp(d, (x+24, 305), value, F_PROFILE_TOTAL, accent if i != 1 else WHITE)
 
     sharp(d, (78, 440), f"{section} CAR PARTS", F_SECTION, accent)
     if variant == "zwei":
