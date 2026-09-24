@@ -112,6 +112,8 @@ class PremiumCenter(commands.GroupCog, name="race"):
                 await interaction.followup.send("Target tidak ditemukan di daftar Development aktif.", ephemeral=True)
                 return
             scope, dev = resolved
+            if scope == "team":
+                dev = await asyncio.to_thread(sheets.read_team_development, target, True)
             admin_member = {
                 "name": target if scope == "driver" else "",
                 "team": target,
@@ -136,6 +138,9 @@ class PremiumCenter(commands.GroupCog, name="race"):
             await interaction.followup.send("Profile Development hanya tersedia untuk Team/Driver.", ephemeral=True)
             return
         if access["scope"] == "team":
+            access["development"] = await asyncio.to_thread(
+                sheets.read_team_development, member["team"], True
+            )
             premio_image = await asyncio.to_thread(
                 render_team_profile_premio, member, access["development"]
             )
