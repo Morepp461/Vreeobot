@@ -9,6 +9,8 @@ from discord.ext import commands
 import sheets
 from premium_graphics import render_calendar
 
+_CALENDAR_CACHE: dict[str, tuple[tuple[tuple[str, str], ...], str, object]] = {}
+
 
 def _parse_rounds(raw: str) -> list[tuple[str, str]]:
     """
@@ -49,6 +51,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         guild_id = str(interaction.guild_id)
         await asyncio.to_thread(sheets.replace_calendar, guild_id, parsed)
         await asyncio.to_thread(sheets.upsert_guild_config, guild_id, current_round=parsed[0][0])
+        _CALENDAR_CACHE.pop(guild_id, None)
 
         listing = "\n".join(f"Round {r}: {c}" for r, c in parsed)
         await interaction.followup.send(
@@ -60,15 +63,29 @@ class Calendar(commands.GroupCog, name="calendar"):
     async def list_calendar(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=False, thinking=False)
         guild_id = str(interaction.guild_id)
-        rounds = await asyncio.to_thread(sheets.get_calendar, guild_id)
+        rounds_task = asyncio.to_thread(sheets.get_calendar, guild_id)
+        cfg_task = asyncio.to_thread(sheets.get_guild_config, guild_id)
+        rounds, cfg = await asyncio.gather(rounds_task, cfg_task)
         if not rounds:
             await interaction.followup.send("Belum ada jadwal. Hubungi admin.", ephemeral=True)
             return
 
-        cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
         current = cfg.get("current_round") if cfg else ""
 
-        image = await asyncio.to_thread(render_calendar, rounds, current)
+        cache_key = (
+            guild_id,
+            tuple((str(r["round"]), str(r["circuit"])) for r in rounds[:25]),
+            str(current),
+        )
+        cached = _CALENDAR_CACHE.get(guild_id)
+        if cached and cached[0] == cache_key[1] and cached[1] == cache_key[2]:
+            image = cached[2]
+            image.seek(0)
+        else:
+            image = await asyncio.to_thread(render_calendar, rounds, current)
+            _CALENDAR_CACHE[guild_id] = (cache_key[1], cache_key[2], image)
+            image.seek(0)
+
         await interaction.followup.send(
             file=discord.File(image, filename="season-calendar.png"),
             ephemeral=False,
@@ -137,6 +154,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         if not ok:
             await interaction.followup.send(f"Round {round} gak ketemu di jadwal.", ephemeral=True)
             return
+        _CALENDAR_CACHE.pop(guild_id, None)
         await interaction.followup.send(f"Round {round} di-update jadi **{circuit}** ✅", ephemeral=True)
 
     @app_commands.command(name="add", description="KHUSUS ADMIN. Tambah 1 round baru tanpa nimpa yang lain")
@@ -153,6 +171,7 @@ class Calendar(commands.GroupCog, name="calendar"):
             )
             return
         await asyncio.to_thread(sheets.add_calendar_round, guild_id, round, circuit)
+        _CALENDAR_CACHE.pop(guild_id, None)
         await interaction.followup.send(f"Round {round}: **{circuit}** ditambahin ke jadwal ✅", ephemeral=True)
 
     @app_commands.command(name="remove", description="KHUSUS ADMIN. Hapus 1 round dari jadwal")
@@ -165,6 +184,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         if not ok:
             await interaction.followup.send(f"Round {round} gak ketemu di jadwal.", ephemeral=True)
             return
+        _CALENDAR_CACHE.pop(guild_id, None)
 
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
         if cfg and cfg.get("current_round") == round:
