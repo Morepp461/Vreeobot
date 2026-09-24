@@ -49,6 +49,19 @@ FONT_BODY_BOLD = _font("Philosopher-BoldItalic.ttf", 23)
 FONT_RANK = _font("Philosopher-BoldItalic.ttf", 25)
 FONT_SCORE = _font("Philosopher-BoldItalic.ttf", 30)
 FONT_FOOTER = _font("Philosopher-BoldItalic.ttf", 17)
+TEXT_STROKE = 1
+
+
+def _sharp_text(draw, xy, text, font, fill):
+    draw.text(
+        xy,
+        text,
+        font=font,
+        fill=fill,
+        stroke_width=TEXT_STROKE,
+        stroke_fill=fill,
+    )
+
 
 
 def _fmt(value):
@@ -68,7 +81,7 @@ def _fit_text(draw, text: str, font, max_width: int) -> str:
 
 def _right_text(draw, text, x, y, font, fill):
     bbox = draw.textbbox((0, 0), text, font=font)
-    draw.text((x - (bbox[2] - bbox[0]), y), text, font=font, fill=fill)
+    _sharp_text(draw, (x - (bbox[2] - bbox[0]), y), text, font, fill)
 
 
 def _rank_fill(rank: int):
@@ -89,7 +102,7 @@ def _draw_top_accent(draw):
 def _draw_title(draw):
     x = MARGIN_X
     y = 34
-    draw.text((x, y), "DEVELOPMENT CHAMPIONSHIP", font=FONT_TITLE, fill=TEXT)
+    _sharp_text(draw, (x, y), "DEVELOPMENT CHAMPIONSHIP", FONT_TITLE, TEXT)
     _sharp_text(draw, (x + 4, y + 73), "F1-STYLE TEAM & DRIVER STANDINGS", FONT_SUBTITLE, GOLD)
     draw.line(
         (x, y + 108, WIDTH - MARGIN_X, y + 108),
@@ -110,7 +123,7 @@ def _draw_section(draw, y, title, rows, kind):
         width=2,
     )
     draw.rectangle((x1, y, x1 + 7, y + panel_h), fill=RED)
-    draw.text((x1 + 30, y + 19), title, font=FONT_SECTION, fill=TEXT)
+    _sharp_text(draw, (x1 + 30, y + 19), title, FONT_SECTION, TEXT)
     _sharp_text(draw, (x2 - 210, y + 25), "TOTAL UPGRADE", FONT_HEADER, MUTED)
 
     header_y = y + SECTION_HEADER_H
@@ -126,13 +139,13 @@ def _draw_section(draw, y, title, rows, kind):
 
     if kind == "team":
         rank_x, team_x, score_x = x1 + 30, x1 + 125, x2 - 35
-        draw.text((rank_x, header_y + 15), "#", font=FONT_HEADER, fill=MUTED)
-        draw.text((team_x, header_y + 15), "TEAM", font=FONT_HEADER, fill=MUTED)
+        _sharp_text(draw, (rank_x, header_y + 15), "#", FONT_HEADER, MUTED)
+        _sharp_text(draw, (team_x, header_y + 15), "TEAM", FONT_HEADER, MUTED)
     else:
         rank_x, team_x, driver_x, score_x = x1 + 30, x1 + 125, x1 + 650, x2 - 35
-        draw.text((rank_x, header_y + 15), "#", font=FONT_HEADER, fill=MUTED)
-        draw.text((team_x, header_y + 15), "TEAM", font=FONT_HEADER, fill=MUTED)
-        draw.text((driver_x, header_y + 15), "DRIVER", font=FONT_HEADER, fill=MUTED)
+        _sharp_text(draw, (rank_x, header_y + 15), "#", FONT_HEADER, MUTED)
+        _sharp_text(draw, (team_x, header_y + 15), "TEAM", FONT_HEADER, MUTED)
+        _sharp_text(draw, (driver_x, header_y + 15), "DRIVER", FONT_HEADER, MUTED)
 
     for i, item in enumerate(rows, start=1):
         row_y = header_y + COLUMN_HEADER_H + (i - 1) * ROW_H
@@ -141,20 +154,20 @@ def _draw_section(draw, y, title, rows, kind):
         draw.line((x1 + 20, row_y + ROW_H, x2 - 20, row_y + ROW_H), fill=GRID, width=1)
 
         rank = f"{i:02d}"
-        draw.text((rank_x, row_y + 11), rank, font=FONT_RANK, fill=_rank_fill(i))
+        _sharp_text(draw, (rank_x, row_y + 11), rank, FONT_RANK, _rank_fill(i))
 
         if kind == "team":
             team = _fit_text(draw, item["team"], FONT_BODY_BOLD, score_x - team_x - 170)
-            draw.text((team_x, row_y + 12), team, font=FONT_BODY_BOLD, fill=TEXT)
+            _sharp_text(draw, (team_x, row_y + 12), team, FONT_BODY_BOLD, TEXT)
         else:
             team = _fit_text(draw, item["team"], FONT_BODY, driver_x - team_x - 28)
             driver = _fit_text(draw, item["driver"], FONT_BODY_BOLD, score_x - driver_x - 160)
-            draw.text((team_x, row_y + 13), team, font=FONT_BODY, fill=MUTED)
-            draw.text((driver_x, row_y + 12), driver, font=FONT_BODY_BOLD, fill=TEXT)
+            _sharp_text(draw, (team_x, row_y + 13), team, FONT_BODY, MUTED)
+            _sharp_text(draw, (driver_x, row_y + 12), driver, FONT_BODY_BOLD, TEXT)
 
         total = _fmt(item["total_upgrade"])
         _right_text(draw, total, score_x - 30, row_y + 7, FONT_SCORE, _rank_fill(i))
-        draw.text((score_x - 24, row_y + 18), "UP", font=FONT_HEADER, fill=MUTED)
+        _sharp_text(draw, (score_x - 24, row_y + 18), "UP", FONT_HEADER, MUTED)
 
     return y + panel_h
 
