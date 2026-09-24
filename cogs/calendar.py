@@ -9,6 +9,8 @@ from discord.ext import commands
 import sheets
 from premium_graphics import render_calendar
 
+_CALENDAR_CACHE: dict[str, tuple[tuple[tuple[str, str], ...], str, object]] = {}
+
 
 def _parse_rounds(raw: str) -> list[tuple[str, str]]:
     """
@@ -68,7 +70,20 @@ class Calendar(commands.GroupCog, name="calendar"):
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
         current = cfg.get("current_round") if cfg else ""
 
-        image = await asyncio.to_thread(render_calendar, rounds, current)
+        cache_key = (
+            guild_id,
+            tuple((str(r["round"]), str(r["circuit"])) for r in rounds[:25]),
+            str(current),
+        )
+        cached = _CALENDAR_CACHE.get(guild_id)
+        if cached and cached[0] == cache_key[1] and cached[1] == cache_key[2]:
+            image = cached[2]
+            image.seek(0)
+        else:
+            image = await asyncio.to_thread(render_calendar, rounds, current)
+            _CALENDAR_CACHE[guild_id] = (cache_key[1], cache_key[2], image)
+            image.seek(0)
+
         await interaction.followup.send(
             file=discord.File(image, filename="season-calendar.png"),
             ephemeral=False,
