@@ -225,7 +225,7 @@ def render_race_center(current, nxt):
 
 
 def render_profile(member, dev, leaderboard=None):
-    h = 760
+    h = 930
     im = _dark(h, (7, 12, 23, 255))
     d = ImageDraw.Draw(im, "RGBA")
     _grid(d, h, 120)
@@ -255,7 +255,7 @@ def render_profile(member, dev, leaderboard=None):
         ratio = max(0, min(1, float(item["final"] or 0) / 100))
         d.rectangle((790, y+10, 790 + int(590*ratio), y+23), fill=accent)
         sharp(d, (1405, y-3), f"{item['final']:g}", F_PROFILE_VALUE, accent)
-    sharp(d, (78, 715), "DRIVER TELEMETRY  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
+    sharp(d, (78, 885), "DRIVER TELEMETRY  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
     return save(im)
 
 
