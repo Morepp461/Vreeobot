@@ -123,7 +123,7 @@ def render_calendar(rounds, current=""):
     cols, card_w, card_h = 5, 278, 202
     rows = 5
     h = 270 + rows * (card_h + 18) + 80
-    im = _calendar_bg(h, CYAN, PURPLE)
+    im = _calendar_bg(h, TEAL, PURPLE)
     d = ImageDraw.Draw(im, "RGBA")
     sharp(d, (82, 62), "SEASON RACE CALENDAR", F_TITLE, TEXT)
     sharp(d, (86, 139), "25-ROUND CHAMPIONSHIP SCHEDULE", F_SUB, CYAN)
