@@ -935,8 +935,8 @@ def close_development_season() -> dict:
                     if final_value is None:
                         raise ValueError(f"Nilai Akhir tidak valid di {ws.title}!K{row_no}.")
                     data.append({"range": f"'{ws.title}'!B{row_no}", "values": [[final_value]]})
+                # C:I are the seven balancing periods. J (Total Upgrade) stays as a formula and recalculates to 0.
                 data.append({"range": f"'{ws.title}'!C{start}:I{end}", "values": [[0] * 7 for _ in range(end - start + 1)]})
-                data.append({"range": f"'{ws.title}'!J{start}:J{end}", "values": [[0] for _ in range(end - start + 1)]})
 
         # Satu spreadsheet-level batch untuk seluruh season rollover.
         data.append({
