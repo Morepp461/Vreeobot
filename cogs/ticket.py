@@ -222,7 +222,7 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
     amount = discord.ui.TextInput(label="Jumlah Dev Point", placeholder="Minimal 10", required=True, max_length=4)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=False)
+        await interaction.response.defer(ephemeral=False, thinking=True)
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=False)
@@ -267,7 +267,7 @@ class DevelopmentUpgradeModal(discord.ui.Modal):
         self.add_item(self.points)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=False)
+        await interaction.response.defer(ephemeral=False, thinking=True)
         try:
             amount = int(str(self.points.value).strip())
             if amount <= 0:
@@ -387,7 +387,7 @@ class DevelopmentUpgradeEditModal(discord.ui.Modal):
         self.add_item(self.points)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=False)
+        await interaction.response.defer(ephemeral=False, thinking=True)
         try:
             amount = int(str(self.points.value).strip())
             if amount <= 0:
@@ -639,7 +639,7 @@ class DevelopmentTicketView(discord.ui.View):
 
     @discord.ui.button(label="PREMIO", style=discord.ButtonStyle.secondary, custom_id="devticket:premio")
     async def premio(self, interaction, button):
-        await interaction.response.defer(ephemeral=False)
+        await interaction.response.defer(ephemeral=False, thinking=True)
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=False)
@@ -655,7 +655,7 @@ class DevelopmentTicketView(discord.ui.View):
 
     @discord.ui.button(label="ZWEI", style=discord.ButtonStyle.secondary, custom_id="devticket:zwei")
     async def zwei(self, interaction, button):
-        await interaction.response.defer(ephemeral=False)
+        await interaction.response.defer(ephemeral=False, thinking=True)
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=False)
@@ -671,7 +671,7 @@ class DevelopmentTicketView(discord.ui.View):
 
     @discord.ui.button(label="Driver Skills", style=discord.ButtonStyle.secondary, custom_id="devticket:driver")
     async def driver(self, interaction, button):
-        await interaction.response.defer(ephemeral=False)
+        await interaction.response.defer(ephemeral=False, thinking=True)
         context = await _dev_context(interaction)
         if not context:
             await interaction.followup.send("Tiket/data tidak valid. Input ulang.", ephemeral=False)
