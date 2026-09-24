@@ -102,8 +102,8 @@ def _draw_top_accent(draw):
 def _draw_title(draw):
     x = MARGIN_X
     y = 34
-    _sharp_text(draw, (x, y), "DEVELOPMENT CHAMPIONSHIP", FONT_TITLE, TEXT)
-    _sharp_text(draw, (x + 4, y + 73), "F1-STYLE TEAM & DRIVER STANDINGS", FONT_SUBTITLE, GOLD)
+    _sharp_text(draw, (x, y), "DEVELOPMENT LEADERBOARD", FONT_TITLE, TEXT)
+    _sharp_text(draw, (x + 4, y + 73), "TEAM & DRIVER STANDINGS", FONT_SUBTITLE, GOLD)
     draw.line(
         (x, y + 108, WIDTH - MARGIN_X, y + 108),
         fill=(180, 190, 202, 95),
