@@ -103,7 +103,6 @@ def _glow(im, box, color, blur=80, alpha=45):
 
 
 @lru_cache(maxsize=2)
-@lru_cache(maxsize=2)
 def _calendar_bg(height: int, accent=TEAL, second=PURPLE):
     gradient = Image.new("RGBA", (1, height), (0, 0, 0, 0))
     gd0 = ImageDraw.Draw(gradient, "RGBA")
@@ -160,7 +159,7 @@ def render_calendar(rounds, current=""):
         sharp(d, (x+20, y+108), "GRAND PRIX", F_TINY, MUTED)
         sharp(d, (x+20, y+138), "CURRENT ROUND" if active else "CHAMPIONSHIP", F_SMALL, PINK if active else (112,130,153,255))
     sharp(d, (82, h-44), "VREEOBOT  •  RACE OPERATIONS  •  SEASON CALENDAR", F_TINY, MUTED)
-    return save(im)
+    return save(im, optimize=False)
 
 
 
