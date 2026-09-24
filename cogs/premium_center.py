@@ -21,6 +21,8 @@ from premium_graphics import (
     render_history,
     render_profile,
     render_race_center,
+    render_team_profile_premio,
+    render_team_profile_zwei,
 )
 
 
@@ -115,16 +117,40 @@ class PremiumCenter(commands.GroupCog, name="race"):
                 "team": target,
                 "category": "driver" if scope == "driver" else "team",
             }
-            image = await asyncio.to_thread(render_profile, admin_member, dev)
-            await interaction.followup.send(file=discord.File(image, filename="profile.png"))
+            if scope == "team":
+                premio_image = await asyncio.to_thread(render_team_profile_premio, admin_member, dev)
+                zwei_image = await asyncio.to_thread(render_team_profile_zwei, admin_member, dev)
+                await interaction.followup.send(
+                    files=[
+                        discord.File(premio_image, filename="profile-premio.png"),
+                        discord.File(zwei_image, filename="profile-zwei.png"),
+                    ]
+                )
+            else:
+                image = await asyncio.to_thread(render_profile, admin_member, dev)
+                await interaction.followup.send(file=discord.File(image, filename="profile.png"))
             return
 
         access = await asyncio.to_thread(sheets.get_member_development_access, str(interaction.user.id))
         if not access or access["scope"] == "admin":
             await interaction.followup.send("Profile Development hanya tersedia untuk Team/Driver.", ephemeral=True)
             return
-        image = await asyncio.to_thread(render_profile, member, access["development"])
-        await interaction.followup.send(file=discord.File(image, filename="profile.png"))
+        if access["scope"] == "team":
+            premio_image = await asyncio.to_thread(
+                render_team_profile_premio, member, access["development"]
+            )
+            zwei_image = await asyncio.to_thread(
+                render_team_profile_zwei, member, access["development"]
+            )
+            await interaction.followup.send(
+                files=[
+                    discord.File(premio_image, filename="profile-premio.png"),
+                    discord.File(zwei_image, filename="profile-zwei.png"),
+                ]
+            )
+        else:
+            image = await asyncio.to_thread(render_profile, member, access["development"])
+            await interaction.followup.send(file=discord.File(image, filename="profile.png"))
 
     @app_commands.command(name="history", description="Tampilkan Development History.")
     @app_commands.describe(target="Khusus Admin: nama Team atau Driver.")
