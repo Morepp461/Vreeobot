@@ -93,6 +93,13 @@ class TicketCategorySelect(discord.ui.Select):
                 reason=f"Tiket '{category}' dibuka oleh {interaction.user}",
             )
         except discord.Forbidden:
+            if category.strip().casefold() in {"team development", "driver development"}:
+                await interaction.followup.send(
+                    "Development ticket wajib private thread karena berisi data Development. "
+                    "Bot tidak punya izin membuat private thread di channel ini.",
+                    ephemeral=True,
+                )
+                return
             try:
                 thread = await channel.create_thread(
                     name=thread_name,
