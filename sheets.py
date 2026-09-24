@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,7 @@ from config import (
     DEVELOPMENT_SPREADSHEET_ID,
     MEMBERS_SPREADSHEET_ID,
     MEMBERS_SHEET_NAME,
+    DEVELOPMENT_CONFIG_SHEET_NAME,
 )
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -72,6 +74,8 @@ HIGHLIGHT_HEADER = ["Guild ID", "Channel ID", "Threshold"]
 TICKET_CONFIG_HEADER = ["Guild ID", "Ticket Channel ID"]
 TICKET_CATEGORY_HEADER = ["Guild ID", "Category", "Emoji"]
 TICKET_ROLE_HEADER = ["Guild ID", "Category", "Role ID"]
+DEVELOPMENT_CONFIG_HEADER = ["Season", "Balancing Open", "Current Period", "Team Cap", "Driver Cap"]
+
 TICKET_LOG_HEADER = [
     "Guild ID", "Thread ID", "Category",
     "Opened By ID", "Opened By", "Opened At",
@@ -79,6 +83,7 @@ TICKET_LOG_HEADER = [
 ]
 
 _client = None
+_development_write_lock = threading.Lock()
 
 
 def get_client():
@@ -552,6 +557,68 @@ def get_development_spreadsheet():
     return get_client().open_by_key(DEVELOPMENT_SPREADSHEET_ID)
 
 
+def get_development_config_sheet():
+    return _get_or_create_worksheet(DEVELOPMENT_CONFIG_SHEET_NAME, DEVELOPMENT_CONFIG_HEADER)
+
+
+def get_development_config() -> dict:
+    ws = get_development_config_sheet()
+    records = ws.get_all_values()
+    if len(records) < 2 or len(records[1]) < 5:
+        ws.update("A1:E2", [
+            DEVELOPMENT_CONFIG_HEADER,
+            ["1", "FALSE", "1", "80", "55"],
+        ])
+        records = ws.get_all_values()
+    row = records[1]
+    return {
+        "season": int(_num(row[0]) or 1),
+        "open": str(row[1]).strip().upper() == "TRUE",
+        "period": int(_num(row[2]) or 1),
+        "team_cap": _num(row[3]) or 80,
+        "driver_cap": _num(row[4]) or 55,
+    }
+
+
+def set_development_config(**fields):
+    with _development_write_lock:
+        ws = get_development_config_sheet()
+        cfg = get_development_config()
+        values = {
+            "season": cfg["season"],
+            "open": "TRUE" if cfg["open"] else "FALSE",
+            "period": cfg["period"],
+            "team_cap": cfg["team_cap"],
+            "driver_cap": cfg["driver_cap"],
+        }
+        values.update(fields)
+
+        if "team_cap" in fields or "driver_cap" in fields:
+            teams, drivers = _season_target_sheet_names()
+            if "team_cap" in fields:
+                team_cap = float(values["team_cap"])
+                for name in teams:
+                    rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+                    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
+                    if used is not None and used > team_cap:
+                        raise ValueError(f"Team cap {team_cap:g} lebih kecil dari Used TDP {used:g} pada {name}.")
+            if "driver_cap" in fields:
+                driver_cap = float(values["driver_cap"])
+                for name in drivers:
+                    rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+                    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
+                    if used is not None and used > driver_cap:
+                        raise ValueError(f"Driver cap {driver_cap:g} lebih kecil dari Used DDP {used:g} pada {name}.")
+
+        ws.update("A2:E2", [[
+            str(values["season"]),
+            str(values["open"]).upper() if isinstance(values["open"], str) else ("TRUE" if values["open"] else "FALSE"),
+            str(values["period"]),
+            str(values["team_cap"]),
+            str(values["driver_cap"]),
+        ]])
+
+
 def get_members_sheet():
     sh = get_client().open_by_key(MEMBERS_SPREADSHEET_ID)
     try:
@@ -641,8 +708,9 @@ def read_team_development(sheet_name: str) -> dict:
             parts.append({"name": row[0], "initial": initial, "final": final})
 
     zwei_parts = []
+    excluded_zwei = {"race pace", "qualifying pace", "engine power"}
     for row in rows[27:43]:
-        if len(row) >= 11 and row[0]:
+        if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
             initial = _num(row[1])
             final = _num(row[10])
             zwei_parts.append({"name": row[0], "initial": initial, "final": final})
@@ -745,6 +813,164 @@ def get_admin_development_targets() -> dict:
                 teams.append(member["team"])
 
     return {"teams": teams, "drivers": drivers}
+
+
+def _development_rows(rows, scope: str, category: str | None = None):
+    if scope == "driver":
+        return [(idx, row) for idx, row in enumerate(rows[4:12], start=5) if len(row) >= 11 and row[0]]
+    if category == "PREMIO":
+        return [(idx, row) for idx, row in enumerate(rows[6:22], start=7) if len(row) >= 11 and row[0]]
+    excluded = {"race pace", "qualifying pace", "engine power"}
+    return [
+        (idx, row) for idx, row in enumerate(rows[27:43], start=28)
+        if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded
+    ]
+
+
+def _development_sheet_snapshot(ws, scope: str):
+    rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    dev_point = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else None
+    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
+    if dev_point is None or used is None:
+        raise ValueError("Struktur sheet Development tidak valid.")
+    return rows, dev_point, used
+
+
+def add_development_points(sheet_name: str, scope: str, amount: int) -> dict:
+    if scope not in {"team", "driver"}:
+        raise ValueError("Scope Development tidak valid.")
+    if amount < 10:
+        raise ValueError("Request Dev Point minimal 10.")
+    if not get_development_config()["open"]:
+        raise ValueError("Development/Balance sedang ditutup.")
+    with _development_write_lock:
+        cfg = get_development_config()
+        if not cfg["open"]:
+            raise ValueError("Development/Balance sedang ditutup.")
+        ws = get_development_sheet(sheet_name)
+        rows, dev_point, used = _development_sheet_snapshot(ws, scope)
+        ws.update("E3", [[dev_point + amount]])
+        return {
+            "dev_point": dev_point + amount,
+            "used_dp": used,
+            "available_dp": dev_point + amount - used,
+        }
+
+
+def apply_development_upgrades(sheet_name: str, scope: str, category: str | None, selections: list[tuple[str, int]]) -> dict:
+    if not selections:
+        raise ValueError("Tidak ada upgrade yang dipilih.")
+    with _development_write_lock:
+        cfg = get_development_config()
+        if not cfg["open"]:
+            raise ValueError("Development/Balance sedang ditutup.")
+        period = cfg["period"]
+        if period < 1 or period > 7:
+            raise ValueError("Periode balancing aktif tidak valid.")
+        ws = get_development_sheet(sheet_name)
+        rows, dev_point, used = _development_sheet_snapshot(ws, scope)
+        available = dev_point - used
+        total = sum(amount for _, amount in selections)
+        if any(not isinstance(amount, int) or amount <= 0 for _, amount in selections):
+            raise ValueError("Setiap upgrade harus berupa angka bulat positif.")
+        if total > available:
+            raise ValueError(f"Upgrade ditolak: total {total} DP melebihi Available {available} DP.")
+        cap = cfg["team_cap"] if scope == "team" else cfg["driver_cap"]
+        if used + total > cap:
+            raise ValueError(f"Upgrade ditolak: Development Cap {cap} akan terlewati ({used + total}).")
+
+        targets = _development_rows(rows, scope, category)
+        by_name = {row[0].strip().casefold(): (idx, row) for idx, row in targets}
+        normalized = {}
+        for name, amount in selections:
+            key = name.strip().casefold()
+            if key not in by_name:
+                raise ValueError(f"Item Development tidak valid: {name}.")
+            normalized[key] = normalized.get(key, 0) + amount
+
+        period_col = 2 + period  # C=3 for period 1, ... I=9 for period 7
+        updates = []
+        for key, amount in normalized.items():
+            row_idx, row = by_name[key]
+            current = _num(row[period_col - 1]) or 0
+            final = _num(row[10])
+            if final is None:
+                raise ValueError(f"Nilai Akhir untuk {row[0]} tidak valid.")
+            if final + amount > 100:
+                raise ValueError(f"Upgrade {row[0]} ditolak: Nilai Akhir akan melebihi 100.")
+            col_letter = chr(ord("A") + period_col - 1)
+            updates.append({"range": f"{col_letter}{row_idx}", "values": [[current + amount]]})
+
+        # Satu batch write: kalau salah satu range gagal, request tidak diterapkan parsial.
+        sh = get_development_spreadsheet()
+        sh.values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": updates,
+        })
+        return read_driver_development(sheet_name) if scope == "driver" else read_team_development(sheet_name)
+
+
+def _season_target_sheet_names():
+    members = get_members_sheet().get_all_values()
+    teams, drivers = set(), set()
+    for row in members[1:]:
+        if len(row) < 7 or not _is_active_member({
+            "status": row[6],
+        }):
+            continue
+        if row[4].strip():
+            teams.add(row[4].strip())
+        if row[5].strip().casefold() == "driver" or row[3].strip().casefold() == "driver":
+            if row[2].strip():
+                drivers.add(row[2].strip())
+    return sorted(teams), sorted(drivers)
+
+
+def close_development_season() -> dict:
+    with _development_write_lock:
+        cfg = get_development_config()
+        if cfg["open"]:
+            raise ValueError("Tutup Development/Balance terlebih dahulu sebelum /tutup season.")
+        sh = get_development_spreadsheet()
+        teams, drivers = _season_target_sheet_names()
+        targets = [(name, "team") for name in teams] + [(name, "driver") for name in drivers]
+        if not targets:
+            raise ValueError("Tidak ada target Team/Driver Development.")
+        prepared = []
+        for name, scope in targets:
+            ws = get_development_sheet(name)
+            rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+            blocks = [(7, 22), (28, 43)] if scope == "team" else [(5, 12)]
+            for start, end in blocks:
+                if len(rows) < end or any(len(rows[r - 1]) < 11 or not rows[r - 1][0] for r in range(start, end + 1)):
+                    raise ValueError(f"Struktur sheet Development tidak valid: {name}.")
+            prepared.append((ws, scope, rows))
+
+        data = []
+        for ws, scope, rows in prepared:
+            blocks = [(7, 22), (28, 43)] if scope == "team" else [(5, 12)]
+            for start, end in blocks:
+                for row_no in range(start, end + 1):
+                    final_value = _num(rows[row_no - 1][10])
+                    if final_value is None:
+                        raise ValueError(f"Nilai Akhir tidak valid di {ws.title}!K{row_no}.")
+                    data.append({"range": f"'{ws.title}'!B{row_no}", "values": [[final_value]]})
+                # C:I are the seven balancing periods. J (Total Upgrade) stays as a formula and recalculates to 0.
+                data.append({"range": f"'{ws.title}'!C{start}:I{end}", "values": [[0] * 7 for _ in range(end - start + 1)]})
+
+        # Satu spreadsheet-level batch untuk seluruh season rollover.
+        data.append({
+            "range": f"'{DEVELOPMENT_CONFIG_SHEET_NAME}'!A2:E2",
+            "values": [[
+                str(cfg["season"] + 1), "FALSE", "1",
+                str(cfg["team_cap"]), str(cfg["driver_cap"]),
+            ]],
+        })
+        sh.values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
+        return {"season": cfg["season"] + 1, "teams": len(teams), "drivers": len(drivers)}
 
 
 def get_member_development_access(discord_user_id: str) -> dict | None:
@@ -894,6 +1120,54 @@ def log_ticket_open(guild_id: str, thread_id: str, category: str, user_id: str, 
         user_id, username, now.strftime("%Y-%m-%d %H:%M:%S"),
         "", "", "",
     ])
+
+
+def get_ticket_log_entry(guild_id: str, thread_id: str) -> dict | None:
+    ws = get_ticket_log_sheet()
+    records = ws.get_all_values()
+    for row in records[1:]:
+        if len(row) >= 6 and row[0] == guild_id and row[1] == thread_id:
+            return {
+                "guild_id": row[0],
+                "thread_id": row[1],
+                "category": row[2].strip(),
+                "opened_by_id": row[3].strip(),
+                "opened_by": row[4].strip(),
+                "opened_at": row[5].strip(),
+                "closed_by_id": row[6].strip() if len(row) > 6 else "",
+                "closed_by": row[7].strip() if len(row) > 7 else "",
+                "closed_at": row[8].strip() if len(row) > 8 else "",
+            }
+    return None
+
+
+def get_development_ticket_context(guild_id: str, thread_id: str, user_id: str) -> dict | None:
+    ticket = get_ticket_log_entry(guild_id, thread_id)
+    if not ticket:
+        return None
+    category = ticket["category"].strip().casefold()
+    if category not in {"team development", "driver development"}:
+        return None
+    if ticket["opened_by_id"] != str(user_id):
+        return None
+    if ticket["closed_by_id"]:
+        return None
+
+    access = get_member_development_access(str(user_id))
+    if not access or access["scope"] == "admin":
+        return None
+    if category == "team development" and access["scope"] != "team":
+        return None
+    if category == "driver development" and access["scope"] != "driver":
+        return None
+
+    return {
+        "ticket": ticket,
+        "scope": access["scope"],
+        "member": access["member"],
+        "target": access["member"]["team"] if access["scope"] == "team" else access["member"]["name"],
+        "development": access["development"],
+    }
 
 
 def log_ticket_close(guild_id: str, thread_id: str, closed_by_id: str, closed_by_name: str):
