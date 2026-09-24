@@ -199,7 +199,7 @@ def render_race_center(current, nxt):
 
 
 def render_profile(member, dev, leaderboard=None):
-    h = 1080
+    h = 1320
     im = _dark(h, (7, 12, 23, 255))
     d = ImageDraw.Draw(im, "RGBA")
     _grid(d, h, 120)
@@ -224,15 +224,15 @@ def render_profile(member, dev, leaderboard=None):
         sharp(d, (x+24, 305), value, F_BIG, accent if i != 1 else WHITE)
     items = dev.get("skills") if "skills" in dev else dev.get("parts", [])
     sharp(d, (78, 450), "DEVELOPMENT TELEMETRY", F_SECTION, accent)
-    for i, item in enumerate(items[:8]):
-        y = 515 + i * 60
+    for i, item in enumerate(items[:16]):
+        y = 515 + i * 48
         sharp(d, (82, y), fit(d, item["name"], F_BODY, 560), F_BODY, WHITE)
         sharp(d, (700, y), f"{item['initial']:g}", F_SMALL, MUTED)
         d.rectangle((790, y+10, 1380, y+23), fill=(37,44,53,255))
         ratio = max(0, min(1, float(item["final"] or 0) / 100))
         d.rectangle((790, y+10, 790 + int(590*ratio), y+23), fill=accent)
         sharp(d, (1405, y-3), f"{item['final']:g}", F_BODY_B, accent)
-    sharp(d, (78, 1025), "TELEMETRY CARD  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
+    sharp(d, (78, 1265), "TELEMETRY CARD  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
     return save(im)
 
 
