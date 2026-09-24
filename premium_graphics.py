@@ -199,21 +199,18 @@ def render_race_center(current, nxt):
 
 
 def render_profile(member, dev, leaderboard=None):
-    h = 1320
+    h = 760
     im = _dark(h, (7, 12, 23, 255))
     d = ImageDraw.Draw(im, "RGBA")
     _grid(d, h, 120)
-    accent = TEAL if member["category"].strip().lower() == "driver" else BLUE
-    im = _glow(im, (-200, 300, 620, 1100), accent, 100, 34)
-    d = ImageDraw.Draw(im, "RGBA")
-    name = member["name"] if member["category"].strip().lower() == "driver" else member["team"]
-    subtitle = "DRIVER" if member["category"].strip().lower() == "driver" else "TEAM"
+    accent = TEAL
+    name = member["name"]
     sharp(d, (78, 48), "VREEOBOT / PROFILE", F_HEAD, accent)
     sharp(d, (78, 92), fit(d, name.upper(), F_TITLE, 1020), F_TITLE, WHITE)
-    sharp(d, (80, 172), subtitle + " DEVELOPMENT TELEMETRY", F_SUB, MUTED)
+    sharp(d, (80, 172), "DRIVER DEVELOPMENT TELEMETRY", F_SUB, MUTED)
     d.line((78, 215, 1522, 215), fill=accent, width=4)
     stats = [
-        ("AVAILABLE", f"{dev['available_dp']:g} {'DDP' if subtitle == 'DRIVER' else 'TDP'}"),
+        ("AVAILABLE", f"{dev['available_dp']:g} DDP"),
         ("DEV POINT", f"{dev['dev_point']:g}"),
         ("USED", f"{dev['used_dp']:g}"),
     ]
@@ -222,9 +219,9 @@ def render_profile(member, dev, leaderboard=None):
         _glass_panel(d, (x, 250, x+450, 390), 22, fill=(18,32,51,145), outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
         sharp(d, (x+24, 305), value, F_BIG, accent if i != 1 else WHITE)
-    items = dev.get("skills") if "skills" in dev else dev.get("parts", [])
-    sharp(d, (78, 450), "DEVELOPMENT TELEMETRY", F_SECTION, accent)
-    for i, item in enumerate(items[:16]):
+    items = dev.get("skills", [])
+    sharp(d, (78, 450), "DRIVER SKILLS", F_SECTION, accent)
+    for i, item in enumerate(items[:8]):
         y = 515 + i * 48
         sharp(d, (82, y), fit(d, item["name"], F_BODY, 560), F_BODY, WHITE)
         sharp(d, (700, y), f"{item['initial']:g}", F_SMALL, MUTED)
@@ -232,8 +229,68 @@ def render_profile(member, dev, leaderboard=None):
         ratio = max(0, min(1, float(item["final"] or 0) / 100))
         d.rectangle((790, y+10, 790 + int(590*ratio), y+23), fill=accent)
         sharp(d, (1405, y-3), f"{item['final']:g}", F_BODY_B, accent)
-    sharp(d, (78, 1265), "TELEMETRY CARD  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
+    sharp(d, (78, 715), "DRIVER TELEMETRY  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
     return save(im)
+
+
+def _render_team_profile_section(member, dev, items, section, accent, variant):
+    # Team profile sengaja dipisah menjadi PREMIO dan ZWEI supaya 16+16
+    # telemetry tidak dipaksa masuk satu canvas. Keduanya tetap liquid-glass,
+    # tetapi punya visual identity berbeda.
+    h = 1040
+    base = (7, 12, 23, 255) if variant == "premio" else (10, 9, 24, 255)
+    im = _dark(h, base)
+    im = _glow(im, (-220, 180, 650, 980), accent, 110, 32)
+    im = _glow(im, (1080, -160, 1740, 620), PURPLE if variant == "zwei" else BLUE, 120, 20)
+    d = ImageDraw.Draw(im, "RGBA")
+    _grid(d, h, 120)
+
+    sharp(d, (78, 48), "VREEOBOT / TEAM PROFILE", F_HEAD, accent)
+    sharp(d, (78, 92), fit(d, member["team"].upper(), F_TITLE, 1050), F_TITLE, WHITE)
+    sharp(d, (80, 172), section + "  /  DEVELOPMENT TELEMETRY", F_SUB, accent)
+    d.line((78, 215, 1522, 215), fill=accent, width=4)
+
+    stats = [
+        ("AVAILABLE", f"{dev['available_dp']:g} TDP"),
+        ("DEV POINT", f"{dev['dev_point']:g}"),
+        ("USED", f"{dev['used_dp']:g}"),
+    ]
+    for i, (label, value) in enumerate(stats):
+        x = 78 + i * 485
+        fill = (18,32,51,145) if variant == "premio" else (25,20,49,150)
+        _glass_panel(d, (x, 250, x+450, 390), 22, fill=fill, outline=(255,255,255,65), accent=accent, width=1)
+        sharp(d, (x+24, 270), label, F_TINY, MUTED)
+        sharp(d, (x+24, 305), value, F_BIG, accent if i != 1 else WHITE)
+
+    sharp(d, (78, 440), f"{section} CAR PARTS", F_SECTION, accent)
+    if variant == "zwei":
+        sharp(d, (1110, 454), "ZWEI / FULL SPEC", F_TINY, MUTED)
+
+    for i, item in enumerate(items[:16]):
+        y = 505 + i * 31
+        _glass_panel(
+            d, (82, y-8, 1518, y+28), 10,
+            fill=(18,32,51,105) if variant == "premio" else (27,22,50,110),
+            outline=(255,255,255,34), accent=None, width=1,
+        )
+        sharp(d, (100, y), fit(d, item["name"], F_SMALL, 520), F_SMALL, WHITE)
+        sharp(d, (690, y), f"{item['initial']:g}", F_TINY, MUTED)
+        d.rectangle((775, y+8, 1345, y+17), fill=(37,44,53,220))
+        ratio = max(0, min(1, float(item["final"] or 0) / 100))
+        d.rectangle((775, y+8, 775 + int(570*ratio), y+17), fill=accent)
+        sharp(d, (1380, y-2), f"{item['final']:g}", F_SMALL, accent)
+
+    footer = "PREMIO / PRIMARY PACKAGE" if variant == "premio" else "ZWEI / SECONDARY PACKAGE • ALL 16 CAR PARTS"
+    sharp(d, (78, 990), footer, F_TINY, MUTED)
+    return save(im)
+
+
+def render_team_profile_premio(member, dev):
+    return _render_team_profile_section(member, dev, dev.get("parts", []), "PREMIO", RED, "premio")
+
+
+def render_team_profile_zwei(member, dev):
+    return _render_team_profile_section(member, dev, dev.get("zwei_parts", []), "ZWEI", PURPLE, "zwei")
 
 
 def render_history(target, rows):
