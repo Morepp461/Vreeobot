@@ -51,7 +51,7 @@ class TicketCategorySelect(discord.ui.Select):
         if category in (NONE_VALUE, PLACEHOLDER_VALUE):
             await interaction.response.send_message(
                 "Panel ini belum siap / belum ada kategori. Hubungi admin buat `/ticket panel` ulang.",
-                ephemeral=False,
+                ephemeral=True,
             )
             return
 
