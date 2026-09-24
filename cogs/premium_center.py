@@ -46,7 +46,6 @@ def _resolve_admin_target(target: str) -> tuple[str, dict] | None:
 class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
     season = discord.ui.TextInput(label="Season", placeholder="Contoh: 1", max_length=4)
     entry_type = discord.ui.TextInput(label="Type", placeholder="TEAM atau DRIVER", max_length=6)
-    rank = discord.ui.TextInput(label="Rank", placeholder="Contoh: 1", max_length=3)
     team = discord.ui.TextInput(label="Team", placeholder="Wajib untuk TEAM dan DRIVER", max_length=100)
     driver = discord.ui.TextInput(label="Driver", placeholder="Wajib jika type DRIVER", required=False, max_length=100)
     total = discord.ui.TextInput(label="Total Upgrade", placeholder="Contoh: 42", max_length=12)
@@ -60,7 +59,7 @@ class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
                 add_hall_of_fame_entry,
                 season=int(self.season.value.strip()),
                 entry_type=self.entry_type.value.strip(),
-                rank=int(self.rank.value.strip()),
+                rank=1,
                 team=self.team.value.strip(),
                 driver=self.driver.value.strip(),
                 total=float(self.total.value.strip().replace(",", ".")),
