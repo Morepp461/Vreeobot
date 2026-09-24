@@ -21,7 +21,7 @@ STROKE = 1
 
 
 def font(size: int, bold: bool = False):
-    names = ["Philosopher-BoldItalic.ttf", "Philosopher-Regular.ttf"] if bold else ["Philosopher-Regular.ttf", "Philosopher-BoldItalic.ttf"]
+    names = ["LeagueSpartan-Black.ttf", "BigShoulders-Bold.ttf", "Magz.otf"] if bold else ["BigShoulders-Bold.ttf", "Magz.otf", "LeagueSpartan-Black.ttf"]
     for name in names:
         path = FONT_DIR / name
         if path.exists():
@@ -29,14 +29,14 @@ def font(size: int, bold: bool = False):
     return ImageFont.load_default()
 
 
-F_TITLE = font(62, True)
-F_SUB = font(24, True)
-F_SECTION = font(30, True)
+F_TITLE = font(58, True)
+F_SUB = font(23, True)
+F_SECTION = font(29, True)
 F_HEAD = font(20, True)
-F_BODY = font(24)
-F_BODY_B = font(25, True)
-F_SMALL = font(18)
-F_BIG = font(42, True)
+F_BODY = font(23)
+F_BODY_B = font(24, True)
+F_SMALL = font(17)
+F_BIG = font(40, True)
 F_TINY = font(15, True)
 
 
