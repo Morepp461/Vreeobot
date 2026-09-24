@@ -491,6 +491,7 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
         self.data = data
         self.owner_id = int(owner_id)
         self.pending: list[tuple[str, int]] = []
+        self.submitting = False
         self.items = data["skills"] if scope == "driver" else (
             data["parts"] if category == "PREMIO" else data["zwei_parts"]
         )
@@ -538,6 +539,12 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
 
     @discord.ui.button(label="Selesai & Ajukan", style=discord.ButtonStyle.success)
     async def submit(self, interaction: discord.Interaction, button):
+        if self.submitting:
+            await interaction.response.send_message(
+                "⏳ Draft ini sedang diproses. Tunggu hasilnya dulu.",
+                ephemeral=False,
+            )
+            return
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message(
                 "Draft ini hanya bisa diajukan oleh pemilik tiket.",
@@ -551,9 +558,20 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
             )
             return
 
-        await interaction.response.defer(ephemeral=False)
+        # Acknowledge by disabling this session immediately. This prevents repeated
+        # clicks while the Google Sheets write is still running.
+        self.submitting = True
+        for child in self.children:
+            child.disabled = True
+        button.label = "⏳ Memproses..."
+        await interaction.response.edit_message(view=self)
         context = await _dev_context(interaction)
         if not context or context["scope"] != self.scope:
+            self.submitting = False
+            for child in self.children:
+                child.disabled = False
+            button.label = "Selesai & Ajukan"
+            await interaction.message.edit(view=self)
             await interaction.followup.send(
                 "Tiket/data tidak valid. Input ulang.",
                 ephemeral=False,
@@ -571,9 +589,19 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
         except ValueError as e:
             # Tidak ada write parsial: apply_development_upgrades memvalidasi seluruh draft
             # sebelum melakukan satu batch write.
+            self.submitting = False
+            for child in self.children:
+                child.disabled = False
+            button.label = "Selesai & Ajukan"
+            await interaction.message.edit(view=self)
             await interaction.followup.send(f"{e} Draft tidak diterapkan. Input ulang.", ephemeral=False)
             return
         except Exception:
+            self.submitting = False
+            for child in self.children:
+                child.disabled = False
+            button.label = "Selesai & Ajukan"
+            await interaction.message.edit(view=self)
             await interaction.followup.send(
                 "Upgrade gagal. Draft tidak diterapkan. Input ulang.",
                 ephemeral=False,
