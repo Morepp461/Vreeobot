@@ -914,7 +914,53 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             updates,
             value_input_option="USER_ENTERED",
         )
-        return read_driver_development(sheet_name) if scope == "driver" else read_team_development(sheet_name)
+
+        # Build the response from the snapshot we already fetched instead of doing
+        # another Google Sheets read. This removes one network round-trip from the
+        # submit path while preserving the same member-facing data.
+        for key, amount in normalized.items():
+            row_idx, row = by_name[key]
+            row[period_col - 1] = str((_num(row[period_col - 1]) or 0) + amount)
+            row[10] = str((_num(row[10]) or 0) + amount)
+
+        if scope == "driver":
+            skills = []
+            for row_idx, row in _development_rows(rows, "driver"):
+                skills.append({
+                    "name": row[0],
+                    "initial": _num(row[1]),
+                    "final": _num(row[10]),
+                })
+            return {
+                "dev_point": dev_point,
+                "available_dp": dev_point - (used + total),
+                "used_dp": used + total,
+                "skills": skills,
+            }
+
+        parts = []
+        for row_idx, row in _development_rows(rows, "team", "PREMIO"):
+            parts.append({
+                "name": row[0],
+                "initial": _num(row[1]),
+                "final": _num(row[10]),
+            })
+
+        zwei_parts = []
+        for row_idx, row in _development_rows(rows, "team", "ZWEI"):
+            zwei_parts.append({
+                "name": row[0],
+                "initial": _num(row[1]),
+                "final": _num(row[10]),
+            })
+
+        return {
+            "dev_point": dev_point,
+            "available_dp": dev_point - (used + total),
+            "used_dp": used + total,
+            "parts": parts,
+            "zwei_parts": zwei_parts,
+        }
 
 
 def _season_target_sheet_names():
