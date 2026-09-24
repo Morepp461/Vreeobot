@@ -47,11 +47,10 @@ F_SMALL = font(17)
 F_BIG = font(43, True)
 F_TINY = font(14, True)
 
-# Race Profile telemetry values use League Spartan for compact, distinct numerals.
-F_PROFILE_VALUE = font(17, True)
+# Race Profile stat cards stay bold and large; chart telemetry values stay light.
 F_PROFILE_STAT = font(43, True)
 
-# Total Development cards intentionally use a lighter, regular-weight font.
+# Race Profile chart values use a genuinely light font so the telemetry reads cleanly.
 def _thin_font(size: int):
     # Use a genuinely light system font; never fall back to the project's bold display fonts.
     candidates = [
@@ -65,7 +64,7 @@ def _thin_font(size: int):
     return ImageFont.load_default()
 
 
-F_PROFILE_TOTAL = _thin_font(43)
+F_PROFILE_VALUE = _thin_font(17)
 
 
 def sharp(d, xy, text, f, fill=TEXT):
@@ -287,7 +286,7 @@ def _render_team_profile_section(member, dev, items, section, accent, variant):
         fill = (18,32,51,145) if variant == "premio" else (25,20,49,150)
         _glass_panel(d, (x, 250, x+450, 390), 22, fill=fill, outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
-        sharp(d, (x+24, 305), value, F_PROFILE_TOTAL, accent if i != 1 else WHITE)
+        sharp(d, (x+24, 305), value, F_PROFILE_STAT, accent if i != 1 else WHITE)
 
     sharp(d, (78, 440), f"{section} CAR PARTS", F_SECTION, accent)
     if variant == "zwei":
