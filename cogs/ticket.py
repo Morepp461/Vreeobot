@@ -417,7 +417,6 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
 
 
 class DevelopmentTicketView(discord.ui.View):
-class DevelopmentTicketView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
@@ -437,7 +436,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part yang mau di-upgrade:",
-            view=DevelopmentUpgradeChoiceView("team", "PREMIO", context["development"]),
+            view=DevelopmentUpgradeSessionView("team", "PREMIO", context["development"]),
             ephemeral=True,
         )
 
@@ -453,7 +452,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part ZWEI yang mau di-upgrade:",
-            view=DevelopmentUpgradeChoiceView("team", "ZWEI", context["development"]),
+            view=DevelopmentUpgradeSessionView("team", "ZWEI", context["development"]),
             ephemeral=True,
         )
 
@@ -469,7 +468,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih driver skill yang mau di-upgrade:",
-            view=DevelopmentUpgradeChoiceView("driver", None, context["development"]),
+            view=DevelopmentUpgradeSessionView("driver", None, context["development"]),
             ephemeral=True,
         )
 
