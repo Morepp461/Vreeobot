@@ -937,15 +937,17 @@ def close_development_season() -> dict:
                 data.append({"range": f"'{ws.title}'!J{start}:J{end}", "values": [[0] for _ in range(end - start + 1)]})
 
         # Satu spreadsheet-level batch untuk seluruh season rollover.
+        data.append({
+            "range": f"'{DEVELOPMENT_CONFIG_SHEET_NAME}'!A2:E2",
+            "values": [[
+                str(cfg["season"] + 1), "FALSE", "1",
+                str(cfg["team_cap"]), str(cfg["driver_cap"]),
+            ]],
+        })
         sh.values_batch_update({
             "valueInputOption": "USER_ENTERED",
             "data": data,
         })
-        set_development_config(
-            season=cfg["season"] + 1,
-            open=False,
-            period=1,
-        )
         return {"season": cfg["season"] + 1, "teams": len(teams), "drivers": len(drivers)}
 
 
