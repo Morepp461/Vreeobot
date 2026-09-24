@@ -81,6 +81,11 @@ def record_development_event(
     ])
 
 
+def get_history_count() -> int:
+    ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
+    return max(0, len(ws.get_all_values()) - 1)
+
+
 def get_development_history(target: str, limit: int = 12) -> list[dict]:
     ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
     records = ws.get_all_values()
@@ -120,8 +125,13 @@ def get_audit_log(limit: int = 16) -> list[dict]:
 
 def archive_current_season() -> dict:
     cfg = sheets.get_development_config()
-    data = sheets.get_leaderboard_data()
     archive = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    existing = archive.get_all_values()
+    season_key = str(cfg["season"])
+    if any(len(row) >= 3 and row[0].strip() == season_key for row in existing[1:]):
+        return {"season": cfg["season"], "teams": 0, "drivers": 0, "already_archived": True}
+
+    data = sheets.get_leaderboard_data()
     timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
     rows = []
 
