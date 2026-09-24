@@ -228,17 +228,17 @@ def render_profile(member, dev, leaderboard=None):
         x = 78 + i * 485
         _glass_panel(d, (x, 250, x+450, 390), 22, fill=(18,32,51,145), outline=(255,255,255,65), accent=accent, width=1)
         sharp(d, (x+24, 270), label, F_TINY, MUTED)
-        sharp(d, (x+24, 305), value, F_BIG, accent if i != 1 else WHITE)
+        sharp(d, (x+24, 305), value, F_PROFILE_STAT, accent if i != 1 else WHITE)
     items = dev.get("skills", [])
     sharp(d, (78, 450), "DRIVER SKILLS", F_SECTION, accent)
     for i, item in enumerate(items[:8]):
         y = 515 + i * 48
         sharp(d, (82, y), fit(d, item["name"], F_BODY, 560), F_BODY, WHITE)
-        sharp(d, (700, y), f"{item['initial']:g}", F_SMALL, MUTED)
+        sharp(d, (700, y), f"{item['initial']:g}", F_PROFILE_VALUE, MUTED)
         d.rectangle((790, y+10, 1380, y+23), fill=(37,44,53,255))
         ratio = max(0, min(1, float(item["final"] or 0) / 100))
         d.rectangle((790, y+10, 790 + int(590*ratio), y+23), fill=accent)
-        sharp(d, (1405, y-3), f"{item['final']:g}", F_BODY_B, accent)
+        sharp(d, (1405, y-3), f"{item['final']:g}", F_PROFILE_VALUE, accent)
     sharp(d, (78, 715), "DRIVER TELEMETRY  /  LIVE DEVELOPMENT DATA", F_TINY, MUTED)
     return save(im)
 
@@ -284,7 +284,7 @@ def _render_team_profile_section(member, dev, items, section, accent, variant):
             outline=(255,255,255,34), accent=None, width=1,
         )
         sharp(d, (100, y), fit(d, item["name"], F_SMALL, 520), F_PROFILE_VALUE, WHITE)
-        sharp(d, (690, y), f"{item['initial']:g}", F_TINY, MUTED)
+        sharp(d, (690, y), f"{item['initial']:g}", F_PROFILE_VALUE, MUTED)
         d.rectangle((775, y+8, 1345, y+17), fill=(37,44,53,220))
         ratio = max(0, min(1, float(item["final"] or 0) / 100))
         d.rectangle((775, y+8, 775 + int(570*ratio), y+17), fill=accent)
