@@ -19,6 +19,8 @@ SCORING_HEADER = [
 
 DEFAULT_GP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
+# Qualification points are fixed by the league rules: top 6 only, P1-P6 = 6-1.
+DEFAULT_QUALIFICATION_POINTS = [6, 5, 4, 3, 2, 1]
 
 
 def _sheet():
