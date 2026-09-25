@@ -54,7 +54,7 @@ def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
             add(f"Baris {n}: team tidak terbaca", "team", n)
         if str(row.get("status", "FINISHED")).upper() == "FINISHED" and not str(row.get("time", "")).strip():
             add(f"Baris {n}: waktu finish tidak terbaca", "time", n)
-        if not str(row.get("tyres", "")).strip():
+        if view.session_type in {"RACE", "SPRINT"} and not str(row.get("tyres", "")).strip():
             add(f"Baris {n}: tyre tidak terbaca", "tyres", n)
 
     drivers = [str(r.get("driver", "")).strip().casefold() for r in parsed.results if str(r.get("driver", "")).strip()]
