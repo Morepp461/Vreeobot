@@ -344,19 +344,40 @@ class ParserWarningSelect(discord.ui.Select):
         self.options = [
             discord.SelectOption(
                 label=str(item["label"])[:100],
-                value=str(index),
+                # Bind the menu option to its actual warning target.
+                # Index-based values can point to another warning after the
+                # warning list changes between renders/interactions.
+                value=f"{item['field']}|{item['row'] if item['row'] is not None else ''}"[:100],
                 description="Pilih untuk memperbaiki warning ini",
             )
-            for index, item in enumerate(warnings[:25])
+            for item in warnings[:25]
         ] or [discord.SelectOption(label="Semua parser warning selesai", value="none")]
         self.disabled = not warnings
 
 
     async def callback(self, interaction: discord.Interaction):
         warnings = _warning_items(self.import_view)
+        selected = self.values[0]
+        if selected == "none":
+            await interaction.response.send_message("✅ Semua parser warning sudah selesai.", ephemeral=True)
+            return
         try:
-            item = warnings[int(self.values[0])]
-        except (IndexError, ValueError):
+            selected_field, selected_row = selected.split("|", 1)
+            selected_row_value = int(selected_row) if selected_row else None
+        except (ValueError, TypeError):
+            selected_field = ""
+            selected_row_value = None
+
+        item = next(
+            (
+                warning
+                for warning in warnings
+                if str(warning["field"]) == selected_field
+                and warning["row"] == selected_row_value
+            ),
+            None,
+        )
+        if item is None:
             await interaction.response.send_message("❌ Warning sudah berubah. Coba pilih lagi.", ephemeral=True)
             return
         await interaction.response.send_modal(
