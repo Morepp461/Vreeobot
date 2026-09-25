@@ -107,6 +107,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
 
         return None, None
 
+    @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.guild is None or message.author.bot:
             return
