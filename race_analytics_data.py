@@ -306,6 +306,22 @@ def rivalry_profile(
 
     close_races = [x for x in race["meetings"] if x["margin"] <= 1]
 
+    same_team = cross_team = 0
+    for meeting in race["meetings"]:
+        pair_rows = [r for r in results if str(r.get("race_id", "")) == str(meeting["id"])]
+        ar = next((r for r in pair_rows if _key(r.get("driver", "")) == ak), None)
+        br = next((r for r in pair_rows if _key(r.get("driver", "")) == bk), None)
+        if ar and br:
+            if _key(ar.get("team", "")) and _key(ar.get("team", "")) == _key(br.get("team", "")):
+                same_team += 1
+            else:
+                cross_team += 1
+
+    latest_race_round = max((_int(r.get("round")) for r in ordered_races if _int(r.get("round")) is not None), default=None)
+    last_meeting_round = race["meetings"][-1]["round"] if race["meetings"] else None
+    activity = "ACTIVE" if last_meeting_round is not None and last_meeting_round == latest_race_round else "INACTIVE"
+    relationship = "TEAMMATES" if same_team > cross_team else "CROSS-TEAM"
+
     def race_driver_stat(name: str) -> dict[str, Any]:
         rows = driver_rows(results, name)
         positions = [_int(r.get("pos")) for r in rows]
@@ -349,6 +365,10 @@ def rivalry_profile(
         "sprint_streak": streak(sprint),
         "close_races": len(close_races),
         "close_rate": (len(close_races) / len(race["meetings"]) * 100) if race["meetings"] else 0,
+        "same_team_meetings": same_team,
+        "cross_team_meetings": cross_team,
+        "relationship": relationship,
+        "activity": activity,
         "race_stats": {a: sa, b: sb},
         "poles": {a: pole_a, b: pole_b},
         "fastest_laps": {a: fl_a, b: fl_b},
