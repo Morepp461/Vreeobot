@@ -85,11 +85,15 @@ def _normalize_gap(value: str) -> str:
 
 def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.88) -> str:
     raw = re.sub(r"\s+", " ", raw).strip()
-    if not raw or not choices:
+    if not raw:
         return ""
+    if not choices:
+        # Roster lookup can fail temporarily. Preserve OCR text in the preview
+        # instead of falsely reporting every field as unreadable.
+        return raw
     choices = [str(choice).strip() for choice in choices if str(choice).strip()]
     if not choices:
-        return ""
+        return raw
     def norm(value: str) -> str:
         return re.sub(r"[^a-z0-9]+", "", value.casefold())
     raw_tokens = raw.split()
