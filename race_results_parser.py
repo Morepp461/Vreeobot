@@ -282,35 +282,55 @@ def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | N
 
 
 def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int] | None = None) -> list[str]:
-    center_y = (y1 + y2) // 2
+    """Detect tyre markers from per-compound connected components."""
     x1, x2 = x_range or (int(image.shape[1] * 0.86), int(image.shape[1] * 0.99))
     crop = image[y1:y2, max(0, x1):min(image.shape[1], x2)]
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    sat, val = hsv[:, :, 1], hsv[:, :, 2]
-    # Medium markers are yellow but can be rendered with lower saturation than
-    # Soft/Intermediate/Wet. Keep the yellow range in the contour mask even
-    # when compression/anti-aliasing drops saturation below 90.
-    yellow_mask = (hsv[:, :, 0] >= 10) & (hsv[:, :, 0] < 48) & (sat > 45) & (val > 100)
-    color_mask = (sat > 90) & (val > 120)
-    white_mask = (sat < 70) & (val > 180)
-    mask = (yellow_mask | color_mask | white_mask).astype(np.uint8) * 255
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    positions = []
-    for contour in contours:
-        x, y, cw, ch = cv2.boundingRect(contour)
-        if 6 <= cw <= max(30, crop.shape[1] // 4) and 6 <= ch <= max(30, crop.shape[0] - 2):
-            if 0.5 <= cw / max(ch, 1) <= 1.8:
-                positions.append(x + cw // 2)
-    positions = sorted(set(positions))
-    compounds = []
-    for x in positions:
-        compound = _classify_marker(crop, x, crop.shape[0] // 2)
-        if compound:
-            compounds.append(compound)
-    if compounds:
-        return compounds
-    return []
+    if crop.size == 0:
+        return []
 
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    masks = {
+        "R": (((hue < 12) | (hue > 168)) & (sat > 65) & (val > 90)),
+        "Y": ((hue >= 8) & (hue < 52) & (sat > 35) & (val > 90)),
+        "G": ((hue >= 38) & (hue < 95) & (sat > 55) & (val > 75)),
+        "B": ((hue >= 90) & (hue < 145) & (sat > 55) & (val > 75)),
+        "W": ((sat < 85) & (val > 165)),
+    }
+
+    detections = []
+    for code, raw in masks.items():
+        mask = raw.astype(np.uint8) * 255
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
+        count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
+        for label in range(1, count):
+            area = int(stats[label, cv2.CC_STAT_AREA])
+            cw = int(stats[label, cv2.CC_STAT_WIDTH])
+            ch = int(stats[label, cv2.CC_STAT_HEIGHT])
+            if area < 3 or cw < 2 or ch < 2:
+                continue
+            if cw > max(32, crop.shape[1] // 3) or ch > max(32, crop.shape[0] - 1):
+                continue
+            cx, cy = centroids[label]
+            detections.append((float(cx), float(cy), code, area))
+
+    if not detections:
+        return []
+
+    priority = {"Y": 5, "R": 4, "G": 3, "B": 2, "W": 1}
+    merged = []
+    for cx, cy, code, area in sorted(detections, key=lambda d: (d[0], -d[3])):
+        found = None
+        for i, (mx, my, mc, ma) in enumerate(merged):
+            if abs(cx - mx) <= max(4, crop.shape[1] * 0.018) and abs(cy - my) <= max(5, crop.shape[0] * 0.45):
+                found = i
+                break
+        if found is None:
+            merged.append((cx, cy, code, area))
+        elif priority.get(code, 0) > priority.get(merged[found][2], 0):
+            merged[found] = (cx, cy, code, area)
+
+    return [TYRE_NAMES[code] for _, _, code, _ in sorted(merged, key=lambda d: d[0])]
 
 
 
