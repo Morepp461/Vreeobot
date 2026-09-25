@@ -182,7 +182,8 @@ def _parse_header(
             value = value.split(label, 1)[1].lstrip(" :|-")
         value = re.sub(r"(?i)^driver of the day\s*:?\s*", "", value).strip()
         value = re.sub(r"\d+:\d{2}(?::\d{2})?[,:.]\d{3}.*$", "", value).strip(" :-|")
-        return _canonicalize(value, known_drivers)
+        canonical = _canonicalize(value, known_drivers)
+        return canonical or value
 
     fast_driver = driver_from_header(fast_text, "Fastest Lap")
     pole_driver = driver_from_header(pole_text, "Pole")
@@ -241,8 +242,13 @@ def parse_race_image(
 
         raw_name = _ocr(name_crop, psm=7, scale=5)
         driver = _canonicalize(raw_name, known_drivers)
+        if not driver:
+            driver = re.sub(r"\s+", " ", raw_name).strip()
 
-        team = _canonicalize(_ocr(team_crop, psm=6, scale=4), known_teams)
+        raw_team = _ocr(team_crop, psm=6, scale=4)
+        team = _canonicalize(raw_team, known_teams)
+        if not team:
+            team = re.sub(r"\s+", " ", raw_team).strip()
         grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5)
         if not re.fullmatch(r"\d{1,2}", grid):
             grid = ""
@@ -277,6 +283,10 @@ def parse_race_image(
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
+        elif known_drivers and not _canonicalize(driver, known_drivers):
+            row_warnings.append(
+                f"Baris {index + 1}: nama driver tidak cocok dengan roster event — gunakan Edit Driver."
+            )
         if not team:
             row_warnings.append(f"Baris {index + 1}: team tidak terbaca.")
         if status == "FINISHED" and not time:
