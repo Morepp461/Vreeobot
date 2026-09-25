@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -99,6 +100,7 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             "pos": "pos",
             "position": "pos",
             "fastest": "fastest_lap_driver",
+            "fastest_lap": "fastest_lap_driver",
             "fastest_lap_driver": "fastest_lap_driver",
             "fastest_time": "fastest_lap_time",
             "fastest_lap_time": "fastest_lap_time",
@@ -129,6 +131,36 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             return
 
         raw_value = str(self.value.value).strip()
+        # Allow one header edit such as "Harendro Prabu. 1:35:834".
+        if field in {"fastest_lap_driver", "pole_driver"}:
+            match = re.match(r"^(.+?)\s*(?:\.|\s+[-—]\s+)\s*(\d{1,2}:\d{2}(?::\d{3})?(?:[.,]\d{3})?)$", raw_value)
+            if match:
+                driver_part, time_part = match.groups()
+                if re.fullmatch(r"\d{1,2}:\d{2}:\d{3}", time_part):
+                    time_part = time_part.replace(":", ".", 1)
+                driver_canonical = _canonicalize(driver_part, self.import_view.known_drivers, threshold=0.94)
+                if not driver_canonical:
+                    await interaction.response.send_message(
+                        "❌ Nama driver tidak ditemukan di roster aktif event ini.", ephemeral=True
+                    )
+                    return
+                setattr(self.import_view.parsed, field, driver_canonical)
+                time_field = "fastest_lap_time" if field == "fastest_lap_driver" else "pole_time"
+                setattr(self.import_view.parsed, time_field, time_part.replace(",", "."))
+                await interaction.response.send_message(
+                    f"✅ {('Fastest Lap' if field == 'fastest_lap_driver' else 'Pole')} diperbarui.",
+                    ephemeral=True,
+                )
+                if self.import_view.message:
+                    await self.import_view.message.edit(
+                        embed=_preview_embed(
+                            self.import_view.parsed,
+                            self.import_view.round_no,
+                            self.import_view.division,
+                        ),
+                        view=self.import_view,
+                    )
+                return
         if not raw_value:
             await interaction.response.send_message("❌ Nilai baru tidak boleh kosong.", ephemeral=True)
             return
