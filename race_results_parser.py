@@ -482,13 +482,13 @@ def parse_race_image(
             driver_number = ""
 
         raw_name = _ocr(name_crop, psm=7, scale=5)
-        driver = _canonicalize(raw_name, known_drivers)
+        driver = _canonicalize(raw_name, known_drivers, threshold=0.86)
         if not driver and name_crop.size:
             # Italic/anti-aliased text can disappear in the normal grayscale OCR.
             # Retry with adaptive thresholding before raising a parser warning.
             for psm in (7, 13):
                 retry = _ocr(name_crop, psm=psm, scale=5, adaptive=True)
-                driver = _canonicalize(retry, known_drivers)
+                driver = _canonicalize(retry, known_drivers, threshold=0.86)
                 if driver:
                     break
         if not driver:
