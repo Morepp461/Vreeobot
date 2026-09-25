@@ -8,6 +8,7 @@ from discord.ext import commands
 
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
+from race_sessions_data import delete_session, find_session_by_hash, save_session
 from race_news import publish_race_news, delete_race_news
 from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
@@ -34,12 +35,13 @@ def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
     def add(label: str, field: str, row: int | None = None):
         items.append({"label": label, "field": field, "row": row})
 
-    if not parsed.fastest_lap_driver or not parsed.fastest_lap_time:
-        add("Fastest Lap tidak lengkap", "fastest_lap_driver")
-    if not parsed.pole_driver or not parsed.pole_time:
-        add("Pole tidak lengkap", "pole_driver")
-    if not parsed.driver_of_the_day:
-        add("Driver of the Day tidak terbaca", "driver_of_the_day")
+    if view.session_type == "RACE":
+        if not parsed.fastest_lap_driver or not parsed.fastest_lap_time:
+            add("Fastest Lap tidak lengkap", "fastest_lap_driver")
+        if not parsed.pole_driver or not parsed.pole_time:
+            add("Pole tidak lengkap", "pole_driver")
+        if not parsed.driver_of_the_day:
+            add("Driver of the Day tidak terbaca", "driver_of_the_day")
 
     for index, row in enumerate(parsed.results):
         n = index + 1
@@ -401,6 +403,7 @@ class RaceImportView(discord.ui.View):
         round_no: str,
         known_drivers: list[str],
         division: str,
+        session_type: str = "RACE",
     ):
         super().__init__(timeout=180)
         self.owner_id = owner_id
@@ -411,6 +414,7 @@ class RaceImportView(discord.ui.View):
         self.round_no = round_no
         self.known_drivers = known_drivers
         self.division = division
+        self.session_type = session_type
         self.message: discord.Message | discord.InteractionMessage | None = None
         self.completed = False
         self.initial_warning_count = max(1, len(_warning_items(self)))
@@ -476,21 +480,21 @@ class RaceImportView(discord.ui.View):
 
         await interaction.response.defer(ephemeral=True)
         try:
-            race_id = await asyncio.to_thread(
-                save_race,
-                self.guild_id,
-                self.round_no,
-                self.parsed.circuit,
-                self.division,
-                self.parsed.fastest_lap_driver,
-                self.parsed.fastest_lap_time,
-                self.parsed.pole_driver,
-                self.parsed.pole_time,
-                self.parsed.driver_of_the_day,
-                self.source_filename,
-                self.import_hash,
-                self.parsed.results,
-            )
+            if self.session_type == "RACE":
+                record_id = await asyncio.to_thread(
+                    save_race,
+                    self.guild_id, self.round_no, self.parsed.circuit, self.division,
+                    self.parsed.fastest_lap_driver, self.parsed.fastest_lap_time,
+                    self.parsed.pole_driver, self.parsed.pole_time,
+                    self.parsed.driver_of_the_day, self.source_filename,
+                    self.import_hash, self.parsed.results,
+                )
+            else:
+                record_id = await asyncio.to_thread(
+                    save_session,
+                    self.guild_id, self.round_no, self.parsed.circuit, self.session_type,
+                    self.division, self.source_filename, self.import_hash, self.parsed.results,
+                )
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
@@ -503,7 +507,7 @@ class RaceImportView(discord.ui.View):
             return
 
         try:
-            await publish_race_news(interaction.client, self.guild_id, race_id)
+            await publish_race_news(interaction.client, self.guild_id, record_id)
         except Exception as exc:
             print(f"Race news publish error: {exc}")
 
@@ -513,7 +517,7 @@ class RaceImportView(discord.ui.View):
         if self.message:
             await self.message.edit(view=self)
         await interaction.followup.send(
-            f"✅ Race result tersimpan sebagai **{race_id}**. "
+            f"✅ {self.session_type.title()} tersimpan sebagai **{record_id}**. "
             f"{len(self.parsed.results)} driver/result masuk ke ledger.",
             ephemeral=True,
         )
