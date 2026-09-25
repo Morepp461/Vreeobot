@@ -357,7 +357,7 @@ class RaceResults(commands.GroupCog, name="race-result"):
         )
 
         message = await interaction.followup.send(
-            embed=_preview_embed(parsed, round_no),
+            embed=_preview_embed(parsed, selected_round, division.value),
             view=view,
             ephemeral=True,
             wait=True,
