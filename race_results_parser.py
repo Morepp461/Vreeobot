@@ -167,11 +167,11 @@ def _parse_header(
 
     if landscape:
         circuit_crop = image[int(h * 0.025):int(h * 0.105), int(w * 0.10):int(w * 0.34)]
-        fast_crop = image[int(h * 0.105):int(h * 0.145), int(w * 0.11):int(w * 0.31)]
-        pole_crop = image[int(h * 0.105):int(h * 0.145), int(w * 0.29):int(w * 0.50)]
-        dotd_crop = image[int(h * 0.105):int(h * 0.145), int(w * 0.47):int(w * 0.76)]
-        fast_time_crop = image[int(h * 0.145):int(h * 0.180), int(w * 0.11):int(w * 0.31)]
-        pole_time_crop = image[int(h * 0.145):int(h * 0.180), int(w * 0.29):int(w * 0.50)]
+        fast_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.11):int(w * 0.31)]
+        pole_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.29):int(w * 0.50)]
+        dotd_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.47):int(w * 0.76)]
+        fast_time_crop = image[int(h * 0.160):int(h * 0.195), int(w * 0.11):int(w * 0.31)]
+        pole_time_crop = image[int(h * 0.160):int(h * 0.195), int(w * 0.29):int(w * 0.50)]
     else:
         circuit_crop = image[int(h * 0.025):int(h * 0.060), int(w * 0.13):int(w * 0.27)]
         fast_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.13):int(w * 0.34)]
