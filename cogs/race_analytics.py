@@ -420,14 +420,33 @@ class RaceAnalytics(commands.Cog):
             return
         rows = [r for r in results if r["race_id"] == race["race_id"]]
         rows.sort(key=lambda r: int(r["pos"]) if str(r.get("pos")).isdigit() else 9999)
-        classification = [f"**P{row.get('pos','—')}** {row.get('driver','—')} — {row.get('team','—')} • G{row.get('grid','—')} • {row.get('time') or row.get('gap') or '—'} • {row.get('status') or 'FINISHED'}" for row in rows]
-        embed = discord.Embed(title=f"🏁 Race Result Card • R{race['round']} {race['circuit']}", description=_field_lines(classification), color=discord.Color.red())
-        embed.add_field(name="Pole", value=f"{race.get('pole_driver') or '—'} • {race.get('pole_time') or '—'}", inline=True)
-        embed.add_field(name="Fastest Lap", value=f"{race.get('fastest_lap_driver') or '—'} • {race.get('fastest_lap_time') or '—'}", inline=True)
-        embed.add_field(name="Driver of the Day", value=race.get("driver_of_the_day") or "—", inline=True)
-        embed.add_field(name="Classification", value=f"{len(rows)} result rows • full imported classification", inline=False)
-        embed.set_footer(text=f"Race ID: {race['race_id']} • Division: {race.get('division') or '—'}")
-        await interaction.followup.send(embed=embed)
+        classification = [
+            f"**P{row.get('pos','—')}** {row.get('driver','—')} — {row.get('team','—')} • "
+            f"G{row.get('grid','—')} • {row.get('time') or row.get('gap') or '—'} • "
+            f"{row.get('tyres') or 'Tyre —'} • {row.get('status') or 'FINISHED'}"
+            for row in rows
+        ]
+        chunks, current, current_len = [], [], 0
+        for line in classification:
+            if current and current_len + len(line) + 1 > 1800:
+                chunks.append(current)
+                current, current_len = [], 0
+            current.append(line)
+            current_len += len(line) + 1
+        if current:
+            chunks.append(current)
+        for idx, chunk in enumerate(chunks or [["No classification data"]], 1):
+            title = f"🏁 Race Result Card • R{race['round']} {race['circuit']}"
+            if len(chunks) > 1:
+                title += f" • {idx}/{len(chunks)}"
+            embed = discord.Embed(title=title, description=_field_lines(chunk), color=discord.Color.red())
+            if idx == 1:
+                embed.add_field(name="Pole", value=f"{race.get('pole_driver') or '—'} • {race.get('pole_time') or '—'}", inline=True)
+                embed.add_field(name="Fastest Lap", value=f"{race.get('fastest_lap_driver') or '—'} • {race.get('fastest_lap_time') or '—'}", inline=True)
+                embed.add_field(name="Driver of the Day", value=race.get('driver_of_the_day') or '—', inline=True)
+                embed.add_field(name="Race Summary", value=f"{len(rows)} result rows • Division: {race.get('division') or '—'}", inline=False)
+            embed.set_footer(text=f"Race ID: {race['race_id']} • Full imported classification")
+            await interaction.followup.send(embed=embed)
 
     @group.command(name="standings", description="Race Performance Standings tanpa mengarang championship points.")
     async def standings(self, interaction: discord.Interaction):
