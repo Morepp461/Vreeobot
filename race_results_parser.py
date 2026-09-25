@@ -79,14 +79,14 @@ def _normalize_gap(value: str) -> str:
         return f"+{m.group(1)} Laps"
     m = re.search(r"\+\s*(\d+)[.,](\d{3})", value)
     if m:
-        return f"+{m.group(1)}.{m.group(2)}"
-    if re.search(r"^\+?[-:]+$", value):
-        return ""
+        total_seconds = int(m.group(1))
+        minutes, seconds = divmod(total_seconds, 60)
+        return f"+{minutes}:{seconds:02d}:{m.group(2)}"
     return ""
 
 
 def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.88) -> str:
-    raw = re.sub(r"\\s+", " ", raw).strip()
+    raw = re.sub(r"\s+", " ", raw).strip()
     if not raw or not choices:
         return ""
     choices = [str(choice).strip() for choice in choices if str(choice).strip()]
