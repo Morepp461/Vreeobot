@@ -167,27 +167,63 @@ def _detect_table_columns(
     if not all(key in found for key in required):
         return None
 
-    # Header labels are anchors, not column centers. A row's text normally runs
-    # from one label anchor to the next label anchor, which avoids clipping names
-    # such as "Renn Verstappen" at the midpoint between Name and Team.
-    ordered = sorted((x, key) for key, x in found.items())
-    bounds: dict[str, tuple[int, int]] = {}
-    for i, (x, key) in enumerate(ordered):
-        if i == 0:
-            left = 0
-        else:
-            left = int(ordered[i - 1][0])
-        if i + 1 < len(ordered):
-            right = int(ordered[i + 1][0])
-        else:
-            right = w
-        bounds[key] = (max(0, left), min(w, right))
+    # Header labels are anchors. Row text is offset slightly from the labels:
+    # driver names start to the right of "Name", team text starts just left of
+    # "Team", etc. Derive those offsets from neighboring header spacing.
+    def span(key: str, previous: str, next_key: str, left_ratio: float, right_ratio: float) -> tuple[int, int]:
+        x = found[key]
+        prev_x = found[previous]
+        next_x = found[next_key]
+        left = x - left_ratio * (x - prev_x) if previous else x + left_ratio * (next_x - x)
+        right = next_x - right_ratio * (next_x - x)
+        return max(0, int(left)), min(w, int(right))
 
-    # Driver number is between the Pos and Name anchors; keep it separate from
-    # the actual name OCR, which starts at the Name anchor.
-    if "pos" in found and "name" in found:
-        pos_x, name_x = sorted((found["pos"], found["name"]))
-        bounds["driver_number"] = (int(pos_x), int(name_x))
+    if "team" in found:
+        bounds["name"] = (
+            max(0, int(found["name"] + 0.17 * (found["team"] - found["name"]))),
+            min(w, int(found["team"] - 0.10 * (found["grid"] - found["team"]))),
+        )
+        bounds["team"] = (
+            max(0, int(found["team"] - 0.10 * (found["grid"] - found["team"]))),
+            min(w, int(found["grid"] - 0.10 * (found["grid"] - found["time"]))),
+        )
+    else:
+        # If Team is not OCR'd, keep Name wide enough for full surnames and
+        # derive Team from the Name→Grid span.
+        bounds["name"] = (
+            max(0, int(found["name"] + 0.10 * (found["grid"] - found["name"]))),
+            min(w, int(found["name"] + 0.45 * (found["grid"] - found["name"]))),
+        )
+
+    bounds["grid"] = (
+        max(0, int(found["grid"] - 0.15 * (found["time"] - found["grid"]))),
+        min(w, int(found["time"] - 0.20 * (found["time"] - found["grid"]))),
+    )
+    bounds["time"] = (
+        max(0, int(found["time"] - 0.25 * (found["gap"] - found["time"]))),
+        min(w, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
+    )
+    if "stops" in found:
+        bounds["gap"] = (
+            max(0, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
+            min(w, int(found["stops"] - 0.10 * (found["stops"] - found["gap"]))),
+        )
+        bounds["stops"] = (
+            max(0, int(found["stops"] - 0.10 * (found["stops"] - found["gap"]))),
+            w,
+        )
+    else:
+        bounds["gap"] = (
+            max(0, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
+            w,
+        )
+
+    # Driver number sits between Pos and Name. It is auxiliary; the driver name
+    # crop deliberately starts after this area so the number cannot contaminate it.
+    bounds["driver_number"] = (
+        max(0, int(found["name"] - 0.55 * (found["name"] - found["pos"]))),
+        int(found["name"] - 0.05 * (found["name"] - found["pos"])),
+    )
 
     return bounds
 
