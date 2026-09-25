@@ -553,15 +553,14 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     continue
                 d = ensure(driver, team)
                 pts = points_for_position(pos, scoring["sprint_points"])
-                is_dsq = str(row.get("status", "")).strip().upper() in {"DSQ", "DQ", "DISQUALIFIED"}
-                if is_dsq:
-                    pts = 0
                 d["points"] += pts
-                if pos == 1 and not is_dsq:
+                # Sprint Winner is taken directly from the imported final
+                # Sprint classification: only P1 counts as a Sprint win.
+                if pos == 1:
                     d["sprint_wins"] += 1
                 if team:
                     teams[team.casefold()]["points"] += pts
-                    if pos == 1 and not is_dsq:
+                    if pos == 1:
                         teams[team.casefold()]["sprint_wins"] += 1
 
     # Pole is already authoritative in RaceMeta and avoids a second full
