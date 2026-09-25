@@ -85,27 +85,21 @@ def _normalize_gap(value: str) -> str:
     return ""
 
 
-def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.76) -> str:
-    raw = re.sub(r"\s+", " ", raw).strip()
+def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.88) -> str:
+    raw = re.sub(r"\\s+", " ", raw).strip()
     if not raw or not choices:
-        return raw
-
+        return ""
     choices = [str(choice).strip() for choice in choices if str(choice).strip()]
     if not choices:
-        return raw
-
+        return ""
     def norm(value: str) -> str:
         return re.sub(r"[^a-z0-9]+", "", value.casefold())
-
     raw_tokens = raw.split()
     candidates = [raw]
-    # OCR often prepends a flag/label artifact or glues two words together.
-    for width in (2, 3):
-        for start in range(max(0, len(raw_tokens) - width + 1)):
+    for width in range(1, min(4, len(raw_tokens)) + 1):
+        for start in range(0, len(raw_tokens) - width + 1):
             candidates.append(" ".join(raw_tokens[start:start + width]))
-
-    best_name = raw
-    best_score = 0.0
+    best_name, best_score = "", 0.0
     for candidate in candidates:
         candidate_norm = norm(candidate)
         if not candidate_norm:
@@ -113,12 +107,8 @@ def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.
         for choice in choices:
             score = difflib.SequenceMatcher(None, candidate_norm, norm(choice)).ratio()
             if score > best_score:
-                best_score = score
-                best_name = choice
-
-    if best_score >= threshold:
-        return best_name
-    return raw
+                best_score, best_name = score, choice
+    return best_name if best_score >= threshold else ""
 
 
 def _detect_row_lines(image: np.ndarray) -> list[int]:
@@ -189,9 +179,11 @@ def _parse_header(
     dotd_text = _ocr(dotd_crop, psm=6, scale=5)
 
     def driver_from_header(text: str, label: str) -> str:
-        value = re.sub(rf"^.*?{label}\s*:?\s*", "", text, flags=re.I | re.S).strip()
-        value = re.sub(r"\s+", " ", value)
-        value = re.sub(r"\d+:\d{2}[,:.]\d{3}.*$", "", value).strip()
+        value = text.strip()
+        if label.casefold() in value.casefold():
+            value = value.split(label, 1)[1].lstrip(" :|-")
+        value = re.sub(r"(?i)^driver of the day\s*:?\s*", "", value).strip()
+        value = re.sub(r"\d+:\d{2}(?::\d{2})?[,:.]\d{3}.*$", "", value).strip(" :-|")
         return _canonicalize(value, known_drivers)
 
     fast_driver = driver_from_header(fast_text, "Fastest Lap")
@@ -322,6 +314,12 @@ def parse_race_image(
     if not dotd:
         warnings.append("Driver of the Day tidak terbaca.")
     warnings.extend(row_warnings)
+
+    drivers = [row["driver"] for row in rows if row["driver"]]
+    if len(drivers) != len(rows):
+        warnings.append("BLOCKING: Ada driver yang tidak berhasil dicocokkan ke roster.")
+    if len(set(name.casefold() for name in drivers)) != len(drivers):
+        warnings.append("BLOCKING: Ada nama driver duplikat hasil OCR/canonicalization.")
 
     return ParsedRace(
         circuit=circuit,
