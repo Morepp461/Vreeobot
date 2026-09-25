@@ -28,6 +28,7 @@ from race_analytics_data import (
     period_rows,
     season_records_after_race,
     race_record_events,
+    race_rivalry_events,
 )
 
 
