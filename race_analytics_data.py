@@ -212,6 +212,180 @@ def head_to_head(results: list[dict[str, Any]], driver_a: str, driver_b: str) ->
     return {"a": a, "b": b, "a_wins": a_wins, "b_wins": b_wins, "ties": ties, "details": details}
 
 
+
+def rivalry_profile(
+    results: list[dict[str, Any]],
+    races: list[dict[str, Any]],
+    guild_id: str,
+    driver_a: str,
+    driver_b: str,
+    season: int | str,
+) -> dict[str, Any]:
+    """Build a data-only rivalry profile.
+
+    Race, qualifying, and sprint battles remain separate. Championship points
+    are intentionally combined because Sprint contributes to the same season
+    championship, while race-only records/statistics stay race-only.
+    """
+    a = find_driver(results, driver_a) or driver_a
+    b = find_driver(results, driver_b) or driver_b
+    ak, bk = _key(a), _key(b)
+
+    ordered_races = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+
+    def pair_battle(rows: list[dict[str, Any]], id_field: str) -> dict[str, Any]:
+        meetings = []
+        by_id: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+        for row in rows:
+            rid = str(row.get(id_field, row.get("race_id", "")))
+            name = _key(row.get("driver", ""))
+            if name in {ak, bk}:
+                by_id[rid][name] = row
+        for rid, pair in by_id.items():
+            ar, br = pair.get(ak), pair.get(bk)
+            if not ar or not br:
+                continue
+            ap, bp = _int(ar.get("pos")), _int(br.get("pos"))
+            if ap is None or bp is None:
+                continue
+            winner = a if ap < bp else b if bp < ap else "Tie"
+            meetings.append({
+                "id": rid,
+                "round": _int(ar.get("round")),
+                "circuit": str(ar.get("circuit", "")),
+                "a_pos": ap,
+                "b_pos": bp,
+                "winner": winner,
+                "margin": abs(ap - bp),
+            })
+        meetings.sort(key=lambda x: x["round"] if x["round"] is not None else 9999)
+        return {
+            "meetings": meetings,
+            "a_wins": sum(x["winner"] == a for x in meetings),
+            "b_wins": sum(x["winner"] == b for x in meetings),
+            "ties": sum(x["winner"] == "Tie" for x in meetings),
+        }
+
+    race = pair_battle(results, "race_id")
+    sprint_rows, qualifying_rows = [], []
+    for session in get_sessions(guild_id):
+        session_rows = get_session_results(session["session_id"])
+        session_type = str(session.get("session_type", "")).upper()
+        if session_type == "SPRINT":
+            sprint_rows.extend(session_rows)
+        elif session_type == "QUALIFICATION":
+            qualifying_rows.extend(session_rows)
+
+    sprint = pair_battle(sprint_rows, "session_id")
+    qualifying = pair_battle(qualifying_rows, "session_id")
+
+    def streak(battle: dict[str, Any]) -> dict[str, Any]:
+        meetings = battle["meetings"]
+        if not meetings:
+            return {"driver": None, "length": 0}
+        current = meetings[-1]["winner"]
+        if current == "Tie":
+            return {"driver": None, "length": 0}
+        length = 0
+        for item in reversed(meetings):
+            if item["winner"] != current:
+                break
+            length += 1
+        return {"driver": current, "length": length}
+
+    def last_n(battle: dict[str, Any], n: int = 5) -> dict[str, int]:
+        recent = battle["meetings"][-n:]
+        return {
+            a: sum(x["winner"] == a for x in recent),
+            b: sum(x["winner"] == b for x in recent),
+            "Tie": sum(x["winner"] == "Tie" for x in recent),
+        }
+
+    close_races = [x for x in race["meetings"] if x["margin"] <= 1]
+
+    same_team = cross_team = 0
+    for meeting in race["meetings"]:
+        pair_rows = [r for r in results if str(r.get("race_id", "")) == str(meeting["id"])]
+        ar = next((r for r in pair_rows if _key(r.get("driver", "")) == ak), None)
+        br = next((r for r in pair_rows if _key(r.get("driver", "")) == bk), None)
+        if ar and br:
+            if _key(ar.get("team", "")) and _key(ar.get("team", "")) == _key(br.get("team", "")):
+                same_team += 1
+            else:
+                cross_team += 1
+
+    latest_race_round = max((_int(r.get("round")) for r in ordered_races if _int(r.get("round")) is not None), default=None)
+    last_meeting_round = race["meetings"][-1]["round"] if race["meetings"] else None
+    if len(race["meetings"]) < 3:
+        activity = "EMERGING"
+    elif last_meeting_round is not None and last_meeting_round == latest_race_round:
+        activity = "ACTIVE"
+    else:
+        activity = "INACTIVE"
+    relationship = "TEAMMATES" if same_team > cross_team else "CROSS-TEAM"
+
+    def race_driver_stat(name: str) -> dict[str, Any]:
+        rows = driver_rows(results, name)
+        positions = [_int(r.get("pos")) for r in rows]
+        positions = [p for p in positions if p is not None]
+        return {
+            "wins": sum(p == 1 for p in positions),
+            "podiums": sum(p <= 3 for p in positions),
+            "dnf": sum(not is_finished(r) for r in rows),
+            "starts": len(positions),
+            "avg_finish": driver_stats(results, name)["avg_finish"],
+        }
+
+    sa, sb = race_driver_stat(a), race_driver_stat(b)
+    pole_a = sum(_key(r.get("pole_driver", "")) == ak for r in races)
+    pole_b = sum(_key(r.get("pole_driver", "")) == bk for r in races)
+    fl_a = sum(_key(r.get("fastest_lap_driver", "")) == ak for r in races)
+    fl_b = sum(_key(r.get("fastest_lap_driver", "")) == bk for r in races)
+    dotd_a = sum(_key(r.get("driver_of_the_day", "")) == ak for r in races)
+    dotd_b = sum(_key(r.get("driver_of_the_day", "")) == bk for r in races)
+
+    standings = championship_standings(results, races, season)
+    standing_map = {x["name"].casefold(): x for x in standings["drivers"]}
+    ca = standing_map.get(ak, {"points": 0})
+    cb = standing_map.get(bk, {"points": 0})
+
+    recent = last_n(race, 5)
+    overall_leader = a if race["a_wins"] > race["b_wins"] else b if race["b_wins"] > race["a_wins"] else None
+    recent_leader = a if recent[a] > recent[b] else b if recent[b] > recent[a] else None
+    trend = "balanced"
+    if overall_leader and recent_leader and overall_leader != recent_leader:
+        trend = "shifting"
+    elif recent_leader:
+        trend = "toward_a" if recent_leader == a else "toward_b"
+
+    return {
+        "a": a, "b": b, "meetings": len(race["meetings"]),
+        "race": race, "qualifying": qualifying, "sprint": sprint,
+        "last5_race": recent, "last5_qualifying": last_n(qualifying, 5),
+        "last5_sprint": last_n(sprint, 5),
+        "race_streak": streak(race), "qualifying_streak": streak(qualifying),
+        "sprint_streak": streak(sprint),
+        "close_races": len(close_races),
+        "close_rate": (len(close_races) / len(race["meetings"]) * 100) if race["meetings"] else 0,
+        "same_team_meetings": same_team,
+        "cross_team_meetings": cross_team,
+        "relationship": relationship,
+        "activity": activity,
+        "race_stats": {a: sa, b: sb},
+        "poles": {a: pole_a, b: pole_b},
+        "fastest_laps": {a: fl_a, b: fl_b},
+        "dotd": {a: dotd_a, b: dotd_b},
+        "championship": {
+            a: int(ca.get("points", 0)), b: int(cb.get("points", 0)),
+            "gap": abs(int(ca.get("points", 0)) - int(cb.get("points", 0))),
+        },
+        "trend": trend, "races": race["meetings"],
+    }
+
+
 def rank_drivers(results: list[dict[str, Any]], races: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for name in driver_names(results):
