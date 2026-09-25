@@ -8,7 +8,7 @@ from config import SPREADSHEET_ID
 
 SESSION_META_SHEET="RaceSessionMeta"
 SESSION_RESULTS_SHEET="RaceSessionResults"
-SESSION_META_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Source Filename","Import Hash","Imported At"]
+SESSION_META_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Fastest Lap Driver","Fastest Lap Time","Pole Driver","Pole Time","Source Filename","Import Hash","Imported At"]
 SESSION_RESULTS_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Pos","Driver Number","Driver","Team","Grid","Time","Gap","Status","Tyres"]
 
 # Analytics commands can request the same session data many times (dashboard,
@@ -42,12 +42,12 @@ def find_session_by_hash(import_hash):
             return {"session_id":row[0],"round":row[2],"circuit":row[3],"session_type":row[4]}
     return None
 
-def save_session(guild_id,round_no,circuit,session_type,division,source_filename,import_hash,results):
+def save_session(guild_id,round_no,circuit,session_type,division,source_filename,import_hash,results,fastest_lap_driver="",fastest_lap_time="",pole_driver="",pole_time=""):
     if session_type not in {"QUALIFICATION","SPRINT"}: raise ValueError("Session type tidak valid.")
     if find_session_by_hash(import_hash): raise ValueError("Screenshot session ini sudah pernah diimport.")
     sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
-    _sheet(SESSION_META_SHEET,SESSION_META_HEADER).append_row([sid,guild_id,round_no,circuit,session_type,division,source_filename,import_hash,now])
+    _sheet(SESSION_META_SHEET,SESSION_META_HEADER).append_row([sid,guild_id,round_no,circuit,session_type,division,fastest_lap_driver,fastest_lap_time,pole_driver,pole_time,source_filename,import_hash,now])
     rows=[[sid,guild_id,round_no,circuit,session_type,division,r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),r.get("tyres","")] for r in results]
     if rows: _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).append_rows(rows)
     _invalidate_session_cache(guild_id, sid)
@@ -64,7 +64,7 @@ def get_sessions(guild_id,session_type=None):
         out=[]
         for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
             if len(row)<6 or row[1]!=guild_key: continue
-            out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"source_filename":row[6] if len(row)>6 else "","import_hash":row[7] if len(row)>7 else "","imported_at":row[8] if len(row)>8 else ""})
+            out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":row[6] if len(row)>6 else "","fastest_lap_time":row[7] if len(row)>7 else "","pole_driver":row[8] if len(row)>8 else "","pole_time":row[9] if len(row)>9 else "","source_filename":row[10] if len(row)>10 else "","import_hash":row[11] if len(row)>11 else "","imported_at":row[12] if len(row)>12 else ""})
         _SESSION_META_CACHE[guild_key] = out
     out = _SESSION_META_CACHE[guild_key]
     if session_type:
