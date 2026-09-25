@@ -691,7 +691,6 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
     try:
         workbook = get_development_spreadsheet()
         worksheets = workbook.worksheets()
-        title_map = {ws.title.strip().casefold(): ws.title.strip() for ws in worksheets}
         driver_by_key = {m["name"].strip().casefold(): m for m in driver_members if m.get("name", "").strip()}
         premio_drivers: set[str] = set()
         zwei_drivers: set[str] = set()
