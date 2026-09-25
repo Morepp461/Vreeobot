@@ -65,13 +65,13 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             for item in cfg["source_channels"]
         }
 
-        # Normal text/announcement/media channels: match the message channel directly.
         direct = source_by_channel.get(str(message.channel.id))
         if direct and not isinstance(message.channel, discord.Thread):
             return direct["label"], None
 
-        # Forum/media channels: Discord delivers posts as Threads, so match the
-        # configured parent channel and only process the starter post.
+        # Forum source: Discord represents each forum post as a Thread.
+        # Only the starter post is eligible, and only Team Owner / Principal
+        # members are allowed to generate a Paddock story from it.
         if isinstance(message.channel, discord.Thread):
             parent = message.channel.parent
             parent_id = str(parent.id) if parent else str(message.channel.parent_id or "")
@@ -83,18 +83,28 @@ class PaddockNews(commands.GroupCog, name="paddock"):
                 sheets.get_member_by_discord_id,
                 str(message.author.id),
             )
-            team = None
-            if member:
-                status = member.get("status", "").strip().lower()
-                if status not in {"", "active"}:
-                    return None, None
-                team = member.get("team", "").strip() or None
+            if not member:
+                return None, None
+
+            status = member.get("status", "").strip().lower()
+            if status not in {"", "active"}:
+                return None, None
+
+            role = member.get("role", "").strip().lower()
+            category = member.get("category", "").strip().lower()
+
+            # Forum starter posts are restricted to Team Owner / Principal.
+            is_team_owner = role in {"owner", "team owner"} or category in {"team owner"}
+            is_principal = role == "principal" or category == "principal"
+            if not (is_team_owner or is_principal):
+                return None, None
+
+            team = member.get("team", "").strip() or None
+            if not team:
+                return None, None
 
             return configured["label"], team
 
-        # A configured forum/media channel can also appear as the resolved channel
-        # object in some gateway interactions; no message should be processed there
-        # because forum posts are represented by threads.
         return None, None
 
     async def on_message(self, message: discord.Message):
@@ -322,7 +332,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             f"**Vree Paddock Configuration**\n\n"
             f"**Sources:**\n{sources}\n\n"
             f"**Outputs:**\n{outputs}\n\n"
-            f"Forum source diproses lewat starter post thread; reply/comment tidak dibuat artikel.",
+            f"Forum source diproses lewat starter post thread; hanya Team Owner / Principal yang diproses.",
             ephemeral=True,
         )
 
