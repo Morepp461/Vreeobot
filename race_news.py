@@ -128,9 +128,7 @@ def _session_article(session, rows):
         grid = _int(winner.get("grid")) if winner else None
         finish = _int(winner.get("pos")) if winner else None
         gain = grid - finish if grid is not None and finish is not None else 0
-        fastest = session.get("fastest_lap_driver") or next(
-            (row.get("driver") for row in rows if str(row.get("driver", "")).strip()), "—"
-        )
+        fastest = session.get("fastest_lap_driver") or "—"
         if gain >= 3:
             headline = f"{winner_name} Membalikkan Keadaan: +{gain} Posisi di Sprint"
             lead = f"{winner_name} menang di Sprint R{round_no} setelah start dari grid P{grid} dan finis P1."
@@ -143,7 +141,7 @@ def _session_article(session, rows):
         body = [
             f"Podium Sprint: **P1 {winner_name} • P2 {second.get('driver', '—') if second else '—'} • P3 {third.get('driver', '—') if third else '—'}**.",
             f"Start P{grid if grid is not None else '—'} → finish P1 untuk {winner_name}.",
-            f"Fastest lap: **{fastest}**.",
+            f"Fastest lap: **{fastest}**" + (f" ({session.get('fastest_lap_time')})." if session.get("fastest_lap_time") else "."),
         ]
         facts = [
             f"Pemenang: {winner_name}",
