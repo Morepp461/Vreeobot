@@ -226,7 +226,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     async def add_source(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel | discord.ForumChannel | discord.NewsChannel,
+        channel: discord.TextChannel | discord.ForumChannel,
         label: str,
     ):
         await interaction.response.defer(ephemeral=True)
@@ -253,7 +253,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     async def remove_source(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel | discord.ForumChannel | discord.NewsChannel,
+        channel: discord.TextChannel | discord.ForumChannel,
     ):
         await interaction.response.defer(ephemeral=True)
         removed = await asyncio.to_thread(
@@ -272,7 +272,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     async def add_output(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel | discord.NewsChannel,
+        channel: discord.TextChannel,
     ):
         await interaction.response.defer(ephemeral=True)
         added = await asyncio.to_thread(
@@ -298,7 +298,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     async def remove_output(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel | discord.NewsChannel,
+        channel: discord.TextChannel,
     ):
         await interaction.response.defer(ephemeral=True)
         removed = await asyncio.to_thread(
