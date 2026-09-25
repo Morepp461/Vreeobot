@@ -61,7 +61,7 @@ def render_spy_report(team, report, cooldown_days):
     im = _glow(im, (-240, 220, 650, 1050), TEAL, 120, 35)
     im = _glow(im, (1060, -180, 1740, 560), PURPLE, 110, 24)
     d = ImageDraw.Draw(im, "RGBA")
-    sharp(d, (78, 46), "VREEOBOT / INTELLIGENCE", F_HEAD, TEAL)
+    sharp(d, (78, 46), "VREEOBOT / INTELIJEN TEKNIS", F_HEAD, TEAL)
     sharp(d, (78, 86), "TECHNICAL SCOUT", F_TITLE, WHITE)
     sharp(d, (80, 154), fit(d, team.upper(), F_SECTION, 900), F_SECTION, TEXT)
     cooldown_label = "ADMIN • NO COOLDOWN" if cooldown_days <= 0 else f"COOLDOWN {cooldown_days} DAYS"
@@ -79,7 +79,7 @@ def render_spy_report(team, report, cooldown_days):
         sharp(d, (x+470, y+47), item["estimate"], F_BODY_B, TEXT)
 
     d.rounded_rectangle((78, 825, 1522, 875), 18, fill=(8, 15, 28, 180), outline=(255,255,255,45), width=1)
-    sharp(d, (100, 842), "LEVEL: TECHNICAL SCOUT  •  ESTIMATES ONLY  •  NO DEVELOPMENT DATA IS CHANGED", F_TINY, MUTED)
+    sharp(d, (100, 842), "LEVEL: TECHNICAL SCOUT  •  ESTIMASI SAJA  •  DATA DEVELOPMENT TIDAK DIUBAH", F_TINY, MUTED)
     return save(im, optimize=False)
 
 
@@ -108,7 +108,7 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
     d = ImageDraw.Draw(im, "RGBA")
 
     sharp(d, (78, 44), "VREE PADDOCK", F_TITLE, WHITE)
-    sharp(d, (1200, 58), "NEWS DESK", F_HEAD, TEAL)
+    sharp(d, (1200, 58), "MEJA BERITA", F_HEAD, TEAL)
     d.line((78, 128, 1522, 128), fill=TEAL, width=3)
 
     _glass(d, (78, 165, 990, 865), TEAL)
@@ -141,7 +141,8 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
         d.rounded_rectangle((1062, 255, 1485, 675), 18, fill=(10, 17, 31, 150), outline=(255,255,255,45), width=2)
         sharp(d, (1110, 420), "LAPORAN TEKS", F_BIG, MUTED)
 
-    sharp(d, (1062, 755), "STATUS", F_TINY, MUTED)
-    sharp(d, (1062, 785), "CONFIRMED SOURCE", F_BODY_B, TEAL)
+    sharp(d, (1062, 755), "STATUS SUMBER", F_TINY, MUTED)
+    source_label = "PENGUMUMAN RESMI FIA" if source_type.upper() == "FIA" else "POSTINGAN TIM / VREEO PEDIA"
+    sharp(d, (1062, 785), source_label, F_BODY_B, TEAL)
     sharp(d, (1062, 820), "VREE PADDOCK", F_TINY, MUTED)
     return save(im, optimize=False)
