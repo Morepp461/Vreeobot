@@ -68,6 +68,11 @@ def _normalize_time(value: str) -> str:
         return f"{m.group(1)}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
     # Accept game-style minute:second:millisecond, e.g. 1:35:825,
     # and normalize it to minute:second.millisecond.
+    # OCR can occasionally duplicate one digit in the seconds field,
+    # for example 27:535,657 for the visible 27:53,657.
+    m = re.search(r"(\d{1,2}):(\d{3})[.,](\d{3})", value)
+    if m:
+        return f"{m.group(1)}:{m.group(2)[:2]}.{m.group(3)}"
     m = re.search(r"(\d{1,2}):(\d{2}):(\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)}.{m.group(3)}"
@@ -478,6 +483,14 @@ def parse_race_image(
 
         raw_name = _ocr(name_crop, psm=7, scale=5)
         driver = _canonicalize(raw_name, known_drivers)
+        if not driver and name_crop.size:
+            # Italic/anti-aliased text can disappear in the normal grayscale OCR.
+            # Retry with adaptive thresholding before raising a parser warning.
+            for psm in (7, 13):
+                retry = _ocr(name_crop, psm=psm, scale=5, adaptive=True)
+                driver = _canonicalize(retry, known_drivers)
+                if driver:
+                    break
         if not driver:
             # Never pass unverified OCR text through as a driver when an event roster exists.
             # Driver identity is the primary key for importing results.
@@ -485,6 +498,12 @@ def parse_race_image(
 
         raw_team = _ocr(team_crop, psm=6, scale=4) if team_crop.size else ""
         team = _canonicalize(raw_team, known_teams)
+        if not team and team_crop.size:
+            for psm in (7, 13):
+                retry = _ocr(team_crop, psm=psm, scale=4, adaptive=True)
+                team = _canonicalize(retry, known_teams)
+                if team:
+                    break
         if not team:
             team = "" if known_teams else re.sub(r"\s+", " ", raw_team).strip()
         grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5) if grid_crop.size else ""
