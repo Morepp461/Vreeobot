@@ -169,9 +169,10 @@ class RaceResults(commands.GroupCog, name="race-result"):
                 if (
                     member.get("name")
                     and (
-                        member.get("category", "").strip().casefold() == "driver"
-                        or member.get("role", "").strip().casefold() == "driver"
+                        "driver" in member.get("category", "").strip().casefold()
+                        or "driver" in member.get("role", "").strip().casefold()
                     )
+                    and member.get("status", "").strip().casefold() in {"", "active"}
                 )
             ]
             known_teams = [
@@ -186,6 +187,16 @@ class RaceResults(commands.GroupCog, name="race-result"):
                 known_drivers,
                 known_teams,
             )
+        if any(warning.startswith("BLOCKING:") for warning in parsed.warnings):
+            blocking = [warning.removeprefix("BLOCKING:").strip() for warning in parsed.warnings if warning.startswith("BLOCKING:")]
+            await interaction.followup.send(
+                "❌ Import dihentikan supaya data tidak rusak.\n"
+                + "\n".join(f"• {warning}" for warning in blocking)
+                + "\n\nNama driver adalah kunci data, jadi screenshot harus menghasilkan nama yang 100% cocok dengan roster.",
+                ephemeral=True,
+            )
+            return
+
         except Exception as exc:
             print(f"Race parser error: {exc}")
             await interaction.followup.send(
