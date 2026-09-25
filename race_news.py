@@ -62,6 +62,13 @@ def delete_race_news(guild_id, race_id):
             ws.delete_rows(idx + 1)
 
 
+def _int(value):
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
 def _rows(results, race_id):
     rows = [row for row in results if row["race_id"] == race_id]
     return sorted(rows, key=lambda row: int(row["pos"]) if str(row.get("pos")).isdigit() else 9999)
