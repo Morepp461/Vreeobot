@@ -4,7 +4,8 @@ from discord.ext import commands
 from config import DISCORD_TOKEN
 
 intents = discord.Intents.default()
-intents.members = True  # wajib buat baca role member & kirim DM reminder
+intents.members = True
+intents.message_content = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
@@ -25,6 +26,8 @@ INITIAL_EXTENSIONS = [
     "cogs.premium_center",
     "cogs.development_admin",
     "cogs.tutup",
+    "cogs.spy",
+    "cogs.paddock",
 ]
 
 
@@ -32,7 +35,7 @@ INITIAL_EXTENSIONS = [
 async def setup_hook():
     for ext in INITIAL_EXTENSIONS:
         await bot.load_extension(ext)
-    await bot.tree.sync()  # daftarin semua slash command /absen ... ke Discord
+    await bot.tree.sync()
 
 
 @bot.event
