@@ -145,6 +145,76 @@ def save_race(
     return race_id
 
 
+
+def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
+    """Delete one imported race and its result rows. Returns deletion summary."""
+    race = get_race(race_id)
+    if not race:
+        raise ValueError(f"Race ID {race_id} tidak ditemukan.")
+    if str(race.get("guild_id", "")) != str(guild_id):
+        raise ValueError("Race tersebut bukan milik server ini.")
+
+    meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
+
+    result_records = result_ws.get_all_values()
+    result_deleted = 0
+    for idx in range(len(result_records), 1, -1):
+        row = result_records[idx - 1]
+        if row and row[0] == race_id:
+            result_ws.delete_rows(idx)
+            result_deleted += 1
+
+    meta_records = meta_ws.get_all_values()
+    meta_deleted = 0
+    for idx in range(len(meta_records), 1, -1):
+        row = meta_records[idx - 1]
+        if row and row[0] == race_id:
+            meta_ws.delete_rows(idx)
+            meta_deleted += 1
+
+    # If this race had advanced Calendar Current, roll it back only when
+    # there is no later imported race in this guild.
+    calendar = sheets.get_calendar(guild_id)
+    current_cfg = sheets.get_guild_config(guild_id)
+    current_round = str(current_cfg.get("current_round", "")) if current_cfg else ""
+    completed_round = str(race.get("round", ""))
+    ordered_rounds = [str(item["round"]) for item in calendar]
+    try:
+        completed_idx = ordered_rounds.index(completed_round)
+    except ValueError:
+        completed_idx = -1
+
+    later_import_exists = False
+    for row in meta_ws.get_all_values()[1:]:
+        if len(row) > 2 and row[1] == str(guild_id):
+            try:
+                if completed_idx >= 0 and ordered_rounds.index(str(row[2])) > completed_idx:
+                    later_import_exists = True
+                    break
+            except ValueError:
+                continue
+
+    calendar_rolled_back = False
+    if (
+        completed_idx >= 0
+        and completed_idx + 1 < len(ordered_rounds)
+        and current_round == ordered_rounds[completed_idx + 1]
+        and not later_import_exists
+    ):
+        sheets.upsert_guild_config(guild_id, current_round=completed_round)
+        calendar_rolled_back = True
+
+    return {
+        "race_id": race_id,
+        "round": completed_round,
+        "circuit": race.get("circuit", ""),
+        "division": race.get("division", ""),
+        "results_deleted": result_deleted,
+        "meta_deleted": meta_deleted,
+        "calendar_rolled_back": calendar_rolled_back,
+    }
+
 def get_race(race_id: str) -> dict[str, Any] | None:
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
     for row in ws.get_all_values()[1:]:
