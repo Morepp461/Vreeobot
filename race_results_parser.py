@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import io
+import difflib
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Iterable
 
 import cv2
 import numpy as np
 import pytesseract
-from PIL import Image
 
 
 TYRE_NAMES = {
@@ -51,7 +50,9 @@ def _ocr(
         )
     else:
         processed = gray
-    processed = cv2.resize(processed, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    processed = cv2.resize(
+        processed, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC
+    )
     config = f"--psm {psm}"
     if whitelist:
         config += f" -c tessedit_char_whitelist={whitelist}"
@@ -60,30 +61,64 @@ def _ocr(
 
 def _normalize_time(value: str) -> str:
     value = value.strip().replace(",", ".").replace(" ", "")
-    m = re.search(r"(\d{1,2}):(\d{2})\.(\d{3})", value)
+    # The supplied layout is H:MM:SS,mmm. Search for the one-digit hour
+    # anywhere in the OCR result so a duplicated leading "1" is discarded.
+    m = re.search(r"(\d):(\d{2}):(\d{2})[.,](\d{3})", value)
+    if m:
+        return f"{m.group(1)}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
+    m = re.search(r"(\d{1,2}):(\d{2})[.,](\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)}.{m.group(3)}"
-    m = re.search(r"(\d)(\d{2})\.(\d{3})", value)
+    return ""
+
+
+def _normalize_gap(value: str) -> str:
+    value = value.strip().replace(",", ".")
+    m = re.search(r"\+\s*(\d+(?:\.\d{3})?)\s*Laps?", value, re.I)
     if m:
-        return f"{m.group(1)}:{m.group(2)}.{m.group(3)}"
-    return value
+        return f"+{m.group(1)} Laps"
+    m = re.search(r"\+\s*(\d+)[.,](\d{3})", value)
+    if m:
+        return f"+{m.group(1)}.{m.group(2)}"
+    if re.search(r"^\+?[-:]+$", value):
+        return ""
+    return ""
 
 
-def _clean_driver_name(raw: str) -> tuple[str, str]:
+def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.76) -> str:
     raw = re.sub(r"\s+", " ", raw).strip()
-    number_match = re.match(r"^\D*(\d{1,3})\s+", raw)
-    driver_number = number_match.group(1) if number_match else ""
-    if number_match:
-        raw = raw[number_match.end():]
+    if not raw or not choices:
+        return raw
 
-    # Remove the flag OCR artefacts that frequently appear before the name.
-    raw = re.sub(r"^[^A-Za-z]+", "", raw)
-    tokens = raw.split()
-    if len(tokens) >= 3 and len(tokens[0]) <= 3:
-        raw = " ".join(tokens[1:])
-    raw = re.sub(r"[^A-Za-zÀ-ÿ' -]", " ", raw)
-    raw = re.sub(r"\s+", " ", raw).strip()
-    return raw, driver_number
+    choices = [str(choice).strip() for choice in choices if str(choice).strip()]
+    if not choices:
+        return raw
+
+    def norm(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+    raw_tokens = raw.split()
+    candidates = [raw]
+    # OCR often prepends a flag/label artifact or glues two words together.
+    for width in (2, 3):
+        for start in range(max(0, len(raw_tokens) - width + 1)):
+            candidates.append(" ".join(raw_tokens[start:start + width]))
+
+    best_name = raw
+    best_score = 0.0
+    for candidate in candidates:
+        candidate_norm = norm(candidate)
+        if not candidate_norm:
+            continue
+        for choice in choices:
+            score = difflib.SequenceMatcher(None, candidate_norm, norm(choice)).ratio()
+            if score > best_score:
+                best_score = score
+                best_name = choice
+
+    if best_score >= threshold:
+        return best_name
+    return raw
 
 
 def _detect_row_lines(image: np.ndarray) -> list[int]:
@@ -101,109 +136,81 @@ def _detect_row_lines(image: np.ndarray) -> list[int]:
     return [y for y in lines if y > image.shape[0] * 0.14]
 
 
-def _crop_norm(image: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> np.ndarray:
-    h, w = image.shape[:2]
-    return image[
-        max(0, int(h * y1)):min(h, int(h * y2)),
-        max(0, int(w * x1)):min(w, int(w * x2)),
-    ]
+def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | None:
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    yy, xx = np.ogrid[:image.shape[0], :image.shape[1]]
+    radius = (xx - center_x) ** 2 + (yy - center_y) ** 2
+    mask = (radius >= 5 ** 2) & (radius <= 10 ** 2)
+    pixels = hsv[mask]
+    if len(pixels) == 0:
+        return None
 
-
-def _classify_tyre(crop: np.ndarray) -> list[str]:
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    masks = {
-        "R": ((hsv[:, :, 0] < 10) | (hsv[:, :, 0] > 170)) & (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 100),
-        "Y": (hsv[:, :, 0] >= 15) & (hsv[:, :, 0] < 40) & (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 100),
-        "G": (hsv[:, :, 0] >= 40) & (hsv[:, :, 0] < 90) & (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 80),
-        "B": (hsv[:, :, 0] >= 90) & (hsv[:, :, 0] < 140) & (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 80),
-        "W": (hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 180),
+    hue = pixels[:, 0]
+    saturation = pixels[:, 1]
+    value = pixels[:, 2]
+    counts = {
+        "R": int(np.sum(((hue < 10) | (hue > 170)) & (saturation > 100) & (value > 100))),
+        "Y": int(np.sum((hue >= 15) & (hue < 40) & (saturation > 100) & (value > 100))),
+        "G": int(np.sum((hue >= 40) & (hue < 90) & (saturation > 80) & (value > 80))),
+        "B": int(np.sum((hue >= 90) & (hue < 140) & (saturation > 80) & (value > 80))),
+        "W": int(np.sum((saturation < 70) & (value > 160))),
     }
-
-    # Connected components let us detect each circular tyre marker independently.
-    active = np.zeros(hsv.shape[:2], dtype=np.uint8)
-    for mask in masks.values():
-        active[mask] = 255
-    n, labels, stats, centers = cv2.connectedComponentsWithStats(active)
-    components: list[tuple[float, str, int]] = []
-
-    for i in range(1, n):
-        area = int(stats[i, cv2.CC_STAT_AREA])
-        width = int(stats[i, cv2.CC_STAT_WIDTH])
-        height = int(stats[i, cv2.CC_STAT_HEIGHT])
-        if area < 40 or width < 8 or height < 8:
-            continue
-        x = float(centers[i][0])
-        y = float(centers[i][1])
-        if not (8 <= x <= crop.shape[1] - 8 and 5 <= y <= crop.shape[0] - 5):
-            continue
-
-        pixels = hsv[labels == i]
-        if pixels.size == 0:
-            continue
-        hvals = pixels[:, 0]
-        svals = pixels[:, 1]
-        vvals = pixels[:, 2]
-
-        if np.mean(svals < 40) > 0.7 and np.mean(vvals > 180) > 0.7:
-            code = "W"
-        else:
-            sat = svals > 100
-            hue = float(np.median(hvals[sat])) if np.any(sat) else 0.0
-            if hue < 10 or hue > 170:
-                code = "R"
-            elif 15 <= hue < 40:
-                code = "Y"
-            elif 40 <= hue < 90:
-                code = "G"
-            elif 90 <= hue < 140:
-                code = "B"
-            else:
-                continue
-        components.append((x, code, area))
-
-    # Multiple nested components belong to the same circle. Cluster by x.
-    components.sort(key=lambda item: item[0])
-    merged: list[tuple[float, str]] = []
-    for x, code, _area in components:
-        if merged and abs(x - merged[-1][0]) < 10:
-            if code == "W" and merged[-1][1] != "W":
-                continue
-            merged[-1] = ((merged[-1][0] + x) / 2, merged[-1][1])
-        else:
-            merged.append((x, code))
-
-    return [TYRE_NAMES[code] for _, code in merged[:4]]
+    code, strength = max(counts.items(), key=lambda item: item[1])
+    return TYRE_NAMES[code] if strength >= 5 else None
 
 
-def _parse_header(image: np.ndarray) -> tuple[str, str, str, str, str, str]:
-    circuit_crop = image[int(image.shape[0] * 0.02):int(image.shape[0] * 0.075), int(image.shape[1] * 0.13):int(image.shape[1] * 0.27)]
-    circuit = _ocr(circuit_crop, psm=7, scale=8, adaptive=True)
+def _classify_tyres(image: np.ndarray, y1: int, y2: int) -> list[str]:
+    # Fixed-format screenshot: two tyre circles sit at these normalized x positions.
+    center_y = (y1 + y2) // 2
+    compounds = []
+    for normalized_x in (0.897, 0.928):
+        compound = _classify_marker(image, int(image.shape[1] * normalized_x), center_y)
+        if compound:
+            compounds.append(compound)
+    return compounds
 
-    fast_crop = image[int(image.shape[0] * 0.06):int(image.shape[0] * 0.115), int(image.shape[1] * 0.13):int(image.shape[1] * 0.34)]
-    pole_crop = image[int(image.shape[0] * 0.06):int(image.shape[0] * 0.115), int(image.shape[1] * 0.34):int(image.shape[1] * 0.53)]
-    dotd_crop = image[int(image.shape[0] * 0.06):int(image.shape[0] * 0.115), int(image.shape[1] * 0.53):int(image.shape[1] * 0.80)]
+
+def _parse_header(
+    image: np.ndarray,
+    known_drivers: Iterable[str] | None = None,
+) -> tuple[str, str, str, str, str, str]:
+    h, w = image.shape[:2]
+
+    circuit_crop = image[int(h * 0.025):int(h * 0.060), int(w * 0.13):int(w * 0.27)]
+    circuit_text = _ocr(circuit_crop, psm=6, scale=6)
+    circuit = circuit_text.splitlines()[0].strip() if circuit_text else ""
+
+    fast_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.13):int(w * 0.34)]
+    pole_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.34):int(w * 0.53)]
+    dotd_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.53):int(w * 0.80)]
 
     fast_text = _ocr(fast_crop, psm=6, scale=5)
     pole_text = _ocr(pole_crop, psm=6, scale=5)
     dotd_text = _ocr(dotd_crop, psm=6, scale=5)
 
-    fast_driver = re.sub(r"^.*?Fastest Lap:\s*", "", fast_text, flags=re.I | re.S).strip()
-    pole_driver = re.sub(r"^.*?Pole:\s*", "", pole_text, flags=re.I | re.S).strip()
-    dotd = re.sub(r"^.*?Driver of the Day[:\-]?\s*", "", dotd_text, flags=re.I | re.S).strip()
+    def driver_from_header(text: str, label: str) -> str:
+        value = re.sub(rf"^.*?{label}\s*:?\s*", "", text, flags=re.I | re.S).strip()
+        value = re.sub(r"\s+", " ", value)
+        value = re.sub(r"\d+:\d{2}[,:.]\d{3}.*$", "", value).strip()
+        return _canonicalize(value, known_drivers)
 
-    # Header OCR can capture a tiny flag artifact before a driver name.
-    fast_driver, _ = _clean_driver_name(fast_driver)
-    pole_driver, _ = _clean_driver_name(pole_driver)
+    fast_driver = driver_from_header(fast_text, "Fastest Lap")
+    pole_driver = driver_from_header(pole_text, "Pole")
+    dotd = driver_from_header(dotd_text, "Driver of the Day")
 
-    fast_time_crop = image[int(image.shape[0] * 0.092):int(image.shape[0] * 0.118), int(image.shape[1] * 0.13):int(image.shape[1] * 0.34)]
-    pole_time_crop = image[int(image.shape[0] * 0.092):int(image.shape[0] * 0.118), int(image.shape[1] * 0.34):int(image.shape[1] * 0.53)]
-    fast_time = _normalize_time(_ocr(fast_time_crop, psm=7, whitelist="0123456789:.", scale=7))
-    pole_time = _normalize_time(_ocr(pole_time_crop, psm=7, whitelist="0123456789:.", scale=7))
+    fast_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.13):int(w * 0.34)]
+    pole_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.34):int(w * 0.53)]
+    fast_time = _normalize_time(_ocr(fast_time_crop, psm=7, whitelist="0123456789:,.", scale=8))
+    pole_time = _normalize_time(_ocr(pole_time_crop, psm=7, whitelist="0123456789:,.", scale=8))
 
     return circuit, fast_driver, fast_time, pole_driver, pole_time, dotd
 
 
-def parse_race_image(image_bytes: bytes) -> ParsedRace:
+def parse_race_image(
+    image_bytes: bytes,
+    known_drivers: Iterable[str] | None = None,
+    known_teams: Iterable[str] | None = None,
+) -> ParsedRace:
     image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("Gambar tidak bisa dibaca.")
@@ -212,13 +219,8 @@ def parse_race_image(image_bytes: bytes) -> ParsedRace:
     if len(lines) < 20:
         raise ValueError("Format screenshot tidak dikenali: garis tabel hasil race tidak ditemukan.")
 
-    # This parser targets the supplied race-result layout. Keep the normalized
-    # column boundaries in one place so the format can be tuned without touching storage.
     h, w = image.shape[:2]
     rows: list[dict[str, str]] = []
-
-    # The supplied layout has red separators between rows, but the final
-    # separator is the image/table bottom border and is dark. Add it explicitly.
     boundaries = list(lines)
     if boundaries:
         step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else int(h * 0.034)
@@ -226,37 +228,71 @@ def parse_race_image(image_bytes: bytes) -> ParsedRace:
         if final_boundary > boundaries[-1]:
             boundaries.append(final_boundary)
 
+    finished_position = 0
+    row_warnings: list[str] = []
+
     for index in range(len(boundaries) - 1):
         y1 = boundaries[index] + 2
         y2 = boundaries[index + 1] - 2
         if y2 - y1 < 20:
             continue
 
-        pos_crop = image[y1:y2, int(w * 0.045):int(w * 0.125)]
-        name_crop = image[y1:y2, int(w * 0.125):int(w * 0.395)]
+        # These boundaries match the supplied 905x1535 race-result layout.
+        number_crop = image[y1:y2, int(w * 0.13):int(w * 0.175)]
+        name_crop = image[y1:y2, int(w * 0.20):int(w * 0.395)]
         team_crop = image[y1:y2, int(w * 0.395):int(w * 0.535)]
-        grid_crop = image[y1:y2, int(w * 0.535):int(w * 0.64)]
-        time_crop = image[y1:y2, int(w * 0.64):int(w * 0.77)]
-        gap_crop = image[y1:y2, int(w * 0.77):int(w * 0.89)]
-        tyre_crop = image[y1:y2, int(w * 0.885):int(w * 0.995)]
+        grid_crop = image[y1:y2, int(w * 0.55):int(w * 0.63)]
+        time_crop = image[y1:y2, int(w * 0.635):int(w * 0.77)]
+        gap_crop = image[y1:y2, int(w * 0.765):int(w * 0.89)]
 
-        pos = _ocr(pos_crop, psm=7, whitelist="0123456789DNF", scale=3)
-        raw_name = _ocr(name_crop, psm=7, scale=3)
-        driver, driver_number = _clean_driver_name(raw_name)
-        team = _ocr(team_crop, psm=7, scale=3)
-        grid = _ocr(grid_crop, psm=7, whitelist="0123456789", scale=3)
-        time = _ocr(time_crop, psm=7, whitelist="0123456789:+-.Laps", scale=3)
-        gap = _ocr(gap_crop, psm=7, whitelist="0123456789:+-.Laps", scale=3)
+        driver_number = _ocr(number_crop, psm=10, whitelist="0123456789", scale=4)
+        if not re.fullmatch(r"\d{1,3}", driver_number):
+            driver_number = ""
 
-        status = "FINISHED"
-        if pos.upper().startswith("DNF") or "LAPS" in time.upper():
+        raw_name = _ocr(name_crop, psm=7, scale=5)
+        driver = _canonicalize(raw_name, known_drivers)
+
+        team = _canonicalize(_ocr(team_crop, psm=6, scale=4), known_teams)
+        grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5)
+        if not re.fullmatch(r"\d{1,2}", grid):
+            grid = ""
+
+        raw_time = _ocr(
+            time_crop,
+            psm=7,
+            whitelist="0123456789:,.+-Laps",
+            scale=4,
+        )
+        raw_gap = _ocr(
+            gap_crop,
+            psm=7,
+            whitelist="0123456789:,.+-Laps",
+            scale=4,
+        )
+
+        is_dnf = bool(re.search(r"\bDNF\b|Laps", raw_time, re.I) or re.search(r"\bDNF\b", raw_gap, re.I))
+        if is_dnf:
             status = "DNF"
             pos = "DNF"
+            time = _normalize_gap(raw_time)
+            gap = _normalize_gap(raw_gap)
+        else:
+            finished_position += 1
+            status = "FINISHED"
+            pos = str(finished_position)
+            time = _normalize_time(raw_time)
+            gap = _normalize_gap(raw_gap)
 
-        if status == "DNF" and not time:
-            time = gap
+        tyres = ", ".join(_classify_tyres(image, y1, y2))
 
-        tyres = ", ".join(_classify_tyre(tyre_crop))
+        if not driver:
+            row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
+        if not team:
+            row_warnings.append(f"Baris {index + 1}: team tidak terbaca.")
+        if status == "FINISHED" and not time:
+            row_warnings.append(f"Baris {index + 1}: waktu finish tidak terbaca.")
+        if not tyres:
+            row_warnings.append(f"Baris {index + 1}: tyre tidak terbaca.")
 
         rows.append({
             "pos": pos,
@@ -270,7 +306,9 @@ def parse_race_image(image_bytes: bytes) -> ParsedRace:
             "tyres": tyres,
         })
 
-    circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(image)
+    circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
+        image, known_drivers
+    )
 
     warnings: list[str] = []
     if len(rows) != 24:
@@ -283,6 +321,7 @@ def parse_race_image(image_bytes: bytes) -> ParsedRace:
         warnings.append("Pole tidak terbaca lengkap.")
     if not dotd:
         warnings.append("Driver of the Day tidak terbaca.")
+    warnings.extend(row_warnings)
 
     return ParsedRace(
         circuit=circuit,
