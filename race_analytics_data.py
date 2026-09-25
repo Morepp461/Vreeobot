@@ -499,9 +499,9 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
     teams: dict[str, dict[str, Any]] = {}
 
     def ensure(driver, team=""):
-        d = drivers.setdefault(driver.casefold(), {"name": driver, "points": 0, "wins": 0, "podiums": 0, "finishes": {}, "starts": 0})
+        d = drivers.setdefault(driver.casefold(), {"name": driver, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
         if team:
-            teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "finishes": {}, "starts": 0})
+            teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
         return d
 
     for row in results:
@@ -553,11 +553,16 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     continue
                 d = ensure(driver, team)
                 pts = points_for_position(pos, scoring["sprint_points"])
-                if str(row.get("status", "")).strip().upper() in {"DSQ", "DQ", "DISQUALIFIED"}:
+                is_dsq = str(row.get("status", "")).strip().upper() in {"DSQ", "DQ", "DISQUALIFIED"}
+                if is_dsq:
                     pts = 0
                 d["points"] += pts
+                if pos == 1 and not is_dsq:
+                    d["sprint_wins"] += 1
                 if team:
                     teams[team.casefold()]["points"] += pts
+                    if pos == 1 and not is_dsq:
+                        teams[team.casefold()]["sprint_wins"] += 1
 
     # Pole is already authoritative in RaceMeta and avoids a second full
     # Qualification-session scan for every championship request.
@@ -571,7 +576,7 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
             if str(row.get("race_id", "")) == str(race.get("race_id", "")) and _key(row.get("driver", "")) == _key(pole_driver):
                 team = str(row.get("team", "")).strip()
                 if team:
-                    teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "finishes": {}, "starts": 0})
+                    teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
                     teams[team.casefold()]["points"] += int(scoring.get("pole_bonus", 2))
                 break
 
