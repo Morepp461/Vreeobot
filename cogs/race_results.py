@@ -8,6 +8,7 @@ from discord.ext import commands
 
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
+from race_news import publish_race_news, delete_race_news
 from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
 
@@ -501,6 +502,11 @@ class RaceImportView(discord.ui.View):
             )
             return
 
+        try:
+            await publish_race_news(self.bot, self.guild_id, race_id)
+        except Exception as exc:
+            print(f"Race news publish error: {exc}")
+
         self.completed = True
         for child in self.children:
             child.disabled = True
@@ -545,6 +551,7 @@ class RaceResults(commands.GroupCog, name="race-result"):
                 race_id,
                 str(interaction.guild_id),
             )
+            await asyncio.to_thread(delete_race_news, str(interaction.guild_id), race_id)
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
