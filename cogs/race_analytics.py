@@ -243,6 +243,9 @@ class RaceAnalytics(commands.Cog):
             return
         ranked = rank_drivers(results, races)
         teams = rank_teams(results)
+        if not ranked or not teams:
+            await interaction.followup.send("RaceMeta ada, tapi belum ada result driver/team yang valid untuk dashboard.", ephemeral=True)
+            return
         latest = races[-1]
         embed = discord.Embed(
             title="📈 Season Performance Dashboard",
