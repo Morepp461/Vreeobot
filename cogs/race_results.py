@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
-
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 import sheets
-from race_results_data import make_import_hash, save_race
+from race_results_data import find_race_by_hash, make_import_hash, save_race
 from race_results_parser import ParsedRace, parse_race_image
 
 
@@ -173,7 +171,7 @@ class RaceResults(commands.GroupCog, name="race"):
         guild_id = str(interaction.guild_id)
         import_hash = make_import_hash(image_bytes)
         duplicate = await asyncio.to_thread(
-            __import__("race_results_data").find_race_by_hash,
+            find_race_by_hash,
             import_hash,
         )
         if duplicate:
