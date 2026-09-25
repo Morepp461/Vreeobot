@@ -10,6 +10,7 @@ from paddock_data import get_paddock_config, get_article_count_today, get_daily_
 from race_analytics_data import (
     get_all_races,
     get_all_results,
+    get_analytics_snapshot,
     head_to_head,
     race_record_events,
     season_records_after_race,
@@ -258,8 +259,7 @@ def _race_article(race, rows):
 
 
 def build_race_news(guild_id, race_id):
-    races = get_all_races(guild_id)
-    results = get_all_results(guild_id)
+    races, results = get_analytics_snapshot(guild_id)
     race = next((item for item in races if item["race_id"] == race_id), None)
     if not race:
         return []
