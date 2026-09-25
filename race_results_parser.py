@@ -272,7 +272,7 @@ def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | N
     value = pixels[:, 2]
     counts = {
         "R": int(np.sum(((hue < 10) | (hue > 170)) & (saturation > 100) & (value > 100))),
-        "Y": int(np.sum((hue >= 15) & (hue < 40) & (saturation > 100) & (value > 100))),
+        # Medium yellow is frequently less saturated after screenshot compression.\n        "Y": int(np.sum((hue >= 10) & (hue < 48) & (saturation > 45) & (value > 100))),
         "G": int(np.sum((hue >= 40) & (hue < 90) & (saturation > 80) & (value > 80))),
         "B": int(np.sum((hue >= 90) & (hue < 140) & (saturation > 80) & (value > 80))),
         "W": int(np.sum((saturation < 70) & (value > 160))),
@@ -287,7 +287,7 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
     crop = image[y1:y2, max(0, x1):min(image.shape[1], x2)]
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     sat, val = hsv[:, :, 1], hsv[:, :, 2]
-    mask = (((sat > 90) & (val > 120)) | ((sat < 70) & (val > 180))).astype(np.uint8) * 255
+    # Medium markers are yellow but can be rendered with lower saturation than\n    # Soft/Intermediate/Wet. Keep the yellow range in the contour mask even\n    # when compression/anti-aliasing drops saturation below 90.\n    yellow_mask = (hsv[:, :, 0] >= 10) & (hsv[:, :, 0] < 48) & (sat > 45) & (val > 100)\n    color_mask = (sat > 90) & (val > 120)\n    white_mask = (sat < 70) & (val > 180)\n    mask = (yellow_mask | color_mask | white_mask).astype(np.uint8) * 255
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     positions = []
     for contour in contours:
