@@ -33,24 +33,24 @@ class TechnicalScout(commands.GroupCog, name="spy"):
     async def scout(self, interaction: discord.Interaction, target: str):
         await interaction.response.defer(ephemeral=False)
         user_id = str(interaction.user.id)
+        is_admin = bool(interaction.user.guild_permissions.administrator)
         state = await asyncio.to_thread(get_spy_state, user_id)
         now = datetime.now(sheets.WIB)
 
         if not is_admin and state["next_available"]:
-                    try:
-                        next_available = datetime.fromisoformat(state["next_available"])
-                    except ValueError:
-                        next_available = now
-                    if now < next_available:
-                        remaining = next_available - now
-                        hours = max(1, int(remaining.total_seconds() // 3600))
-                        await interaction.followup.send(
-                            f"Technical Scout masih cooldown. Coba lagi sekitar **{hours} jam** lagi.",
-                            ephemeral=True,
-                        )
-                        return
-        
-        
+            try:
+                next_available = datetime.fromisoformat(state["next_available"])
+            except ValueError:
+                next_available = now
+            if now < next_available:
+                remaining = next_available - now
+                hours = max(1, int(remaining.total_seconds() // 3600))
+                await interaction.followup.send(
+                    f"Technical Scout masih cooldown. Coba lagi sekitar **{hours} jam** lagi.",
+                    ephemeral=True,
+                )
+                return
+
         targets = await asyncio.to_thread(sheets.get_admin_development_targets)
         team_map = {name.casefold(): name for name in targets["teams"]}
         team_name = team_map.get(target.strip().casefold())
@@ -58,14 +58,15 @@ class TechnicalScout(commands.GroupCog, name="spy"):
             await interaction.followup.send("Target team tidak ditemukan.", ephemeral=True)
             return
 
-        member = await asyncio.to_thread(sheets.get_member_by_discord_id, user_id)
-        is_admin = bool(interaction.user.guild_permissions.administrator)
+        member = None
+        if not is_admin:
+            member = await asyncio.to_thread(sheets.get_member_by_discord_id, user_id)
         if not is_admin and (not member or member["status"].strip().lower() not in {"", "active"}):
             await interaction.followup.send("Akun kamu belum punya profile aktif.", ephemeral=True)
             return
 
-        own_team = member.get("team", "").strip().casefold()
-        if own_team and own_team == team_name.casefold():
+        own_team = (member or {}).get("team", "").strip().casefold()
+        if not is_admin and own_team and own_team == team_name.casefold():
             await interaction.followup.send("Technical Scout harus mengarah ke team lain.", ephemeral=True)
             return
 
@@ -91,15 +92,16 @@ class TechnicalScout(commands.GroupCog, name="spy"):
                 "package": "ZWEI" if item in dev.get("zwei_parts", []) else "PREMIO",
             })
 
-        cooldown_days = random.randint(2, 4)
-        next_available = now + timedelta(days=cooldown_days)
-        await asyncio.to_thread(
-            set_spy_state,
-            user_id,
-            next_available.isoformat(),
-            cooldown_days,
-            team_name,
-        )
+        cooldown_days = random.randint(2, 4) if not is_admin else 0
+        if not is_admin:
+            next_available = now + timedelta(days=cooldown_days)
+            await asyncio.to_thread(
+                set_spy_state,
+                user_id,
+                next_available.isoformat(),
+                cooldown_days,
+                team_name,
+            )
 
         image = await asyncio.to_thread(render_spy_report, team_name, report, cooldown_days)
         await interaction.followup.send(
