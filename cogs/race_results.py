@@ -619,6 +619,27 @@ class RaceResults(commands.GroupCog, name="race-result"):
         message = await interaction.followup.send(embed=_preview_embed(parsed, selected_round, division.value, view), view=view, ephemeral=True, wait=True)
         view.message = message
 
+    @app_commands.command(name="reset-session", description="Reset qualification atau sprint yang sudah diimport.")
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(session_id="ID session")
+    async def reset_session(self, interaction, session_id: str):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            summary = await asyncio.to_thread(delete_session, session_id.strip(), str(interaction.guild_id))
+        except ValueError as exc:
+            await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            return
+        except Exception as exc:
+            print(f"Session reset error: {exc}")
+            await interaction.followup.send("❌ Gagal reset session. Cek log bot.", ephemeral=True)
+            return
+        await interaction.followup.send(
+            f"🗑️ **{summary['session_type'].title()}** `{summary['session_id']}` berhasil di-reset.\n"
+            f"• Round: **{summary['round']}**\n"
+            f"• {summary['results_deleted']} result row dihapus\n"
+            f"• Metadata session dihapus",
+            ephemeral=True,
+        )
     @app_commands.command(name="import-qualification", description="Import hasil qualification dari screenshot.")
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot qualification")
