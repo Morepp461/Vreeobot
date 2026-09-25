@@ -9,7 +9,7 @@ from discord.ext import commands
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
 from race_sessions_data import delete_session, find_session_by_hash, save_session
-from race_news import publish_race_news, delete_race_news
+from race_news import publish_race_news, publish_session_news, delete_race_news, delete_session_news
 from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
 
@@ -54,7 +54,7 @@ def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
             add(f"Baris {n}: team tidak terbaca", "team", n)
         if str(row.get("status", "FINISHED")).upper() == "FINISHED" and not str(row.get("time", "")).strip():
             add(f"Baris {n}: waktu finish tidak terbaca", "time", n)
-        if not str(row.get("tyres", "")).strip():
+        if view.session_type in {"RACE", "SPRINT"} and not str(row.get("tyres", "")).strip():
             add(f"Baris {n}: tyre tidak terbaca", "tyres", n)
 
     drivers = [str(r.get("driver", "")).strip().casefold() for r in parsed.results if str(r.get("driver", "")).strip()]
@@ -506,11 +506,13 @@ class RaceImportView(discord.ui.View):
             )
             return
 
-        if self.session_type == "RACE":
-            try:
+        try:
+            if self.session_type == "RACE":
                 await publish_race_news(interaction.client, self.guild_id, record_id)
-            except Exception as exc:
-                print(f"Race news publish error: {exc}")
+            else:
+                await publish_session_news(interaction.client, self.guild_id, record_id)
+        except Exception as exc:
+            print(f"{self.session_type} news publish error: {exc}")
 
         self.completed = True
         for child in self.children:
@@ -591,13 +593,16 @@ class RaceResults(commands.GroupCog, name="race"):
             return
         try:
             image_bytes = await screenshot.read()
-            roster = await asyncio.to_thread(sheets.get_all_members)
-            active_members = [m for m in roster if m.get("name") and m.get("status", "").strip().casefold() in {"", "active"}]
-            known_drivers = [m["name"] for m in active_members if "driver" in m.get("category", "").casefold() or "driver" in m.get("role", "").casefold()]
-            if len(known_drivers) < 10:
-                known_drivers = [m["name"] for m in active_members if m.get("team", "").strip()]
-            known_teams = [m["team"] for m in roster if m.get("team", "").strip()]
-            parsed = await asyncio.to_thread(parse_race_image, image_bytes, known_drivers, known_teams)
+            roster = await asyncio.to_thread(sheets.get_race_roster, division.value)
+            known_drivers = roster["drivers"]
+            known_teams = roster["teams"]
+            parsed = await asyncio.to_thread(
+                parse_race_image,
+                image_bytes,
+                known_drivers,
+                known_teams,
+                session_type=session_type,
+            )
         except Exception as exc:
             print(f"{session_type} parser error: {exc}")
             await interaction.followup.send("❌ Screenshot tidak bisa diproses. Pastikan format tabel session sesuai.", ephemeral=True)
@@ -626,6 +631,7 @@ class RaceResults(commands.GroupCog, name="race"):
         await interaction.response.defer(ephemeral=True)
         try:
             summary = await asyncio.to_thread(delete_session, session_id.strip(), str(interaction.guild_id))
+            await asyncio.to_thread(delete_session_news, str(interaction.guild_id), session_id.strip())
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
@@ -683,46 +689,15 @@ class RaceResults(commands.GroupCog, name="race"):
 
         try:
             image_bytes = await screenshot.read()
-            try:
-                roster = await asyncio.to_thread(sheets.get_all_members)
-            except Exception:
-                roster = []
-
-            active_members = [
-                member for member in roster
-                if (
-                    member.get("name")
-                    and member.get("status", "").strip().casefold() in {"", "active"}
-                )
-            ]
-            known_drivers = [
-                member["name"]
-                for member in active_members
-                if (
-                    "driver" in member.get("category", "").strip().casefold()
-                    or "driver" in member.get("role", "").strip().casefold()
-                )
-            ]
-            # Some guilds do not label drivers explicitly in Members.
-            # Fall back to active members who belong to a team, instead of
-            # passing an empty roster to the OCR canonicalizer.
-            if len(known_drivers) < 10:
-                known_drivers = [
-                    member["name"]
-                    for member in active_members
-                    if member.get("team", "").strip()
-                ]
-            known_teams = [
-                member["team"]
-                for member in roster
-                if member.get("team", "").strip()
-            ]
-
+            roster = await asyncio.to_thread(sheets.get_race_roster, division.value)
+            known_drivers = roster["drivers"]
+            known_teams = roster["teams"]
             parsed = await asyncio.to_thread(
                 parse_race_image,
                 image_bytes,
                 known_drivers,
                 known_teams,
+                session_type="RACE",
             )
         except Exception as exc:
             print(f"Race parser error: {exc}")

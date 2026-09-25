@@ -86,6 +86,26 @@ def is_finished(row: dict[str, Any]) -> bool:
     return str(row.get("status", "")).strip().upper() in {"", "FINISHED"}
 
 
+def filter_race_division(
+    races: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+    division: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Filter the Race analytics dataset without mixing Premio and Zwei."""
+    key = str(division or "").strip().casefold()
+    if key not in {"premio", "zwei"}:
+        return races, results
+    race_ids = {
+        str(r["race_id"])
+        for r in races
+        if str(r.get("division", "")).strip().casefold() == key
+    }
+    return (
+        [r for r in races if str(r.get("race_id")) in race_ids],
+        [r for r in results if str(r.get("race_id")) in race_ids and str(r.get("division", "")).strip().casefold() == key],
+    )
+
+
 def driver_names(results: list[dict[str, Any]]) -> list[str]:
     names = {}
     for row in results:
