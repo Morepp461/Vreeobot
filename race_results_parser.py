@@ -257,53 +257,88 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
 def _parse_header(
     image: np.ndarray,
     known_drivers: Iterable[str] | None = None,
+    first_line_y: int | None = None,
 ) -> tuple[str, str, str, str, str, str]:
     h, w = image.shape[:2]
-    landscape = w / h >= 1.20
+    table_y = first_line_y if first_line_y is not None else int(h * 0.70)
+    header = image[:max(1, table_y - 2), :]
 
-    if landscape:
-        circuit_crop = image[int(h * 0.025):int(h * 0.105), int(w * 0.10):int(w * 0.34)]
-        fast_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.11):int(w * 0.31)]
-        pole_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.29):int(w * 0.50)]
-        dotd_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.47):int(w * 0.76)]
-        fast_time_crop = image[int(h * 0.160):int(h * 0.195), int(w * 0.11):int(w * 0.31)]
-        pole_time_crop = image[int(h * 0.160):int(h * 0.195), int(w * 0.29):int(w * 0.50)]
-    else:
-        circuit_crop = image[int(h * 0.025):int(h * 0.060), int(w * 0.13):int(w * 0.27)]
-        fast_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.13):int(w * 0.34)]
-        pole_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.34):int(w * 0.53)]
-        dotd_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.53):int(w * 0.80)]
-        fast_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.13):int(w * 0.34)]
-        pole_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.34):int(w * 0.53)]
+    gray = cv2.cvtColor(header, cv2.COLOR_BGR2GRAY)
+    variants = [header]
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    variants.extend([binary, cv2.bitwise_not(binary)])
+    anchors: dict[str, tuple[int, int, int, int]] = {}
 
-    circuit_text = _ocr(circuit_crop, psm=6, scale=6)
+    for variant in variants:
+        data = pytesseract.image_to_data(
+            cv2.resize(variant, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC),
+            config="--psm 11",
+            output_type=pytesseract.Output.DICT,
+        )
+        for i, raw in enumerate(data.get("text", [])):
+            token = re.sub(r"[^a-z]", "", raw.casefold())
+            if not token:
+                continue
+            try:
+                conf = float(data["conf"][i])
+            except (TypeError, ValueError):
+                conf = -1
+            if conf < 10:
+                continue
+            x = int(float(data["left"][i]) / 5)
+            y = int(float(data["top"][i]) / 5)
+            ww = int(float(data["width"][i]) / 5)
+            hh = int(float(data["height"][i]) / 5)
+            if token in {"fastest", "lap"} and "fast" not in anchors:
+                anchors["fast"] = (x, y, ww, hh)
+            elif token == "pole" and "pole" not in anchors:
+                anchors["pole"] = (x, y, ww, hh)
+            elif token == "driver" and "dotd" not in anchors:
+                anchors["dotd"] = (x, y, ww, hh)
+
+    def crop_from_anchor(anchor_key: str) -> np.ndarray:
+        if anchor_key not in anchors:
+            return np.empty((0, 0, 3), dtype=np.uint8)
+        x, y, ww, hh = anchors[anchor_key]
+        next_x = w
+        for key, (ox, _, _, _) in anchors.items():
+            if key != anchor_key and ox > x:
+                next_x = min(next_x, ox - 4)
+        right = max(x + ww + 8, next_x)
+        bottom = min(table_y, y + max(100, int(h * 0.12)))
+        return image[max(0, y):bottom, max(0, x - 6):min(w, right)]
+
+    def extract_driver(anchor_key: str) -> str:
+        crop = crop_from_anchor(anchor_key)
+        if crop.size == 0:
+            return ""
+        text = _ocr(crop, psm=6, scale=5)
+        text = re.sub(r"(?i)^.*?fastest\s+lap\s*:?-?\s*", "", text).strip()
+        text = re.sub(r"(?i)^.*?pole\s*:?-?\s*", "", text).strip()
+        text = re.sub(r"(?i)^.*?driver\s+of\s+the\s+day\s*:?-?\s*", "", text).strip()
+        text = re.sub(r"\d+:\d{2}(?::\d{2})?[,:.]\d{3}.*$", "", text).strip(" :-|")
+        return _canonicalize(text, known_drivers)
+
+    def extract_time(anchor_key: str) -> str:
+        crop = crop_from_anchor(anchor_key)
+        if crop.size == 0:
+            return ""
+        text = _ocr(crop, psm=6, scale=6, whitelist="0123456789:,.")
+        return _normalize_time(text)
+
+    circuit_crop = header[:max(1, int(table_y * 0.35)), :max(1, int(w * 0.55))]
+    circuit_text = _ocr(circuit_crop, psm=6, scale=5)
     circuit = circuit_text.splitlines()[0].strip() if circuit_text else ""
 
-    fast_text = _ocr(fast_crop, psm=6, scale=5)
-    pole_text = _ocr(pole_crop, psm=6, scale=5)
-    dotd_text = _ocr(dotd_crop, psm=6, scale=5)
-
-    def driver_from_header(text: str, label: str) -> str:
-        value = text.strip()
-        if label.casefold() in value.casefold():
-            value = value.split(label, 1)[1].lstrip(" :|-")
-        value = re.sub(r"(?i)^driver of the day\s*:?\s*", "", value).strip()
-        value = re.sub(r"\d+:\d{2}(?::\d{2})?[,:.]\d{3}.*$", "", value).strip(" :-|")
-        canonical = _canonicalize(value, known_drivers)
-        return canonical or value
-
-    fast_driver = driver_from_header(fast_text, "Fastest Lap")
-    pole_driver = driver_from_header(pole_text, "Pole")
-    dotd = driver_from_header(dotd_text, "Driver of the Day")
-
-    fast_time = _normalize_time(
-        _ocr(fast_time_crop, psm=7, whitelist="0123456789:,.", scale=8)
-    )
-    pole_time = _normalize_time(
-        _ocr(pole_time_crop, psm=7, whitelist="0123456789:,.", scale=8)
-    )
+    fast_driver = extract_driver("fast")
+    pole_driver = extract_driver("pole")
+    dotd = extract_driver("dotd")
+    fast_time = extract_time("fast")
+    pole_time = extract_time("pole")
 
     return circuit, fast_driver, fast_time, pole_driver, pole_time, dotd
+
+
 
 
 def parse_race_image(
@@ -427,7 +462,7 @@ def parse_race_image(
         })
 
     circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
-        image, known_drivers
+        image, known_drivers, boundaries[0] if boundaries else None
     )
 
     warnings: list[str] = []
