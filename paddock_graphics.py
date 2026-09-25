@@ -64,7 +64,8 @@ def render_spy_report(team, report, cooldown_days):
     sharp(d, (78, 46), "VREEOBOT / INTELLIGENCE", F_HEAD, TEAL)
     sharp(d, (78, 86), "TECHNICAL SCOUT", F_TITLE, WHITE)
     sharp(d, (80, 154), fit(d, team.upper(), F_SECTION, 900), F_SECTION, TEXT)
-    sharp(d, (1190, 164), f"COOLDOWN {cooldown_days} DAYS", F_TINY, MUTED)
+    cooldown_label = "ADMIN • NO COOLDOWN" if cooldown_days <= 0 else f"COOLDOWN {cooldown_days} DAYS"
+    sharp(d, (1110, 164), cooldown_label, F_TINY, TEAL if cooldown_days <= 0 else MUTED)
     d.line((78, 205, 1522, 205), fill=TEAL, width=3)
 
     for i, item in enumerate(report):
