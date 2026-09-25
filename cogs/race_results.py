@@ -584,6 +584,55 @@ class RaceResults(commands.GroupCog, name="race-result"):
             ephemeral=True,
         )
 
+    async def _import_session(self, interaction, division, round_no, screenshot, session_type):
+        await interaction.response.defer(ephemeral=True)
+        if not (screenshot.content_type or "").lower().startswith("image/"):
+            await interaction.followup.send("❌ File harus berupa gambar.", ephemeral=True)
+            return
+        try:
+            image_bytes = await screenshot.read()
+            roster = await asyncio.to_thread(sheets.get_all_members)
+            active_members = [m for m in roster if m.get("name") and m.get("status", "").strip().casefold() in {"", "active"}]
+            known_drivers = [m["name"] for m in active_members if "driver" in m.get("category", "").casefold() or "driver" in m.get("role", "").casefold()]
+            if len(known_drivers) < 10:
+                known_drivers = [m["name"] for m in active_members if m.get("team", "").strip()]
+            known_teams = [m["team"] for m in roster if m.get("team", "").strip()]
+            parsed = await asyncio.to_thread(parse_race_image, image_bytes, known_drivers, known_teams)
+        except Exception as exc:
+            print(f"{session_type} parser error: {exc}")
+            await interaction.followup.send("❌ Screenshot tidak bisa diproses. Pastikan format tabel session sesuai.", ephemeral=True)
+            return
+        guild_id = str(interaction.guild_id)
+        import_hash = make_import_hash(image_bytes)
+        duplicate = await asyncio.to_thread(find_session_by_hash, import_hash)
+        if duplicate:
+            await interaction.followup.send(f"⚠️ Screenshot ini sudah pernah diimport sebagai **{duplicate['session_id']}**.", ephemeral=True)
+            return
+        calendar = await asyncio.to_thread(sheets.get_calendar, guild_id)
+        selected_round = str(round_no)
+        match = next((item for item in calendar if str(item["round"]) == selected_round), None)
+        if not match:
+            await interaction.followup.send(f"❌ Round {selected_round} tidak ada di Calendar.", ephemeral=True)
+            return
+        parsed.circuit = match["circuit"]
+        view = RaceImportView(interaction.user.id, guild_id, screenshot.filename, import_hash, parsed, selected_round, known_drivers, division.value, session_type=session_type)
+        message = await interaction.followup.send(embed=_preview_embed(parsed, selected_round, division.value, view), view=view, ephemeral=True, wait=True)
+        view.message = message
+
+    @app_commands.command(name="import-qualification", description="Import hasil qualification dari screenshot.")
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot qualification")
+    @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
+    async def import_qualification(self, interaction, division, round_no, screenshot):
+        await self._import_session(interaction, division, round_no, screenshot, "QUALIFICATION")
+
+    @app_commands.command(name="import-sprint", description="Import hasil sprint dari screenshot.")
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot sprint")
+    @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
+    async def import_sprint(self, interaction, division, round_no, screenshot):
+        await self._import_session(interaction, division, round_no, screenshot, "SPRINT")
+
     @app_commands.command(name="import", description="Import hasil race dari screenshot.")
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
