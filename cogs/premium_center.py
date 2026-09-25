@@ -76,7 +76,7 @@ class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
         )
 
 
-class PremiumCenter(commands.GroupCog, name="race"):
+class PremiumCenter(commands.GroupCog, name="race-center"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
