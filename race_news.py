@@ -182,6 +182,57 @@ def _session_highlight(session, rows):
     )
 
 
+
+def build_session_news(guild_id, session_id):
+    sessions = get_sessions(guild_id)
+    session = next((item for item in sessions if item["session_id"] == session_id), None)
+    if not session:
+        return []
+    rows = _session_rows(session_id)
+    stories = [("session_result", _session_article(session, rows))]
+    highlight = _session_highlight(session, rows)
+    if highlight:
+        stories.append(("session_highlight", highlight))
+    return stories
+
+
+async def publish_session_news(bot, guild_id, session_id):
+    cfg = await asyncio.to_thread(get_paddock_config, guild_id)
+    outputs = [item["channel_id"] for item in cfg["output_channels"]]
+    if not outputs:
+        return {"published": 0, "skipped": 0}
+
+    published = 0
+    skipped = 0
+    for story_type, article in await asyncio.to_thread(build_session_news, guild_id, session_id):
+        if await asyncio.to_thread(_published, guild_id, session_id, story_type):
+            skipped += 1
+            continue
+        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+        if current_count >= await asyncio.to_thread(get_daily_article_limit):
+            break
+
+        embed = _embed(article)
+        sent = False
+        for channel_id in outputs:
+            channel = bot.get_channel(int(channel_id))
+            if channel is None:
+                continue
+            try:
+                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+                sent = True
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                print(f"Session news output error in channel {channel_id}: {exc}")
+        if sent:
+            await asyncio.to_thread(_mark, guild_id, session_id, story_type)
+            published += 1
+    return {"published": published, "skipped": skipped}
+
+
+def delete_session_news(guild_id, session_id):
+    delete_race_news(guild_id, session_id)
+
+
 def _article(headline: str, lead: str, body: list[str], facts: list[str], category: str) -> dict:
     return {
         "headline": headline,
