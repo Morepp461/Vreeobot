@@ -126,7 +126,7 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
         sharp(d, (110, body_y + i * 38), line, F_BODY, TEXT)
 
     _glass(d, (1030, 165, 1522, 865), PURPLE, fill=(24, 19, 45, 170))
-    sharp(d, (1062, 200), "SOURCE MATERIAL", F_HEAD, PURPLE)
+    sharp(d, (1062, 200), "MATERI SUMBER", F_HEAD, PURPLE)
     if image_bytes:
         try:
             source_im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -134,12 +134,12 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
             source_rgba = source_im.convert("RGBA")
             im.alpha_composite(source_rgba, (1065, 255))
             d.rounded_rectangle((1065, 255, 1485, 675), 18, outline=(255,255,255,75), width=2)
-            sharp(d, (1062, 705), "OFFICIAL VISUAL ATTACHED", F_SMALL, TEXT)
+            sharp(d, (1062, 705), "VISUAL SUMBER TERLAMPIR", F_SMALL, TEXT)
         except Exception:
-            sharp(d, (1062, 300), "VISUAL ATTACHED", F_BODY_B, TEXT)
+            sharp(d, (1062, 300), "VISUAL TERLAMPIR", F_BODY_B, TEXT)
     else:
         d.rounded_rectangle((1062, 255, 1485, 675), 18, fill=(10, 17, 31, 150), outline=(255,255,255,45), width=2)
-        sharp(d, (1110, 420), "TEXT REPORT", F_BIG, MUTED)
+        sharp(d, (1110, 420), "LAPORAN TEKS", F_BIG, MUTED)
 
     sharp(d, (1062, 755), "STATUS", F_TINY, MUTED)
     sharp(d, (1062, 785), "CONFIRMED SOURCE", F_BODY_B, TEAL)
