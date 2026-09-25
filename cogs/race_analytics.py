@@ -242,44 +242,29 @@ class RaceAnalytics(commands.Cog):
     async def dashboard(self, interaction: discord.Interaction):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
-        if not races:
+        if not races or not results:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
-        ranked = rank_drivers(results, races)
-        teams = rank_teams(results)
-        if not ranked or not teams:
-            await interaction.followup.send("RaceMeta ada, tapi belum ada result driver/team yang valid untuk dashboard.", ephemeral=True)
-            return
+        season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
+        championship = await asyncio.to_thread(championship_standings, results, races, season)
+        drivers, teams = championship["drivers"], championship["teams"]
         latest = races[-1]
-        embed = discord.Embed(
-            title="📈 Season Performance Dashboard",
-            description=f"**{len(races)} race** • latest: **{_race_label(latest)}**",
-            color=discord.Color.blurple(),
-        )
-        embed.add_field(
-            name="Race Leaders",
-            value=(
-                f"Wins: **{ranked[0]['name']}** ({ranked[0]['wins']})\n"
-                f"Podiums: **{max(ranked, key=lambda x: x['podiums'])['name']}**\n"
-                f"Fastest Laps: **{max(ranked, key=lambda x: x['fastest_laps'])['name']}**\n"
-                f"DOTD: **{max(ranked, key=lambda x: x['dotd'])['name']}**"
-            ),
-            inline=True,
-        )
-        embed.add_field(
-            name="Team Leaders",
-            value=(
-                f"Wins: **{max(teams, key=lambda x: x['wins'])['name']}**\n"
-                f"Podiums: **{max(teams, key=lambda x: x['podiums'])['name']}**\n"
-                f"Best Avg Finish: **{teams[0]['name']}**"
-            ),
-            inline=True,
-        )
-        embed.add_field(
-            name="Coverage",
-            value=f"Drivers: **{len(driver_names(results))}**\nTeams: **{len(team_names(results))}**\nRows: **{len(results)}**",
-            inline=False,
-        )
+        latest_rows = [r for r in results if r["race_id"] == latest["race_id"]]
+        embed = discord.Embed(title=f"📈 Season Performance Dashboard • S{season}",
+                              description=f"**{len(races)} race** imported • Latest: **{_race_label(latest)}**",
+                              color=discord.Color.blurple())
+        embed.add_field(name="Championship Snapshot",
+                        value=f"Driver leader: **{drivers[0]['name']} — {drivers[0]['points']} pts**\nTeam leader: **{teams[0]['name']} — {teams[0]['points']} pts**",
+                        inline=True)
+        embed.add_field(name="Latest Race",
+                        value=f"Winner: **{next((r['driver'] for r in latest_rows if r.get('pos') == '1'), '—')}**\nPole: **{latest.get('pole_driver') or '—'}**\nFastest Lap: **{latest.get('fastest_lap_driver') or '—'}**\nDOTD: **{latest.get('driver_of_the_day') or '—'}**",
+                        inline=True)
+        periods = period_rows(results, races, season, 5)
+        trend = [f"P{p['number']}: **{p['drivers'][0]['name']}** {p['drivers'][0]['points']} pts" for p in periods[-3:] if p["drivers"]]
+        embed.add_field(name="Recent Period Trend", value=_field_lines(trend), inline=False)
+        embed.add_field(name="Coverage",
+                        value=f"Drivers: **{len(driver_names(results))}** • Teams: **{len(team_names(results))}** • Result rows: **{len(results)}**",
+                        inline=False)
         await interaction.followup.send(embed=embed)
 
     @group.command(name="records", description="Record Breaker + Milestone tracker.")
@@ -337,25 +322,25 @@ class RaceAnalytics(commands.Cog):
         embed.add_field(name="Window", value=f"5 race per period • {rounds}", inline=False)
         await interaction.followup.send(embed=embed)
 
-    @group.command(name="timeline", description="Season Timeline dari race yang sudah diimport.")
+    @group.command(name="timeline", description="Season Performance Timeline.")
     async def timeline(self, interaction: discord.Interaction):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
         if not races:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
+        season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
         lines = []
         for race in races:
             rows = [r for r in results if r["race_id"] == race["race_id"]]
             winner = next((r["driver"] for r in rows if r.get("pos") == "1"), "—")
-            lines.append(
-                f"**R{race['round']} • {race['circuit']}** — Winner: **{winner}** • "
-                f"Pole: {race.get('pole_driver') or '—'} • FL: {race.get('fastest_lap_driver') or '—'}"
-            )
-        embed = discord.Embed(title="🧭 Season Timeline", description=_field_lines(lines), color=discord.Color.dark_blue())
+            events = season_records_after_race(results, races, race["race_id"])
+            labels = [e["label"] for e in events]
+            lines.append(f"**R{race['round']} • {race['circuit']}**\nWinner **{winner}** • Pole {race.get('pole_driver') or '—'} • FL {race.get('fastest_lap_driver') or '—'} • DOTD {race.get('driver_of_the_day') or '—'}" + (f"\nMilestone: {', '.join(labels)}" if labels else ""))
+        embed = discord.Embed(title=f"🧭 Season Timeline • S{season}", description=_field_lines(lines), color=discord.Color.dark_blue())
         await interaction.followup.send(embed=embed)
 
-    @group.command(name="race", description="Race Result Card untuk satu race.")
+    @group.command(name="race", description="Race Result Card lengkap untuk satu race.")
     @app_commands.describe(race_id="Race ID, contoh R20260924123456-ABC123.")
     async def race(self, interaction: discord.Interaction, race_id: str):
         await interaction.response.defer()
@@ -366,18 +351,13 @@ class RaceAnalytics(commands.Cog):
             return
         rows = [r for r in results if r["race_id"] == race["race_id"]]
         rows.sort(key=lambda r: int(r["pos"]) if str(r.get("pos")).isdigit() else 9999)
-        top = []
-        for row in rows[:10]:
-            top.append(f"**P{row.get('pos','—')}** {row.get('driver','—')} — {row.get('team','—')}")
-        embed = discord.Embed(
-            title=f"🏁 Race Result Card • R{race['round']} {race['circuit']}",
-            description=_field_lines(top),
-            color=discord.Color.red(),
-        )
+        classification = [f"**P{row.get('pos','—')}** {row.get('driver','—')} — {row.get('team','—')} • G{row.get('grid','—')} • {row.get('time') or row.get('gap') or '—'} • {row.get('status') or 'FINISHED'}" for row in rows]
+        embed = discord.Embed(title=f"🏁 Race Result Card • R{race['round']} {race['circuit']}", description=_field_lines(classification), color=discord.Color.red())
         embed.add_field(name="Pole", value=f"{race.get('pole_driver') or '—'} • {race.get('pole_time') or '—'}", inline=True)
         embed.add_field(name="Fastest Lap", value=f"{race.get('fastest_lap_driver') or '—'} • {race.get('fastest_lap_time') or '—'}", inline=True)
         embed.add_field(name="Driver of the Day", value=race.get("driver_of_the_day") or "—", inline=True)
-        embed.set_footer(text=f"Race ID: {race['race_id']}")
+        embed.add_field(name="Classification", value=f"{len(rows)} result rows • full imported classification", inline=False)
+        embed.set_footer(text=f"Race ID: {race['race_id']} • Division: {race.get('division') or '—'}")
         await interaction.followup.send(embed=embed)
 
     @group.command(name="standings", description="Race Performance Standings tanpa mengarang championship points.")
