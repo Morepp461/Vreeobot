@@ -174,12 +174,14 @@ def _parse_header(
         pole_time_crop = image[int(h * 0.145):int(h * 0.180), int(w * 0.29):int(w * 0.50)]
     else:
         circuit_crop = image[int(h * 0.025):int(h * 0.060), int(w * 0.13):int(w * 0.27)]
-    circuit_text = _ocr(circuit_crop, psm=6, scale=6)
-    circuit = circuit_text.splitlines()[0].strip() if circuit_text else ""
-
         fast_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.13):int(w * 0.34)]
         pole_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.34):int(w * 0.53)]
         dotd_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.53):int(w * 0.80)]
+        fast_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.13):int(w * 0.34)]
+        pole_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.34):int(w * 0.53)]
+
+    circuit_text = _ocr(circuit_crop, psm=6, scale=6)
+    circuit = circuit_text.splitlines()[0].strip() if circuit_text else ""
 
     fast_text = _ocr(fast_crop, psm=6, scale=5)
     pole_text = _ocr(pole_crop, psm=6, scale=5)
@@ -198,8 +200,12 @@ def _parse_header(
     pole_driver = driver_from_header(pole_text, "Pole")
     dotd = driver_from_header(dotd_text, "Driver of the Day")
 
-    fast_time = _normalize_time(_ocr(fast_time_crop, psm=7, whitelist="0123456789:,.", scale=8))
-    pole_time = _normalize_time(_ocr(pole_time_crop, psm=7, whitelist="0123456789:,.", scale=8))
+    fast_time = _normalize_time(
+        _ocr(fast_time_crop, psm=7, whitelist="0123456789:,.", scale=8)
+    )
+    pole_time = _normalize_time(
+        _ocr(pole_time_crop, psm=7, whitelist="0123456789:,.", scale=8)
+    )
 
     return circuit, fast_driver, fast_time, pole_driver, pole_time, dotd
 
