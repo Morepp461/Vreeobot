@@ -597,7 +597,13 @@ class RaceResults(commands.GroupCog, name="race"):
             if len(known_drivers) < 10:
                 known_drivers = [m["name"] for m in active_members if m.get("team", "").strip()]
             known_teams = [m["team"] for m in roster if m.get("team", "").strip()]
-            parsed = await asyncio.to_thread(parse_race_image, image_bytes, known_drivers, known_teams)
+            parsed = await asyncio.to_thread(
+                parse_race_image,
+                image_bytes,
+                known_drivers,
+                known_teams,
+                session_type=session_type,
+            )
         except Exception as exc:
             print(f"{session_type} parser error: {exc}")
             await interaction.followup.send("❌ Screenshot tidak bisa diproses. Pastikan format tabel session sesuai.", ephemeral=True)
