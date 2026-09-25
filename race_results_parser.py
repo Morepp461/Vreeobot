@@ -118,6 +118,7 @@ def _detect_table_columns(
     image: np.ndarray,
     first_line_y: int,
     row_step: int | None = None,
+    require_grid: bool = True,
 ) -> dict[str, tuple[int, int]] | None:
     """Detect row OCR crops from the table's own header anchors."""
     h, w = image.shape[:2]
