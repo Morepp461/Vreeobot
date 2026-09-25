@@ -191,6 +191,17 @@ class RaceAnalytics(commands.Cog):
             color=discord.Color.orange(),
         )
         embed.add_field(
+            name="📌 Rivalry Context",
+            value=(
+                f"Status: **{rivalry['activity']}** • {rivalry['relationship']}\n"
+                f"Meetings: **{rivalry['meetings']}** • Teammate meetings: **{rivalry['same_team_meetings']}** • "
+                f"Cross-team: **{rivalry['cross_team_meetings']}**\n"
+                f"Latest race meeting: **R{rivalry['races'][-1]['round']}**" if rivalry["races"] else
+                "Belum ada race bersama yang cukup untuk membentuk rivalry."
+            ),
+            inline=False,
+        )
+        embed.add_field(
             name="🏁 Race Battle",
             value=(
                 f"H2H: {battle_line(race)}\n"
