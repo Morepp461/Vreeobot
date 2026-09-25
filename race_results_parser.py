@@ -287,7 +287,11 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
     crop = image[y1:y2, max(0, x1):min(image.shape[1], x2)]
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     sat, val = hsv[:, :, 1], hsv[:, :, 2]
-    # Medium markers are yellow but can be rendered with lower saturation than\n    # Soft/Intermediate/Wet. Keep the yellow range in the contour mask even\n    # when compression/anti-aliasing drops saturation below 90.\n    yellow_mask = (hsv[:, :, 0] >= 10) & (hsv[:, :, 0] < 48) & (sat > 45) & (val > 100)\n    color_mask = (sat > 90) & (val > 120)\n    white_mask = (sat < 70) & (val > 180)\n    mask = (yellow_mask | color_mask | white_mask).astype(np.uint8) * 255
+    # Medium markers are yellow but can be rendered with lower saturation than
+    # Soft/Intermediate/Wet. Keep the yellow range in the contour mask even
+    # when compression/anti-aliasing drops saturation below 90.
+    yellow_mask = hsv[:, :, 0] >= 10) & (hsv[:, :, 0] < 48) & (sat > 45) & (val > 100)
+    color_mask = (sat > 90) & (val > 120)\n    white_mask = (sat < 70) & (val > 180)\n    mask = (yellow_mask | color_mask | white_mask).astype(np.uint8) * 255
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     positions = []
     for contour in contours:
