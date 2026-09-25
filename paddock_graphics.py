@@ -142,7 +142,13 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
         sharp(d, (1110, 420), "LAPORAN TEKS", F_BIG, MUTED)
 
     sharp(d, (1062, 755), "STATUS SUMBER", F_TINY, MUTED)
-    source_label = "PENGUMUMAN RESMI FIA" if source_type.upper() == "FIA" else "POSTINGAN TIM / VREEO PEDIA"
+    source_upper = source_type.upper()
+    if source_upper == "FIA":
+        source_label = "PENGUMUMAN RESMI FIA"
+    elif source_upper == "RACE RESULT":
+        source_label = "RACE RESULT / VREEOBOT"
+    else:
+        source_label = "POSTINGAN TIM / VREEO PEDIA"
     sharp(d, (1062, 785), source_label, F_BODY_B, TEAL)
     sharp(d, (1062, 820), "VREE PADDOCK", F_TINY, MUTED)
     return save(im, optimize=False)
