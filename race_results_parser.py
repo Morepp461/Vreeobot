@@ -297,6 +297,7 @@ def parse_race_image(
         if final_boundary > boundaries[-1]:
             boundaries.append(final_boundary)
 
+    columns = _detect_table_columns(image, boundaries[0]) if boundaries else None
     finished_position = 0
     row_warnings: list[str] = []
 
