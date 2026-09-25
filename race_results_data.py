@@ -186,10 +186,15 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
         completed_idx = -1
 
     later_import_exists = False
+    same_round_import_exists = False
     for row in meta_ws.get_all_values()[1:]:
         if len(row) > 2 and row[1] == str(guild_id):
+            row_round = str(row[2])
+            if row_round == completed_round:
+                same_round_import_exists = True
+                continue
             try:
-                if completed_idx >= 0 and ordered_rounds.index(str(row[2])) > completed_idx:
+                if completed_idx >= 0 and ordered_rounds.index(row_round) > completed_idx:
                     later_import_exists = True
                     break
             except ValueError:
@@ -201,6 +206,7 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
         and completed_idx + 1 < len(ordered_rounds)
         and current_round == ordered_rounds[completed_idx + 1]
         and not later_import_exists
+        and not same_round_import_exists
     ):
         sheets.upsert_guild_config(guild_id, current_round=completed_round)
         calendar_rolled_back = True
