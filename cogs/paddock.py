@@ -131,6 +131,8 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             return
 
         title, body = self._article_from_message(message, source_label, team)
+        if not title or not body:
+            return
         await asyncio.to_thread(
             add_story,
             guild_id,
