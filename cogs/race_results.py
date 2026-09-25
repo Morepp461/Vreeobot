@@ -314,6 +314,8 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
         elif field == "division":
             self.import_view.division = raw_value
 
+        self.import_view.warning_select.refresh()
+        self.import_view.warning_select.refresh()
         if self.import_view.message:
             await self.import_view.message.edit(
                 embed=_preview_embed(
@@ -330,24 +332,26 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
 
 class ParserWarningSelect(discord.ui.Select):
     def __init__(self, view: "RaceImportView"):
-        warnings = _warning_items(view)
-        options = [
+        self.import_view = view
+        super().__init__(
+            placeholder="🛠️ Pilih Parser Warning untuk diperbaiki",
+            options=[],
+            row=1,
+        )
+        self.refresh()
+
+    def refresh(self):
+        warnings = _warning_items(self.import_view)
+        self.options = [
             discord.SelectOption(
                 label=str(item["label"])[:100],
                 value=str(index),
                 description="Pilih untuk memperbaiki warning ini",
             )
             for index, item in enumerate(warnings[:25])
-        ]
-        if not options:
-            options = [discord.SelectOption(label="Tidak ada parser warning", value="none")]
-        super().__init__(
-            placeholder="🛠️ Pilih Parser Warning untuk diperbaiki",
-            options=options,
-            disabled=not warnings,
-            row=1,
-        )
-        self.import_view = view
+        ] or [discord.SelectOption(label="Semua parser warning selesai", value="none")]
+        self.disabled = not warnings
+
 
     async def callback(self, interaction: discord.Interaction):
         warnings = _warning_items(self.import_view)
@@ -378,7 +382,8 @@ class RaceImportView(discord.ui.View):
         division: str,
     ):
         super().__init__(timeout=180)
-        self.add_item(ParserWarningSelect(self))
+        self.warning_select = ParserWarningSelect(self)
+        self.add_item(self.warning_select)
         self.owner_id = owner_id
         self.guild_id = guild_id
         self.source_filename = source_filename
