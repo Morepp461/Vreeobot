@@ -7,7 +7,7 @@ from discord.ext import commands
 
 import sheets
 from race_results_data import find_race_by_hash, make_import_hash, save_race
-from race_results_parser import ParsedRace, parse_race_image
+from race_results_parser import ParsedRace, _canonicalize, parse_race_image
 
 
 def _match_round(guild_id: str, circuit: str) -> str:
@@ -57,6 +57,68 @@ def _preview_embed(parsed: ParsedRace, round_no: str) -> discord.Embed:
     return embed
 
 
+class EditDriverModal(discord.ui.Modal, title="Edit Driver"):
+    row_number = discord.ui.TextInput(
+        label="Nomor baris",
+        placeholder="Contoh: 7",
+        required=True,
+        max_length=2,
+    )
+    driver_name = discord.ui.TextInput(
+        label="Nama driver",
+        placeholder="Pilih nama driver yang benar dari roster",
+        required=True,
+        max_length=80,
+    )
+
+    def __init__(self, view: "RaceImportView"):
+        super().__init__()
+        self.import_view = view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            row_index = int(str(self.row_number.value).strip()) - 1
+        except ValueError:
+            await interaction.response.send_message("❌ Nomor baris harus berupa angka.", ephemeral=True)
+            return
+
+        if row_index < 0 or row_index >= len(self.import_view.parsed.results):
+            await interaction.response.send_message(
+                f"❌ Baris harus antara 1–{len(self.import_view.parsed.results)}.",
+                ephemeral=True,
+            )
+            return
+
+        edited = str(self.driver_name.value).strip()
+        canonical = _canonicalize(edited, self.import_view.known_drivers, threshold=0.94)
+        if not canonical:
+            await interaction.response.send_message(
+                "❌ Nama driver tidak ditemukan di roster aktif. Masukkan nama yang benar.",
+                ephemeral=True,
+            )
+            return
+
+        for index, row in enumerate(self.import_view.parsed.results):
+            if index != row_index and row.get("driver", "").casefold() == canonical.casefold():
+                await interaction.response.send_message(
+                    f"❌ **{canonical}** sudah dipakai di baris {index + 1}.",
+                    ephemeral=True,
+                )
+                return
+
+        self.import_view.parsed.results[row_index]["driver"] = canonical
+        await interaction.response.send_message(
+            f"✅ Baris {row_index + 1} diperbaiki menjadi **{canonical}**.",
+            ephemeral=True,
+        )
+
+        if self.import_view.message:
+            await self.import_view.message.edit(
+                embed=_preview_embed(self.import_view.parsed, self.import_view.round_no),
+                view=self.import_view,
+            )
+
+
 class RaceImportView(discord.ui.View):
     def __init__(
         self,
@@ -66,6 +128,7 @@ class RaceImportView(discord.ui.View):
         import_hash: str,
         parsed: ParsedRace,
         round_no: str,
+        known_drivers: list[str],
     ):
         super().__init__(timeout=180)
         self.owner_id = owner_id
@@ -74,6 +137,8 @@ class RaceImportView(discord.ui.View):
         self.import_hash = import_hash
         self.parsed = parsed
         self.round_no = round_no
+        self.known_drivers = known_drivers
+        self.message: discord.Message | discord.InteractionMessage | None = None
         self.completed = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -88,9 +153,45 @@ class RaceImportView(discord.ui.View):
     async def on_timeout(self):
         for child in self.children:
             child.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
+
+    @discord.ui.button(label="Edit Driver", style=discord.ButtonStyle.primary)
+    async def edit_driver(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(EditDriverModal(self))
 
     @discord.ui.button(label="Confirm Import", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        invalid = []
+        seen: dict[str, int] = {}
+        for index, row in enumerate(self.parsed.results, start=1):
+            driver = row.get("driver", "").strip()
+            if not driver:
+                invalid.append(f"Baris {index}: nama driver belum diperbaiki.")
+                continue
+            canonical = _canonicalize(driver, self.known_drivers, threshold=0.94)
+            if not canonical:
+                invalid.append(f"Baris {index}: **{driver}** bukan nama driver roster.")
+                continue
+            row["driver"] = canonical
+            key = canonical.casefold()
+            if key in seen:
+                invalid.append(f"Baris {index}: **{canonical}** duplikat dengan baris {seen[key]}.")
+            else:
+                seen[key] = index
+
+        if invalid:
+            await interaction.response.send_message(
+                "❌ Belum bisa diimport karena masih ada nama driver yang bermasalah:\n"
+                + "\n".join(f"• {item}" for item in invalid[:15])
+                + "\n\nGunakan **Edit Driver** untuk memperbaiki barisnya.",
+                ephemeral=True,
+            )
+            return
+
         await interaction.response.defer(ephemeral=True)
         try:
             race_id = await asyncio.to_thread(
@@ -121,7 +222,8 @@ class RaceImportView(discord.ui.View):
         self.completed = True
         for child in self.children:
             child.disabled = True
-        await interaction.message.edit(view=self)
+        if self.message:
+            await self.message.edit(view=self)
         await interaction.followup.send(
             f"✅ Race result tersimpan sebagai **{race_id}**. "
             f"{len(self.parsed.results)} driver/result masuk ke ledger.",
@@ -134,7 +236,10 @@ class RaceImportView(discord.ui.View):
         self.completed = True
         for child in self.children:
             child.disabled = True
-        await interaction.message.edit(view=self)
+        if self.message:
+            await self.message.edit(view=self)
+
+
 
 
 class RaceResults(commands.GroupCog, name="race-result"):
@@ -196,16 +301,6 @@ class RaceResults(commands.GroupCog, name="race-result"):
             )
             return
 
-        if any(warning.startswith("BLOCKING:") for warning in parsed.warnings):
-            blocking = [warning.removeprefix("BLOCKING:").strip() for warning in parsed.warnings if warning.startswith("BLOCKING:")]
-            await interaction.followup.send(
-                "❌ Import dihentikan supaya data tidak rusak.\n"
-                + "\n".join(f"• {warning}" for warning in blocking)
-                + "\n\nNama driver adalah kunci data, jadi screenshot harus menghasilkan nama yang 100% cocok dengan roster.",
-                ephemeral=True,
-            )
-            return
-
         guild_id = str(interaction.guild_id)
         import_hash = make_import_hash(image_bytes)
         duplicate = await asyncio.to_thread(
@@ -227,13 +322,16 @@ class RaceResults(commands.GroupCog, name="race-result"):
             import_hash,
             parsed,
             round_no,
+            known_drivers,
         )
 
-        await interaction.followup.send(
+        message = await interaction.followup.send(
             embed=_preview_embed(parsed, round_no),
             view=view,
             ephemeral=True,
+            wait=True,
         )
+        view.message = message
 
 
 async def setup(bot: commands.Bot):
