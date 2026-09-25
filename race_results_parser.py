@@ -167,6 +167,8 @@ def _detect_table_columns(
     if not all(key in found for key in required):
         return None
 
+    bounds: dict[str, tuple[int, int]] = {}
+
     # Header labels are anchors. Row text is offset slightly from the labels:
     # driver names start to the right of "Name", team text starts just left of
     # "Team", etc. Derive those offsets from neighboring header spacing.
