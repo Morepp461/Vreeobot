@@ -137,7 +137,7 @@ class RaceImportView(discord.ui.View):
         await interaction.message.edit(view=self)
 
 
-class RaceResults(commands.GroupCog, name="race"):
+class RaceResults(commands.GroupCog, name="race-result"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
