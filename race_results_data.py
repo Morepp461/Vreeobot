@@ -8,6 +8,7 @@ from typing import Any
 import gspread
 
 import sheets
+from championship_data import get_scoring
 from config import SPREADSHEET_ID
 
 RACE_META_SHEET = "RaceMeta"
@@ -94,6 +95,9 @@ def save_race(
     results: list[dict[str, Any]],
 ) -> str:
     existing = find_race_by_hash(import_hash)
+    # Ensure this season's scoring profile exists before the race becomes authoritative.
+    season = sheets.get_development_config().get("season", 1)
+    get_scoring(season)
     if existing:
         raise ValueError(f"Race screenshot sudah pernah diimport sebagai {existing['race_id']}.")
 
