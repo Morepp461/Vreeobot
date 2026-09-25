@@ -649,6 +649,24 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
             }
     return None
 
+def get_all_members() -> list[dict]:
+    ws = get_members_sheet()
+    result = []
+    for row in ws.get_all_values()[1:]:
+        if len(row) < 7 or not row[2].strip():
+            continue
+        result.append({
+            "discord_user_id": re.sub(r"\D", "", str(row[0])),
+            "member_id": row[1].strip(),
+            "name": row[2].strip(),
+            "role": row[3].strip(),
+            "team": row[4].strip(),
+            "category": row[5].strip(),
+            "status": row[6].strip(),
+        })
+    return result
+
+
 def get_member_by_name(name: str) -> dict | None:
     ws = get_members_sheet()
     target = name.strip().casefold()

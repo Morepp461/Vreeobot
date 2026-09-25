@@ -158,7 +158,34 @@ class RaceResults(commands.GroupCog, name="race-result"):
 
         try:
             image_bytes = await screenshot.read()
-            parsed = await asyncio.to_thread(parse_race_image, image_bytes)
+            try:
+                roster = await asyncio.to_thread(sheets.get_all_members)
+            except Exception:
+                roster = []
+
+            known_drivers = [
+                member["name"]
+                for member in roster
+                if (
+                    member.get("name")
+                    and (
+                        member.get("category", "").strip().casefold() == "driver"
+                        or member.get("role", "").strip().casefold() == "driver"
+                    )
+                )
+            ]
+            known_teams = [
+                member["team"]
+                for member in roster
+                if member.get("team", "").strip()
+            ]
+
+            parsed = await asyncio.to_thread(
+                parse_race_image,
+                image_bytes,
+                known_drivers,
+                known_teams,
+            )
         except Exception as exc:
             print(f"Race parser error: {exc}")
             await interaction.followup.send(
