@@ -25,7 +25,49 @@ def _match_round(guild_id: str, circuit: str) -> str:
     return ""
 
 
-def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "") -> discord.Embed:
+def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
+    """Recompute warnings from current editable data so fixed warnings disappear."""
+    parsed = view.parsed
+    items: list[dict[str, object]] = []
+
+    def add(label: str, field: str, row: int | None = None):
+        items.append({"label": label, "field": field, "row": row})
+
+    if not parsed.fastest_lap_driver or not parsed.fastest_lap_time:
+        add("Fastest Lap tidak lengkap", "fastest_lap_driver")
+    if not parsed.pole_driver or not parsed.pole_time:
+        add("Pole tidak lengkap", "pole_driver")
+    if not parsed.driver_of_the_day:
+        add("Driver of the Day tidak terbaca", "driver_of_the_day")
+
+    for index, row in enumerate(parsed.results):
+        n = index + 1
+        driver = str(row.get("driver", "")).strip()
+        if not driver:
+            add(f"Baris {n}: driver tidak terbaca", "driver", n)
+        elif view.known_drivers and not _canonicalize(driver, view.known_drivers, threshold=0.94):
+            add(f"Baris {n}: driver tidak cocok roster", "driver", n)
+        if not str(row.get("team", "")).strip():
+            add(f"Baris {n}: team tidak terbaca", "team", n)
+        if str(row.get("status", "FINISHED")).upper() == "FINISHED" and not str(row.get("time", "")).strip():
+            add(f"Baris {n}: waktu finish tidak terbaca", "time", n)
+        if not str(row.get("tyres", "")).strip():
+            add(f"Baris {n}: tyre tidak terbaca", "tyres", n)
+
+    drivers = [str(r.get("driver", "")).strip().casefold() for r in parsed.results if str(r.get("driver", "")).strip()]
+    if len(set(drivers)) != len(drivers):
+        add("Ada driver duplikat", "driver")
+    return items
+
+
+def _warning_progress(view: "RaceImportView") -> str:
+    current = len(_warning_items(view))
+    total = max(view.initial_warning_count, current)
+    resolved = max(0, total - current)
+    return f"Parser Check: **{resolved}/{total}** warning selesai • **{current}** tersisa"
+
+
+def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "", view: "RaceImportView | None" = None) -> discord.Embed:
     embed = discord.Embed(
         title=f"🏁 Race Result Preview • {parsed.circuit or 'Unknown Circuit'}",
         description=(
@@ -35,27 +77,35 @@ def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "") -> dis
             f"**Driver of the Day:** {parsed.driver_of_the_day or '?'}"
         ),
     )
-
     for index, row in enumerate(parsed.results[:25], start=1):
         pos = row["pos"] or "?"
         label = f"{pos} • {row['driver'] or 'UNKNOWN'}"
         value = (
             f"{row['team'] or '?'} • G{row['grid'] or '?'}"
             f" • {row['time'] or '?'}"
-            f" • {row['gap'] or '-'}"
-            f"\nTyres: {row['tyres'] or '?'}"
+            f" • {row['gap'] or '-'}\nTyres: {row['tyres'] or '?'}"
         )
         embed.add_field(name=label[:256], value=value[:1024], inline=False)
 
-    if parsed.warnings:
+    warnings = _warning_items(view) if view else parsed.warnings
+    if warnings:
+        warning_text = "\n".join(f"• {item['label']}" for item in warnings)
         embed.add_field(
-            name="⚠️ Parser Warnings",
-            value="\n".join(f"• {warning}" for warning in parsed.warnings)[:1024],
+            name=f"⚠️ Parser Warnings ({len(warnings)})",
+            value=warning_text[:1024],
             inline=False,
         )
-
-    embed.set_footer(text=f"{len(parsed.results)} rows detected • Check before Confirm")
+        if view:
+            embed.add_field(name="📊 Progress", value=_warning_progress(view), inline=False)
+    elif view:
+        embed.add_field(
+            name="✅ Parser Check",
+            value=f"{view.initial_warning_count}/{view.initial_warning_count} warning selesai • Tidak ada parser warning tersisa.",
+            inline=False,
+        )
+    embed.set_footer(text=f"{len(parsed.results)} rows detected • {'Warnings harus dibereskan dulu' if warnings else 'Siap untuk Edit Data / Confirm'}")
     return embed
+
 
 
 class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
@@ -78,9 +128,13 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
         max_length=100,
     )
 
-    def __init__(self, view: "RaceImportView"):
+    def __init__(self, view: "RaceImportView", preset_field: str = "", preset_row: int | None = None):
         super().__init__()
         self.import_view = view
+        if preset_field:
+            self.field.default = preset_field
+        if preset_row is not None:
+            self.row_number.default = str(preset_row)
 
     async def on_submit(self, interaction: discord.Interaction):
         field = str(self.field.value).strip().casefold().replace(" ", "_")
@@ -160,6 +214,7 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
                             self.import_view.parsed,
                             self.import_view.round_no,
                             self.import_view.division,
+                            self.import_view,
                         ),
                         view=self.import_view,
                     )
@@ -265,11 +320,49 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
                     self.import_view.parsed,
                     self.import_view.round_no,
                     self.import_view.division,
+                    self.import_view,
                 ),
                 view=self.import_view,
             )
 
 
+
+
+class ParserWarningSelect(discord.ui.Select):
+    def __init__(self, view: "RaceImportView"):
+        warnings = _warning_items(view)
+        options = [
+            discord.SelectOption(
+                label=str(item["label"])[:100],
+                value=str(index),
+                description="Pilih untuk memperbaiki warning ini",
+            )
+            for index, item in enumerate(warnings[:25])
+        ]
+        if not options:
+            options = [discord.SelectOption(label="Tidak ada parser warning", value="none")]
+        super().__init__(
+            placeholder="🛠️ Pilih Parser Warning untuk diperbaiki",
+            options=options,
+            disabled=not warnings,
+            row=1,
+        )
+        self.import_view = view
+
+    async def callback(self, interaction: discord.Interaction):
+        warnings = _warning_items(self.import_view)
+        try:
+            item = warnings[int(self.values[0])]
+        except (IndexError, ValueError):
+            await interaction.response.send_message("❌ Warning sudah berubah. Coba pilih lagi.", ephemeral=True)
+            return
+        await interaction.response.send_modal(
+            EditRaceDataModal(
+                self.import_view,
+                preset_field=str(item["field"]),
+                preset_row=item["row"] if item["row"] is not None else None,
+            )
+        )
 
 
 class RaceImportView(discord.ui.View):
@@ -285,6 +378,7 @@ class RaceImportView(discord.ui.View):
         division: str,
     ):
         super().__init__(timeout=180)
+        self.add_item(ParserWarningSelect(self))
         self.owner_id = owner_id
         self.guild_id = guild_id
         self.source_filename = source_filename
@@ -295,6 +389,7 @@ class RaceImportView(discord.ui.View):
         self.division = division
         self.message: discord.Message | discord.InteractionMessage | None = None
         self.completed = False
+        self.initial_warning_count = max(1, len(_warning_items(self)))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
@@ -316,10 +411,16 @@ class RaceImportView(discord.ui.View):
 
     @discord.ui.button(label="Edit Data", style=discord.ButtonStyle.primary)
     async def edit_data(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if _warning_items(self):
+            await interaction.response.send_message("⚠️ Selesaikan semua Parser Warning dulu dari dropdown di atas.", ephemeral=True)
+            return
         await interaction.response.send_modal(EditRaceDataModal(self))
 
     @discord.ui.button(label="Confirm Import", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if _warning_items(self):
+            await interaction.response.send_message("❌ Masih ada Parser Warning. Selesaikan semuanya dulu.", ephemeral=True)
+            return
         invalid = []
         seen: dict[str, int] = {}
         for index, row in enumerate(self.parsed.results, start=1):
@@ -518,7 +619,7 @@ class RaceResults(commands.GroupCog, name="race-result"):
         )
 
         message = await interaction.followup.send(
-            embed=_preview_embed(parsed, selected_round, division.value),
+            embed=_preview_embed(parsed, selected_round, division.value, view),
             view=view,
             ephemeral=True,
             wait=True,
