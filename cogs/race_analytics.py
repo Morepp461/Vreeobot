@@ -593,11 +593,11 @@ class RaceAnalytics(commands.Cog):
             color=discord.Color.gold(),
         )
         d_lines = [
-            f"**{i}. {x['name']}** — **{x['points']} pts** • {x['wins']}W • {x['podiums']}P"
+            f"**{i}. {x['name']}** — **{x['points']} pts** • {x['wins']}W • {x['podiums']} Podium{'s' if x['podiums'] != 1 else ''} • {x['sprint_wins']}SW"
             for i, x in enumerate(drivers[:15], 1)
         ]
         t_lines = [
-            f"**{i}. {x['name']}** — **{x['points']} pts** • {x['wins']}W • {x['podiums']}P"
+            f"**{i}. {x['name']}** — **{x['points']} pts** • {x['wins']}W • {x['podiums']} Podium{'s' if x['podiums'] != 1 else ''} • {x['sprint_wins']}SW"
             for i, x in enumerate(teams[:15], 1)
         ]
         embed.add_field(name="Drivers Championship", value=_field_lines(d_lines), inline=False)
