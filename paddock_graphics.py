@@ -55,7 +55,7 @@ def _glass(d, box, accent, fill=(19, 29, 47, 165)):
     d.rounded_rectangle((x1+12, y1+12, x1+17, y2-12), 3, fill=accent)
 
 
-def render_spy_report(team, report, cooldown_days):
+def render_spy_report(team, report, cooldown_days, status_label=None):
     h = 920
     im = _dark(h)
     im = _glow(im, (-240, 220, 650, 1050), TEAL, 120, 35)
@@ -64,7 +64,7 @@ def render_spy_report(team, report, cooldown_days):
     sharp(d, (78, 46), "VREEOBOT / INTELIJEN TEKNIS", F_HEAD, TEAL)
     sharp(d, (78, 86), "TECHNICAL SCOUT", F_TITLE, WHITE)
     sharp(d, (80, 154), fit(d, team.upper(), F_SECTION, 900), F_SECTION, TEXT)
-    cooldown_label = "ADMIN • NO COOLDOWN" if cooldown_days <= 0 else f"COOLDOWN {cooldown_days} DAYS"
+    cooldown_label = status_label or ("ADMIN • NO COOLDOWN" if cooldown_days <= 0 else f"COOLDOWN {cooldown_days} DAYS")
     sharp(d, (1110, 164), cooldown_label, F_TINY, TEAL if cooldown_days <= 0 else MUTED)
     d.line((78, 205, 1522, 205), fill=TEAL, width=3)
 
