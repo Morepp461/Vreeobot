@@ -109,6 +109,55 @@ def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.
     return best_name if best_score >= threshold else ""
 
 
+def _detect_table_columns(image: np.ndarray, first_line_y: int) -> dict[str, tuple[int, int]] | None:
+    h, w = image.shape[:2]
+    top = max(0, first_line_y - max(90, int(h * 0.10)))
+    header = image[top:max(top + 20, first_line_y - 2), :]
+    data = pytesseract.image_to_data(
+        cv2.resize(header, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC),
+        config="--psm 6",
+        output_type=pytesseract.Output.DICT,
+    )
+    aliases = {
+        "pos": ("pos", "position"), "name": ("name",), "team": ("team",),
+        "grid": ("grid",), "time": ("time",), "gap": ("gap",), "stops": ("stops",),
+    }
+    found: dict[str, float] = {}
+    for i, raw in enumerate(data.get("text", [])):
+        token = re.sub(r"[^a-z]", "", raw.casefold())
+        if not token:
+            continue
+        try:
+            conf = float(data["conf"][i])
+        except (TypeError, ValueError):
+            conf = -1
+        if conf < 15:
+            continue
+        x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 4
+        for key, names in aliases.items():
+            if key not in found and (token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.72)):
+                found[key] = x
+                break
+    required = ("pos", "name", "team", "grid", "time", "gap")
+    if not all(key in found for key in required):
+        return None
+    centers = sorted((x, key) for key, x in found.items())
+    bounds: dict[str, tuple[int, int]] = {}
+    for i, (center, key) in enumerate(centers):
+        left = 0 if i == 0 else int((centers[i - 1][0] + center) / 2)
+        right = w if i == len(centers) - 1 else int((center + centers[i + 1][0]) / 2)
+        bounds[key] = (max(0, left), min(w, right))
+    if "pos" in found and "name" in found:
+        split = int((found["pos"] + found["name"]) / 2)
+        bounds["driver_number"] = (split, split)
+        # Expand the driver-number crop to the gap between Pos and Name.
+        bounds["driver_number"] = (
+            int(found["pos"] - max(12, (found["name"] - found["pos"]) * 0.15)),
+            split,
+        )
+    return bounds
+
+
 def _detect_row_lines(image: np.ndarray) -> list[int]:
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     red = cv2.inRange(hsv, (0, 100, 80), (10, 255, 255))
@@ -147,15 +196,31 @@ def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | N
     return TYRE_NAMES[code] if strength >= 5 else None
 
 
-def _classify_tyres(image: np.ndarray, y1: int, y2: int) -> list[str]:
-    # Fixed-format screenshot: two tyre circles sit at these normalized x positions.
+def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int] | None = None) -> list[str]:
     center_y = (y1 + y2) // 2
+    x1, x2 = x_range or (int(image.shape[1] * 0.86), int(image.shape[1] * 0.99))
+    crop = image[y1:y2, max(0, x1):min(image.shape[1], x2)]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    sat, val = hsv[:, :, 1], hsv[:, :, 2]
+    mask = (((sat > 90) & (val > 120)) | ((sat < 70) & (val > 180))).astype(np.uint8) * 255
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    positions = []
+    for contour in contours:
+        x, y, cw, ch = cv2.boundingRect(contour)
+        if 6 <= cw <= max(30, crop.shape[1] // 4) and 6 <= ch <= max(30, crop.shape[0] - 2):
+            if 0.5 <= cw / max(ch, 1) <= 1.8:
+                positions.append(x + cw // 2)
+    positions = sorted(set(positions))
     compounds = []
-    for normalized_x in (0.897, 0.921, 0.945):
-        compound = _classify_marker(image, int(image.shape[1] * normalized_x), center_y)
+    for x in positions:
+        compound = _classify_marker(crop, x, crop.shape[0] // 2)
         if compound:
             compounds.append(compound)
-    return compounds
+    if compounds:
+        return compounds
+    return []
+
+
 
 
 def _parse_header(
@@ -224,7 +289,6 @@ def parse_race_image(
         raise ValueError("Format screenshot tidak dikenali: garis tabel hasil race tidak ditemukan.")
 
     h, w = image.shape[:2]
-    landscape = w / h >= 1.20
     rows: list[dict[str, str]] = []
     boundaries = list(lines)
     if boundaries:
@@ -242,13 +306,13 @@ def parse_race_image(
         if y2 - y1 < 20:
             continue
 
-        if landscape:
-            number_crop = image[y1:y2, int(w * 0.105):int(w * 0.15)]
-            name_crop = image[y1:y2, int(w * 0.17):int(w * 0.335)]
-            team_crop = image[y1:y2, int(w * 0.335):int(w * 0.61)]
-            grid_crop = image[y1:y2, int(w * 0.61):int(w * 0.675)]
-            time_crop = image[y1:y2, int(w * 0.675):int(w * 0.79)]
-            gap_crop = image[y1:y2, int(w * 0.79):int(w * 0.89)]
+        if columns:
+            number_crop = image[y1:y2, columns["driver_number"][0]:columns["driver_number"][1]]
+            name_crop = image[y1:y2, columns["name"][0]:columns["name"][1]]
+            team_crop = image[y1:y2, columns["team"][0]:columns["team"][1]]
+            grid_crop = image[y1:y2, columns["grid"][0]:columns["grid"][1]]
+            time_crop = image[y1:y2, columns["time"][0]:columns["time"][1]]
+            gap_crop = image[y1:y2, columns["gap"][0]:columns["gap"][1]]
         else:
             number_crop = image[y1:y2, int(w * 0.13):int(w * 0.175)]
             name_crop = image[y1:y2, int(w * 0.20):int(w * 0.395)]
@@ -300,7 +364,7 @@ def parse_race_image(
             time = _normalize_time(raw_time)
             gap = _normalize_gap(raw_gap)
 
-        tyres = ", ".join(_classify_tyres(image, y1, y2))
+        tyres = ", ".join(_classify_tyres(image, y1, y2, columns.get("stops") if columns else None))
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
