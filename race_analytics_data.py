@@ -4,7 +4,8 @@ from collections import defaultdict
 from typing import Any
 
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
-from championship_data import get_scoring, race_points
+from championship_data import get_scoring, race_points, points_for_position
+from race_sessions_data import get_sessions, get_session_results
 
 
 def _num(value: Any) -> float | None:
