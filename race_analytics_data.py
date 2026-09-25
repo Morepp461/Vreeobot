@@ -321,6 +321,48 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
     return {"drivers": driver_list, "teams": team_list, "scoring": scoring}
 
 
+
+def race_record_events(results: list[dict[str, Any]], races: list[dict[str, Any]], race_id: str) -> list[dict[str, Any]]:
+    ordered = sorted(races, key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))))
+    idx = next((i for i, r in enumerate(ordered) if r.get("race_id") == race_id), -1)
+    if idx < 0:
+        return []
+    before_ids = {r["race_id"] for r in ordered[:idx]}
+    current_ids = before_ids | {race_id}
+    before_results = [r for r in results if r.get("race_id") in before_ids]
+    current_results = [r for r in results if r.get("race_id") in current_ids]
+    before_races = ordered[:idx]
+    current_races = ordered[:idx + 1]
+
+    def stats(rows: list[dict[str, Any]], raceset: list[dict[str, Any]]):
+        return {
+            "wins": {name: driver_stats(rows, name)["wins"] for name in driver_names(rows)},
+            "podiums": {name: driver_stats(rows, name)["podiums"] for name in driver_names(rows)},
+            "fastest_laps": {name: enrich_driver_stats(driver_stats(rows, name), raceset)["fastest_laps"] for name in driver_names(rows)},
+            "dotd": {name: enrich_driver_stats(driver_stats(rows, name), raceset)["dotd"] for name in driver_names(rows)},
+        }
+
+    before = stats(before_results, before_races)
+    current = stats(current_results, current_races)
+    events = []
+    labels = {
+        "wins": "most wins",
+        "podiums": "most podiums",
+        "fastest_laps": "most fastest laps",
+        "dotd": "most Driver of the Day awards",
+    }
+    latest_names = {str(r.get("driver", "")).casefold() for r in results if r.get("race_id") == race_id and r.get("driver")}
+    for field, label in labels.items():
+        old_max = max(before[field].values(), default=0)
+        new_max = max(current[field].values(), default=0)
+        if new_max <= old_max:
+            continue
+        leaders = [name for name, value in current[field].items() if value == new_max and name.casefold() in latest_names]
+        for name in leaders:
+            events.append({"type": "record", "name": name, "label": f"{label}: {new_max}", "value": new_max})
+    return events
+
+
 def period_rows(results: list[dict[str, Any]], races: list[dict[str, Any]], season: int | str, period_size: int = 5):
     ordered = sorted(races, key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))))
     periods = []
