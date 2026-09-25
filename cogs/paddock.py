@@ -94,7 +94,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             body,
             any((a.content_type or "").startswith("image/") for a in message.attachments),
         )
-        await self._try_publish(guild_id, story_id, immediate=False)
+        # Source events are queued first; the publisher spaces them through the day.
 
     async def _try_publish(self, guild_id: str, story_id: str | None = None, immediate: bool = False):
         cfg = await asyncio.to_thread(get_paddock_config, guild_id)
