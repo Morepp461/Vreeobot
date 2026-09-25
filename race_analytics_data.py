@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import time
 from typing import Any
 
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
@@ -22,6 +23,29 @@ def _int(value: Any) -> int | None:
 
 def _key(value: str) -> str:
     return str(value or "").strip().casefold()
+
+
+_ANALYTICS_SNAPSHOT_CACHE: dict[str, tuple[float, tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = {}
+_ANALYTICS_CACHE_TTL = 120.0
+
+
+def invalidate_analytics_cache(guild_id: str | None = None):
+    if guild_id is None:
+        _ANALYTICS_SNAPSHOT_CACHE.clear()
+    else:
+        _ANALYTICS_SNAPSHOT_CACHE.pop(str(guild_id), None)
+
+
+def get_analytics_snapshot(guild_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    key = str(guild_id)
+    cached = _ANALYTICS_SNAPSHOT_CACHE.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _ANALYTICS_CACHE_TTL:
+        races, results = cached[1]
+        return list(races), list(results)
+    snapshot = (get_all_races(key), get_all_results(key))
+    _ANALYTICS_SNAPSHOT_CACHE[key] = (now, snapshot)
+    return list(snapshot[0]), list(snapshot[1])
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
