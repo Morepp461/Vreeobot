@@ -74,7 +74,8 @@ class TechnicalScout(commands.GroupCog, name="spy"):
             return
 
         # Sampel tetap konsisten ukurannya, tetapi estimasinya tetap tidak mengungkap nilai asli.
-        seed = hash((user_id, team_name.casefold(), now.date().isoformat()))
+        seed_material = f"{user_id}|{team_name.casefold()}|{now.date().isoformat()}".encode("utf-8")
+        seed = int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big")
         rng = random.Random(seed)
         sample = parts[:]
         rng.shuffle(sample)
