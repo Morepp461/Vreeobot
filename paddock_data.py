@@ -217,6 +217,54 @@ def get_daily_article_limit() -> int:
     return 12
 
 
+def get_last_published_article(guild_id: str) -> dict[str, str] | None:
+    """Return the most recently published Paddock article across source and race news."""
+    today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
+    latest = None
+    story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
+    for row in story_ws.get_all_values()[1:]:
+        if len(row) >= 12 and row[1] == guild_id and row[9].strip().upper() == "PUBLISHED" and row[11]:
+            candidate = {
+                "title": row[6],
+                "type": row[2],
+                "published_at": row[11],
+            }
+            if latest is None or candidate["published_at"] > latest["published_at"]:
+                latest = candidate
+    try:
+        news_ws = sheets.get_client().open_by_key(SPREADSHEET_ID).worksheet("RaceNewsLog")
+        for row in news_ws.get_all_values()[1:]:
+            if len(row) >= 4 and row[0] == guild_id and row[3]:
+                candidate = {
+                    "title": f"Race {row[1]}",
+                    "type": row[2],
+                    "published_at": row[3],
+                }
+                if latest is None or candidate["published_at"] > latest["published_at"]:
+                    latest = candidate
+    except gspread.WorksheetNotFound:
+        pass
+    return latest
+
+
+def get_published_story_types_today(guild_id: str) -> list[str]:
+    today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
+    types: set[str] = set()
+    story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
+    for row in story_ws.get_all_values()[1:]:
+        if len(row) >= 12 and row[1] == guild_id and row[9].strip().upper() == "PUBLISHED" and row[11].startswith(today):
+            if row[2]:
+                types.add(row[2])
+    try:
+        news_ws = sheets.get_client().open_by_key(SPREADSHEET_ID).worksheet("RaceNewsLog")
+        for row in news_ws.get_all_values()[1:]:
+            if len(row) >= 4 and row[0] == guild_id and row[3].startswith(today) and row[2]:
+                types.add(row[2])
+    except gspread.WorksheetNotFound:
+        pass
+    return sorted(types, key=str.casefold)
+
+
 def get_published_count_today(guild_id: str) -> int:
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
