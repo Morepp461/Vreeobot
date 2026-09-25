@@ -504,8 +504,8 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 t["wins"] += pos == 1
                 t["podiums"] += pos <= 3
 
-    # Sprint points come from imported Sprint sessions. Qualification points come
-    # from imported Qualification sessions: top 6 only, P1-P6 = 6-1.
+    # Sprint points come from imported Sprint sessions. Qualification contributes
+    # only the 2-point pole bonus.
     guild_ids = {str(r.get("guild_id", "")) for r in results if r.get("guild_id")}
     for guild_id in guild_ids:
         for session in get_sessions(guild_id, "SPRINT"):
@@ -525,20 +525,22 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 if team:
                     teams[team.casefold()]["points"] += pts
 
+
     for guild_id in guild_ids:
         for session in get_sessions(guild_id, "QUALIFICATION"):
             if not any(str(r.get("round")) == str(session["round"]) and str(r.get("division","")) == str(session["division"]) for r in races):
                 continue
-            for row in get_session_results(session["session_id"]):
-                driver = str(row.get("driver", "")).strip()
-                team = str(row.get("team", "")).strip()
-                pos = _int(row.get("pos"))
-                if not driver:
-                    continue
-                d = ensure(driver, team)
-                pts = points_for_position(pos, scoring["qualification_points"])
-                if str(row.get("status", "")).strip().upper() in {"DSQ","DQ","DISQUALIFIED"}:
-                    pts = 0
+            rows = get_session_results(session["session_id"])
+            pole_row = next((r for r in rows if _int(r.get("pos")) == 1), None)
+            if not pole_row:
+                continue
+            driver = str(pole_row.get("driver", "")).strip()
+            team = str(pole_row.get("team", "")).strip()
+            if not driver:
+                continue
+            d = ensure(driver, team)
+            if str(pole_row.get("status", "")).strip().upper() not in {"DSQ","DQ","DISQUALIFIED"}:
+                pts = int(scoring.get("pole_bonus", 2))
                 d["points"] += pts
                 if team:
                     teams[team.casefold()]["points"] += pts
