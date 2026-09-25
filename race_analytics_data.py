@@ -504,8 +504,8 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 t["wins"] += pos == 1
                 t["podiums"] += pos <= 3
 
-    # Sprint points are sourced from imported Sprint sessions. Qualification is
-    # intentionally non-scoring, matching the configurable season scoring model.
+    # Sprint points come from imported Sprint sessions. Qualification points come
+    # from imported Qualification sessions: top 6 only, P1-P6 = 6-1.
     guild_ids = {str(r.get("guild_id", "")) for r in results if r.get("guild_id")}
     for guild_id in guild_ids:
         for session in get_sessions(guild_id, "SPRINT"):
@@ -519,6 +519,24 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     continue
                 d = ensure(driver, team)
                 pts = points_for_position(pos, scoring["sprint_points"])
+                if str(row.get("status", "")).strip().upper() in {"DSQ","DQ","DISQUALIFIED"}:
+                    pts = 0
+                d["points"] += pts
+                if team:
+                    teams[team.casefold()]["points"] += pts
+
+    for guild_id in guild_ids:
+        for session in get_sessions(guild_id, "QUALIFICATION"):
+            if not any(str(r.get("round")) == str(session["round"]) and str(r.get("division","")) == str(session["division"]) for r in races):
+                continue
+            for row in get_session_results(session["session_id"]):
+                driver = str(row.get("driver", "")).strip()
+                team = str(row.get("team", "")).strip()
+                pos = _int(row.get("pos"))
+                if not driver:
+                    continue
+                d = ensure(driver, team)
+                pts = points_for_position(pos, scoring["qualification_points"])
                 if str(row.get("status", "")).strip().upper() in {"DSQ","DQ","DISQUALIFIED"}:
                     pts = 0
                 d["points"] += pts

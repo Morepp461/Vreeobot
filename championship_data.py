@@ -19,6 +19,8 @@ SCORING_HEADER = [
 
 DEFAULT_GP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
+# Qualification points are fixed by the league rules: top 6 only, P1-P6 = 6-1.
+DEFAULT_QUALIFICATION_POINTS = [6, 5, 4, 3, 2, 1]
 
 
 def _sheet():
@@ -64,6 +66,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 "season": int(season_key),
                 "gp_points": gp,
                 "sprint_points": sprint,
+                "qualification_points": list(DEFAULT_QUALIFICATION_POINTS),
                 "fastest_lap_bonus": fastest,
                 "pole_bonus": pole,
                 "source": "custom",
@@ -82,6 +85,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         "season": int(season_key),
         "gp_points": list(DEFAULT_GP_POINTS),
         "sprint_points": list(DEFAULT_SPRINT_POINTS),
+        "qualification_points": list(DEFAULT_QUALIFICATION_POINTS),
         "fastest_lap_bonus": 0,
         "pole_bonus": 0,
         "source": "default",
