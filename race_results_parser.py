@@ -186,27 +186,27 @@ def _detect_table_columns(
         right = next_x - right_ratio * (next_x - x)
         return max(0, int(left)), min(w, int(right))
 
+    next_anchor = "grid" if "grid" in found else "time"
     if "team" in found:
         bounds["name"] = (
             max(0, int(found["name"] + 0.17 * (found["team"] - found["name"]))),
-            min(w, int(found["team"] - 0.10 * (found["grid"] - found["team"]))),
+            min(w, int(found["team"] - 0.10 * (found[next_anchor] - found["team"]))),
         )
         bounds["team"] = (
-            max(0, int(found["team"] - 0.10 * (found["grid"] - found["team"]))),
-            min(w, int(found["grid"] - 0.10 * (found["grid"] - found["time"]))),
+            max(0, int(found["team"] - 0.10 * (found[next_anchor] - found["team"]))),
+            min(w, int(found[next_anchor] - 0.10 * (found["time"] - found[next_anchor]))),
         )
     else:
-        # If Team is not OCR'd, keep Name wide enough for full surnames and
-        # derive Team from the Name→Grid span.
         bounds["name"] = (
-            max(0, int(found["name"] + 0.10 * (found["grid"] - found["name"]))),
-            min(w, int(found["name"] + 0.45 * (found["grid"] - found["name"]))),
+            max(0, int(found["name"] + 0.10 * (found[next_anchor] - found["name"]))),
+            min(w, int(found["name"] + 0.45 * (found[next_anchor] - found["name"]))),
         )
 
-    bounds["grid"] = (
-        max(0, int(found["grid"] - 0.15 * (found["time"] - found["grid"]))),
-        min(w, int(found["time"] - 0.20 * (found["time"] - found["grid"]))),
-    )
+    if "grid" in found:
+        bounds["grid"] = (
+            max(0, int(found["grid"] - 0.15 * (found["time"] - found["grid"]))),
+            min(w, int(found["time"] - 0.20 * (found["time"] - found["grid"]))),
+        )
     bounds["time"] = (
         max(0, int(found["time"] - 0.25 * (found["gap"] - found["time"]))),
         min(w, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
@@ -228,10 +228,11 @@ def _detect_table_columns(
 
     # Driver number sits between Pos and Name. It is auxiliary; the driver name
     # crop deliberately starts after this area so the number cannot contaminate it.
-    bounds["driver_number"] = (
-        max(0, int(found["name"] - 0.55 * (found["name"] - found["pos"]))),
-        int(found["name"] - 0.05 * (found["name"] - found["pos"])),
-    )
+    if "pos" in found:
+        bounds["driver_number"] = (
+            max(0, int(found["name"] - 0.55 * (found["name"] - found["pos"]))),
+            int(found["name"] - 0.05 * (found["name"] - found["pos"])),
+        )
 
     return bounds
 
