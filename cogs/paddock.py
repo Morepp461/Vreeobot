@@ -17,6 +17,8 @@ from paddock_data import (
     get_queued_stories,
     mark_story_published,
     remove_paddock_channel,
+    get_last_published_article,
+    get_published_story_types_today,
 )
 
 
@@ -38,34 +40,60 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         source_label: str,
         team: str | None,
     ):
-        content = (message.content or "").strip()
+        content = " ".join((message.content or "").split()).strip()
         has_image = any((a.content_type or "").startswith("image/") for a in message.attachments)
         if not content and not has_image:
             return None, None
         if content and len(content) < 100 and not has_image:
             return None, None
 
-        author_name = team or message.author.display_name
+        import re
+        sentences = [
+            s.strip(" -•")
+            for s in re.split(r"(?<=[.!?])\s+", content)
+            if s.strip(" -•")
+        ]
         label = source_label.strip() or "PADDOCK SOURCE"
-        created_at = message.created_at.astimezone(sheets.WIB).strftime("%d %B %Y, %H:%M WIB")
-        if content:
-            sentences = [part.strip() for part in content.replace("\n", " ").split(".") if part.strip()]
-            lead = sentences[0] + ("." if not sentences[0].endswith((".", "!", "?")) else "")
-            detail = " ".join(sentences[1:]).strip()
-            title = f"{author_name}: {lead[:88]}"
-            body = lead
-            if detail:
-                body += f"\n\n{detail}"
-            body += f"\n\nMateri ini dipublikasikan melalui {label} pada {created_at}."
-        else:
-            title = f"{author_name} membagikan materi visual"
-            body = (
-                f"{author_name} membagikan materi visual melalui {label}. "
-                f"Sumber dipublikasikan pada {created_at}; konteks tambahan tidak ditambahkan "
-                "karena tidak tercantum dalam materi sumber."
+        subject = team or message.author.display_name
+        stamp = message.created_at.astimezone(sheets.WIB).strftime("%d %B %Y, %H:%M WIB")
+        mode = message.id % 4
+
+        if sentences:
+            lead_fact = sentences[0].rstrip(".!?")
+            detail_facts = sentences[1:4]
+            category = "TEAM UPDATE" if team else (
+                "OFFICIAL UPDATE" if any(token in label.casefold() for token in ("fia", "official", "announcement"))
+                else "PADDOCK NEWS"
             )
-        if has_image:
-            body += "\n\nMateri sumber menyertakan visual."
+
+            headlines = [
+                f"{subject} Bawa Pembaruan Terbaru",
+                f"Pembaruan {subject} Jadi Sorotan",
+                f"{subject}: Informasi Terbaru dari Paddock",
+                f"Update Terbaru dari {subject}",
+            ]
+            leads = [
+                f"{subject} menerbitkan pembaruan melalui {label}. Materi tersebut menyoroti {lead_fact.lower()}.",
+                f"Informasi terbaru dari {subject} berfokus pada {lead_fact.lower()}, menurut materi yang dipublikasikan melalui {label}.",
+                f"{label} memuat pembaruan dari {subject} dengan fokus pada {lead_fact.lower()}.",
+                f"Materi terbaru {subject} mencatat {lead_fact.lower()} dan dipublikasikan pada {stamp}.",
+            ]
+            bodies = [
+                [f"Rincian yang tersedia menyebutkan: {fact}" for fact in detail_facts],
+                [f"Selain poin utama tersebut, materi sumber mencantumkan {fact.lower()}." for fact in detail_facts],
+                [f"Informasi pendukung yang tersedia: {fact}" for fact in detail_facts],
+                [f"Catatan tambahan dari materi sumber: {fact}" for fact in detail_facts],
+            ]
+            body = [item for item in bodies[mode] if item]
+            body.append(f"Sumber: {label} • dipublikasikan {stamp}.")
+            return headlines[mode][:256], "\n\n".join(body)[:1800]
+
+        title = f"{subject} membagikan materi visual"
+        body = (
+            f"{subject} mempublikasikan materi visual melalui {label}. "
+            f"Tidak ada keterangan tekstual yang cukup untuk membangun klaim tambahan; "
+            f"materi dicatat sebagai informasi visual pada {stamp}."
+        )
         return title[:256], body[:1800]
 
     async def _resolve_source(self, message: discord.Message, cfg: dict):
@@ -321,14 +349,25 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         count = await asyncio.to_thread(get_article_count_today, guild_id)
         limit = await asyncio.to_thread(get_daily_article_limit)
         remaining = max(0, limit - count)
+        last = await asyncio.to_thread(get_last_published_article, guild_id)
+        types = await asyncio.to_thread(get_published_story_types_today, guild_id)
+        publisher_state = "ACTIVE" if self.publisher.is_running() else "STOPPED"
+        last_text = (
+            f"{last['type']} • {last['title']} • {last['published_at']}"
+            if last else "Belum ada artikel"
+        )
+        types_text = ", ".join(types) if types else "Belum ada"
         await interaction.followup.send(
-            f"**Vreeo Paddock Status**\n\n"
+            f"**VREEO PADDOCK STATUS**\n\n"
             f"**Sources:**\n{sources}\n\n"
             f"**Outputs:**\n{outputs}\n\n"
-            f"**Publisher:** ACTIVE\n"
-            f"**Artikel hari ini:** {count}/{limit}\n"
-            f"**Sisa kuota:** {remaining}\n\n"
-            f"Artikel memakai Discord Embed tanpa graphic image. Forum starter post hanya Team Owner / Principal.",
+            f"**Publisher:** **{publisher_state}**\n"
+            f"**Artikel hari ini:** **{count}/{limit}**\n"
+            f"**Sisa quota:** **{remaining}**\n"
+            f"**Artikel terakhir:** {last_text}\n"
+            f"**Jenis artikel hari ini:** {types_text}\n\n"
+            f"Presentation: Discord Embed • tanpa graphic image. "
+            f"Forum starter post: Team Owner / Principal.",
             ephemeral=True,
         )
 
