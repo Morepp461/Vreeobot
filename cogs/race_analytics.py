@@ -17,6 +17,7 @@ from race_analytics_data import (
     get_all_races,
     get_all_results,
     head_to_head,
+    rivalry_profile,
     latest_week_rows,
     milestone_stats,
     rank_drivers,
@@ -150,43 +151,106 @@ class RaceAnalytics(commands.Cog):
         embed.add_field(name="Form • Last 5", value=_field_lines(last_races), inline=False)
         await interaction.followup.send(embed=embed)
 
-    @group.command(name="compare-driver", description="Driver Comparison + H2H + Rivalry Tracker.")
+    @group.command(name="compare-driver", description="Driver Comparison + Rivalry Tracker lengkap.")
     @app_commands.describe(driver_a="Driver pertama.", driver_b="Driver kedua.")
     async def compare_driver(self, interaction: discord.Interaction, driver_a: str, driver_b: str):
         await interaction.response.defer()
-        races, results = await self._load(str(interaction.guild_id))
+        guild_id = str(interaction.guild_id)
+        races, results = await self._load(guild_id)
         a = find_driver(results, driver_a)
         b = find_driver(results, driver_b)
         if not a or not b or a.casefold() == b.casefold():
             await interaction.followup.send("❌ Kedua driver harus berbeda dan punya Race Result.", ephemeral=True)
             return
-        sa = enrich_driver_stats(driver_stats(results, a), races)
-        sb = enrich_driver_stats(driver_stats(results, b), races)
-        h2h = head_to_head(results, a, b)
-        embed = discord.Embed(title=f"⚔️ Driver Comparison • {a} vs {b}", color=discord.Color.orange())
-        embed.add_field(
-            name=a,
-            value=(
-                f"Wins **{sa['wins']}**\nPodiums **{sa['podiums']}**\n"
-                f"Avg Finish **{_fmt(sa['avg_finish'])}**\nGrid Gain **{_fmt(sa['avg_grid_gain'])}**\n"
-                f"FL **{sa['fastest_laps']}** • DOTD **{sa['dotd']}**"
+
+        season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
+        rivalry = await asyncio.to_thread(
+            rivalry_profile, results, races, guild_id, a, b, season
+        )
+        race = rivalry["race"]
+        qual = rivalry["qualifying"]
+        sprint = rivalry["sprint"]
+        rs_a, rs_b = rivalry["race_stats"][a], rivalry["race_stats"][b]
+        ch_a, ch_b = rivalry["championship"][a], rivalry["championship"][b]
+
+        def battle_line(data):
+            return f"**{a}: {data['a_wins']}** • **{b}: {data['b_wins']}** • Tie: **{data['ties']}**"
+
+        def streak_line(item):
+            if not item["driver"] or not item["length"]:
+                return "—"
+            return f"{item['driver']} • {item['length']} berturut-turut"
+
+        embed = discord.Embed(
+            title=f"⚔️ Rivalry Tracker • {a} vs {b}",
+            description=(
+                f"**{rivalry['meetings']}** race bersama • "
+                f"Race H2H: **{race['a_wins']}–{race['b_wins']}**"
+                + (f" • **{race['ties']}** tie" if race["ties"] else "")
             ),
-            inline=True,
+            color=discord.Color.orange(),
         )
         embed.add_field(
-            name=b,
+            name="🏁 Race Battle",
             value=(
-                f"Wins **{sb['wins']}**\nPodiums **{sb['podiums']}**\n"
-                f"Avg Finish **{_fmt(sb['avg_finish'])}**\nGrid Gain **{_fmt(sb['avg_grid_gain'])}**\n"
-                f"FL **{sb['fastest_laps']}** • DOTD **{sb['dotd']}**"
+                f"H2H: {battle_line(race)}\n"
+                f"Last 5: **{rivalry['last5_race'][a]}–{rivalry['last5_race'][b]}**\n"
+                f"Streak: {streak_line(rivalry['race_streak'])}\n"
+                f"Close finishes (≤1 pos): **{rivalry['close_races']}/{rivalry['meetings']}** "
+                f"({rivalry['close_rate']:.0f}%)"
             ),
-            inline=True,
-        )
-        embed.add_field(
-            name="Head-to-Head",
-            value=f"**{a}: {h2h['a_wins']}** race\n**{b}: {h2h['b_wins']}** race\nTie: **{h2h['ties']}**",
             inline=False,
         )
+        embed.add_field(
+            name="⏱️ Qualifying Battle",
+            value=(
+                f"H2H: {battle_line(qual)}\n"
+                f"Last 5: **{rivalry['last5_qualifying'][a]}–{rivalry['last5_qualifying'][b]}**\n"
+                f"Streak: {streak_line(rivalry['qualifying_streak'])}\n"
+                f"Poles: **{rivalry['poles'][a]}–{rivalry['poles'][b]}**"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="⚡ Sprint Battle",
+            value=(
+                f"H2H: {battle_line(sprint)}\n"
+                f"Last 5: **{rivalry['last5_sprint'][a]}–{rivalry['last5_sprint'][b]}**\n"
+                f"Streak: {streak_line(rivalry['sprint_streak'])}\n"
+                f"Points tetap masuk Championship gabungan."
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="🏆 Championship",
+            value=(
+                f"{a}: **{ch_a} pts**\n"
+                f"{b}: **{ch_b} pts**\n"
+                f"Gap: **{rivalry['championship']['gap']} pts**"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="📈 Race Performance",
+            value=(
+                f"{a}: {rs_a['wins']}W • {rs_a['podiums']}P • "
+                f"Avg P{_fmt(rs_a['avg_finish'])} • DNF {rs_a['dnf']}\n"
+                f"{b}: {rs_b['wins']}W • {rs_b['podiums']}P • "
+                f"Avg P{_fmt(rs_b['avg_finish'])} • DNF {rs_b['dnf']}\n"
+                f"Pole: **{rivalry['poles'][a]}–{rivalry['poles'][b]}** • "
+                f"FL: **{rivalry['fastest_laps'][a]}–{rivalry['fastest_laps'][b]}** • "
+                f"DOTD: **{rivalry['dotd'][a]}–{rivalry['dotd'][b]}**"
+            ),
+            inline=False,
+        )
+        trend_text = {
+            "balanced": "Battle saat ini relatif seimbang.",
+            "shifting": "Momentum 5 race terakhir berbeda dari H2H keseluruhan.",
+            "toward_a": f"Momentum 5 race terakhir condong ke **{a}**.",
+            "toward_b": f"Momentum 5 race terakhir condong ke **{b}**.",
+        }[rivalry["trend"]]
+        embed.add_field(name="🔄 Momentum", value=trend_text, inline=False)
+        embed.set_footer(text="Race, Qualification, dan Sprint dianalisis terpisah; Championship memakai total Race + Sprint.")
         await interaction.followup.send(embed=embed)
 
     @group.command(name="compare-team", description="Team Comparison + Team vs Team Tracker.")
