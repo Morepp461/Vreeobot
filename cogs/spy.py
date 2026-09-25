@@ -15,11 +15,23 @@ from paddock_graphics import render_spy_report
 
 
 def _fmt_range(value: float, rng: random.Random) -> str:
-    actual = max(0, min(100, float(value)))
-    lower = max(0, int(round(actual)) - rng.randint(2, 4))
-    upper = min(100, lower + rng.randint(5, 7))
-    if upper <= lower:
-        upper = min(100, lower + 5)
+    actual = max(0, min(100, int(round(float(value)))))
+
+    # Posisi nilai asli sengaja diacak di dalam range. Nilainya bisa menjadi
+    # batas bawah, batas atas, atau berada di mana saja di antaranya.
+    lower_room = min(7, actual)
+    upper_room = min(7, 100 - actual)
+    lower = actual - rng.randint(0, lower_room)
+    upper = actual + rng.randint(0, upper_room)
+
+    # Hindari range yang terlalu sempit tanpa memaksa nilai asli selalu di tengah.
+    if upper - lower < 5:
+        needed = 5 - (upper - lower)
+        grow_down = min(needed, lower)
+        lower -= grow_down
+        needed -= grow_down
+        upper = min(100, upper + needed)
+
     return f"Estimated {lower}–{upper}"
 
 
