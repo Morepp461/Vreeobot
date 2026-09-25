@@ -315,9 +315,9 @@ def parse_race_image(
 
     drivers = [row["driver"] for row in rows if row["driver"]]
     if len(drivers) != len(rows):
-        warnings.append("BLOCKING: Ada driver yang tidak berhasil dicocokkan ke roster.")
+        warnings.append("Ada driver yang belum berhasil dicocokkan ke roster — gunakan Edit Driver.")
     if len(set(name.casefold() for name in drivers)) != len(drivers):
-        warnings.append("BLOCKING: Ada nama driver duplikat hasil OCR/canonicalization.")
+        warnings.append("Ada nama driver duplikat hasil OCR — periksa dengan Edit Driver.")
 
     return ParsedRace(
         circuit=circuit,
