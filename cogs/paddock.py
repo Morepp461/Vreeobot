@@ -45,18 +45,35 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             for a in message.attachments
         )
 
+        # Teks hanya boleh masuk antrean berita jika minimal 100 karakter.
+        # Postingan dengan gambar tetap bisa menjadi bahan berita walau tanpa teks.
+        if not content and not has_image:
+            return None, None
+        if content and len(content) < 100 and not has_image:
+            return None, None
+
         label = source_label.strip() or "PADDOCK SOURCE"
         author_name = team or message.author.display_name
+        created_at = message.created_at.astimezone(sheets.WIB).strftime("%d %B %Y, %H:%M WIB")
 
         if content:
             title = f"UPDATE DARI {author_name.upper()}"
-            body = f"{author_name} membagikan update melalui {label}.\n\n{content}"
+            what = content
         else:
-            title = f"MATERI BARU DARI {author_name.upper()}"
-            body = f"{author_name} baru saja mengunggah materi melalui {label}."
+            title = f"MATERI VISUAL DARI {author_name.upper()}"
+            what = "Materi visual dibagikan sebagai bagian dari update sumber."
 
+        # Susun berita dengan 5W1H tanpa mengarang fakta yang tidak ada di sumber.
+        body = (
+            f"**WHAT:** {what}\n"
+            f"**WHO:** {author_name}\n"
+            f"**WHEN:** {created_at}\n"
+            f"**WHERE:** {label}\n"
+            f"**WHY:** Tidak dijelaskan secara eksplisit dalam materi sumber.\n"
+            f"**HOW:** Materi dibagikan melalui {label}."
+        )
         if has_image:
-            body += " Postingan ini menyertakan materi visual dari sumber."
+            body += "\n\nPostingan menyertakan materi visual dari sumber."
         return title, body
 
     async def _resolve_source(self, message: discord.Message, cfg: dict):
