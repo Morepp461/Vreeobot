@@ -19,6 +19,7 @@ SCORING_HEADER = [
 
 DEFAULT_GP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
+_SCORING_CACHE: dict[int, dict[str, Any]] = {}
 
 
 def _sheet():
@@ -47,6 +48,10 @@ def _parse_points(raw: str, fallback: list[int]) -> list[int]:
 
 def get_scoring(season: int | str) -> dict[str, Any]:
     season_key = str(int(float(season)))
+    season_int = int(season_key)
+    cached = _SCORING_CACHE.get(season_int)
+    if cached is not None:
+        return dict(cached)
     ws = _sheet()
     for row in ws.get_all_values()[1:]:
         if row and str(row[0]).strip() == season_key:
@@ -60,7 +65,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 pole = int(float(row[4])) if len(row) > 4 and row[4] != "" else 0
             except ValueError:
                 pole = 0
-            return {
+            result = {
                 "season": int(season_key),
                 "gp_points": gp,
                 "sprint_points": sprint,
@@ -68,6 +73,8 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 "pole_bonus": pole,
                 "source": "custom",
             }
+            _SCORING_CACHE[season_int] = result
+            return dict(result)
 
     # First access creates a visible season configuration using the current
     # F1 baseline, while keeping the scoring data editable per season.
@@ -78,7 +85,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         "0",
         "0",
     ])
-    return {
+    result = {
         "season": int(season_key),
         "gp_points": list(DEFAULT_GP_POINTS),
         "sprint_points": list(DEFAULT_SPRINT_POINTS),
@@ -86,6 +93,8 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         "pole_bonus": 0,
         "source": "default",
     }
+    _SCORING_CACHE[season_int] = result
+    return dict(result)
 
 
 def set_scoring(
@@ -105,6 +114,7 @@ def set_scoring(
     if fastest_lap_bonus < 0 or pole_bonus < 0:
         raise ValueError("Bonus points tidak boleh negatif.")
 
+    _SCORING_CACHE.pop(int(season), None)
     ws = _sheet()
     payload = [
         str(season),
