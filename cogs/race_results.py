@@ -7,7 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
-from race_results_data import find_race_by_hash, make_import_hash, save_race
+from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
 from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
 
@@ -528,6 +528,49 @@ class RaceResults(commands.GroupCog, name="race-result"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
+
+    @app_commands.command(name="reset", description="Reset race result yang sudah tersimpan.")
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(race_id="Race ID dari hasil import, contoh R20260925163000-ABC123")
+    async def reset_result(self, interaction: discord.Interaction, race_id: str):
+        race_id = race_id.strip()
+        if not race_id:
+            await interaction.response.send_message("❌ Race ID wajib diisi.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            summary = await asyncio.to_thread(
+                delete_race,
+                race_id,
+                str(interaction.guild_id),
+            )
+        except ValueError as exc:
+            await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            return
+        except Exception as exc:
+            print(f"Race result reset error: {exc}")
+            await interaction.followup.send(
+                "❌ Gagal reset race result. Cek log bot.",
+                ephemeral=True,
+            )
+            return
+
+        calendar_note = (
+            "Calendar Current dikembalikan ke round tersebut."
+            if summary["calendar_rolled_back"]
+            else "Calendar Current tidak diubah."
+        )
+        await interaction.followup.send(
+            f"🗑️ Race **{summary['race_id']}** berhasil di-reset.\n"
+            f"• Round: **{summary['round']}**\n"
+            f"• Circuit: **{summary['circuit'] or '-'}**\n"
+            f"• Division: **{summary['division'] or '-'}**\n"
+            f"• {summary['results_deleted']} result row dihapus\n"
+            f"• Metadata race dihapus\n"
+            f"• {calendar_note}",
+            ephemeral=True,
+        )
 
     @app_commands.command(name="import", description="Import hasil race dari screenshot.")
     @app_commands.checks.has_permissions(administrator=True)
