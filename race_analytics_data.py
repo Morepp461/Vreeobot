@@ -319,7 +319,12 @@ def rivalry_profile(
 
     latest_race_round = max((_int(r.get("round")) for r in ordered_races if _int(r.get("round")) is not None), default=None)
     last_meeting_round = race["meetings"][-1]["round"] if race["meetings"] else None
-    activity = "ACTIVE" if last_meeting_round is not None and last_meeting_round == latest_race_round else "INACTIVE"
+    if len(race["meetings"]) < 3:
+        activity = "EMERGING"
+    elif last_meeting_round is not None and last_meeting_round == latest_race_round:
+        activity = "ACTIVE"
+    else:
+        activity = "INACTIVE"
     relationship = "TEAMMATES" if same_team > cross_team else "CROSS-TEAM"
 
     def race_driver_stat(name: str) -> dict[str, Any]:
