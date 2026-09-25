@@ -79,9 +79,7 @@ def _normalize_gap(value: str) -> str:
         return f"+{m.group(1)} Laps"
     m = re.search(r"\+\s*(\d+)[.,](\d{3})", value)
     if m:
-        total_seconds = int(m.group(1))
-        minutes, seconds = divmod(total_seconds, 60)
-        return f"+{minutes}:{seconds:02d}:{m.group(2)}"
+        return f"+{m.group(1)}.{m.group(2)}"
     return ""
 
 
