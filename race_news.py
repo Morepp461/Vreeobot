@@ -6,13 +6,14 @@ from itertools import combinations
 
 import discord
 
-from paddock_data import get_paddock_config
+from paddock_data import get_paddock_config, get_article_count_today, get_daily_article_limit
 from race_analytics_data import (
     get_all_races,
     get_all_results,
     head_to_head,
     milestone_stats,
     rank_drivers,
+    season_records_after_race,
 )
 
 NEWS_SHEET = "RaceNewsLog"
@@ -176,68 +177,23 @@ def build_race_news(guild_id, race_id):
         )
     ]
 
-    ranked = rank_drivers(results, races)
-    latest_names = {
-        str(row.get("driver", "")).casefold()
-        for row in rows
-        if row.get("driver")
-    }
-    candidates = [stat for stat in ranked if stat["name"].casefold() in latest_names]
-
-    if candidates:
-        candidate = max(
-            candidates,
-            key=lambda stat: (
-                stat["wins"],
-                stat["podiums"],
-                stat["fastest_laps"],
-                stat["dotd"],
-            ),
+    events = season_records_after_race(results, races, race_id)
+    if events:
+        grouped = []
+        for event in events:
+            grouped.append(f"{event['name']} mencapai {event['label']}")
+        stories.append(
+            (
+                "record_achievement",
+                f"CATATAN BARU TERCATAT PADA {str(race['circuit']).upper()}",
+                _article(
+                    f"Catatan Baru Tercipta di {race['circuit']}",
+                    f"Race Result {round_label} mencatat milestone baru yang terpicu oleh hasil balapan terbaru.",
+                    [". ".join(grouped) + "."],
+                    [f"Event: {event['label']} • {event['name']}" for event in events],
+                ),
+            )
         )
-        milestones = milestone_stats(candidate)
-        records = []
-
-        if candidate["wins"] == max(stat["wins"] for stat in ranked) and candidate["wins"]:
-            records.append(
-                f"total kemenangan tertinggi saat ini ({candidate['wins']})"
-            )
-        if candidate["podiums"] == max(stat["podiums"] for stat in ranked) and candidate["podiums"]:
-            records.append(
-                f"total podium tertinggi saat ini ({candidate['podiums']})"
-            )
-        if milestones:
-            records.append("milestone " + ", ".join(milestones[-2:]))
-
-        if records:
-            stories.append(
-                (
-                    "record_achievement",
-                    f"{candidate['name'].upper()} CATAT PRESTASI BARU",
-                    _article(
-                        f"{candidate['name']} Perbarui Catatan Performa",
-                        (
-                            f"Hasil {round_label} {race['circuit']} memperbarui "
-                            f"statistik performa {candidate['name']} dalam data Race Result."
-                        ),
-                        [
-                            (
-                                f"Sampai balapan ini, {candidate['name']} mencatat "
-                                f"{candidate['wins']} kemenangan, {candidate['podiums']} podium, "
-                                f"{candidate['fastest_laps']} fastest lap, dan "
-                                f"{candidate['dotd']} gelar Driver of the Day."
-                            ),
-                            f"Catatan yang diperbarui: {'; '.join(records)}.",
-                        ],
-                        [
-                            f"Driver: {candidate['name']}",
-                            f"Win: {candidate['wins']}",
-                            f"Podium: {candidate['podiums']}",
-                            f"Fastest lap: {candidate['fastest_laps']}",
-                            f"Driver of the Day: {candidate['dotd']}",
-                        ],
-                    ),
-                )
-            )
 
     names = [row["driver"] for row in rows if row.get("driver")]
     best = None
@@ -254,7 +210,7 @@ def build_race_news(guild_id, race_id):
         stories.append(
             (
                 "rivalry",
-                f"{h2h['a'].upper()} VS {h2h['b'].upper()}: PERSAINGAN MEMANAS",
+                f"{h2h['a'].upper()} VS {h2h['b'].upper()}: H2H DIPERBARUI",
                 _article(
                     f"{h2h['a']} vs {h2h['b']}: H2H Terbaru",
                     (
@@ -294,31 +250,31 @@ async def publish_race_news(bot, guild_id, race_id):
 
     published = 0
     skipped = 0
-
-    for story_type, _headline, article in await asyncio.to_thread(
-        build_race_news, guild_id, race_id
-    ):
+    for story_type, _headline, article in await asyncio.to_thread(build_race_news, guild_id, race_id):
         if await asyncio.to_thread(_published, guild_id, race_id, story_type):
             skipped += 1
             continue
 
+        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+        if current_count >= await asyncio.to_thread(get_daily_article_limit):
+            break
+
+        embed = discord.Embed(
+            title=_headline[:256],
+            description=article[:4096],
+            color=discord.Color.red(),
+        )
+        embed.set_footer(text="Vreeo Paddock • Artikel berbasis Race Result")
         sent = False
         for channel_id in outputs:
             channel = bot.get_channel(int(channel_id))
             if channel is None:
                 continue
-
             try:
-                for chunk in _sendable_chunks(article):
-                    await channel.send(
-                        chunk,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
+                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
                 sent = True
             except (discord.Forbidden, discord.HTTPException) as exc:
-                print(
-                    f"Race news output error in channel {channel_id}: {exc}"
-                )
+                print(f"Race news output error in channel {channel_id}: {exc}")
 
         if sent:
             await asyncio.to_thread(_mark, guild_id, race_id, story_type)
