@@ -14,6 +14,7 @@ from race_analytics_data import (
     race_record_events,
     season_records_after_race,
 )
+from race_sessions_data import get_sessions, get_session_results
 
 NEWS_SHEET = "RaceNewsLog"
 NEWS_HEADER = ["Guild ID", "Race ID", "Story Type", "Published At"]
@@ -64,6 +65,120 @@ def delete_race_news(guild_id, race_id):
 def _rows(results, race_id):
     rows = [row for row in results if row["race_id"] == race_id]
     return sorted(rows, key=lambda row: int(row["pos"]) if str(row.get("pos")).isdigit() else 9999)
+
+def _session_rows(session_id):
+    rows = get_session_results(session_id)
+    return sorted(rows, key=lambda row: int(row["pos"]) if str(row.get("pos")).isdigit() else 9999)
+
+
+def _session_article(session, rows):
+    session_type = str(session.get("session_type", "")).upper()
+    label = "Qualifying" if session_type == "QUALIFICATION" else "Sprint"
+    winner = next((row for row in rows if str(row.get("pos")) == "1"), None)
+    podium = [row for row in rows if str(row.get("pos")).isdigit() and int(row["pos"]) <= 3]
+    winner_name = winner.get("driver", "—") if winner else "—"
+    podium_text = " • ".join(f"P{row['pos']} {row.get('driver', '—')}" for row in podium)
+    division = session.get("division") or "—"
+    return _article(
+        f"{label}: {winner_name} Kuasai {session.get('circuit') or 'Race Weekend'}",
+        f"Hasil {label.lower()} R{session.get('round', '?')} divisi {division} tercatat otomatis dari input VreeoBot.",
+        [
+            f"Tiga besar: {podium_text or 'belum lengkap'}.",
+            f"Grid/result yang tersimpan berisi {len(rows)} driver.",
+        ],
+        [
+            f"P1: {winner_name}",
+            f"Podium: {podium_text or '—'}",
+            f"Divisi: {division}",
+            f"Session: {label}",
+        ],
+        f"{label.upper()} REPORT",
+    )
+
+
+def _session_highlight(session, rows):
+    session_type = str(session.get("session_type", "")).upper()
+    if session_type != "SPRINT":
+        return None
+    gains = []
+    for row in rows:
+        try:
+            grid = int(row.get("grid", ""))
+            pos = int(row.get("pos", ""))
+        except (TypeError, ValueError):
+            continue
+        if grid > pos:
+            gains.append((grid - pos, row.get("driver", "—"), grid, pos))
+    if not gains:
+        return None
+    gains.sort(reverse=True)
+    gain, driver, grid, pos = gains[0]
+    if gain < 3:
+        return None
+    return _article(
+        f"Comeback Sprint: {driver} Naik {gain} Posisi",
+        f"{driver} mencatat perpindahan posisi terbesar pada sprint R{session.get('round', '?')}.",
+        [
+            f"Driver tersebut finis P{pos} setelah start dari grid P{grid}.",
+            "Sorotan ini hanya dibuat dari selisih Grid dan Pos yang terbaca di hasil sprint.",
+        ],
+        [
+            f"Driver: {driver}",
+            f"Grid: P{grid}",
+            f"Finish: P{pos}",
+            f"Gain: +{gain}",
+        ],
+        "SPRINT HIGHLIGHT",
+    )
+
+
+def build_session_news(guild_id, session_id):
+    sessions = get_sessions(guild_id)
+    session = next((item for item in sessions if item["session_id"] == session_id), None)
+    if not session:
+        return []
+    rows = _session_rows(session_id)
+    stories = [("session_result", _session_article(session, rows))]
+    highlight = _session_highlight(session, rows)
+    if highlight:
+        stories.append(("session_highlight", highlight))
+    return stories
+
+
+async def publish_session_news(bot, guild_id, session_id):
+    cfg = await asyncio.to_thread(get_paddock_config, guild_id)
+    outputs = [item["channel_id"] for item in cfg["output_channels"]]
+    if not outputs:
+        return {"published": 0, "skipped": 0}
+
+    published = 0
+    skipped = 0
+    for story_type, article in await asyncio.to_thread(build_session_news, guild_id, session_id):
+        if await asyncio.to_thread(_published, guild_id, session_id, story_type):
+            skipped += 1
+            continue
+        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+        if current_count >= await asyncio.to_thread(get_daily_article_limit):
+            break
+        embed = _embed(article)
+        sent = False
+        for channel_id in outputs:
+            channel = bot.get_channel(int(channel_id))
+            if channel is None:
+                continue
+            try:
+                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+                sent = True
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                print(f"Session news output error in channel {channel_id}: {exc}")
+        if sent:
+            await asyncio.to_thread(_mark, guild_id, session_id, story_type)
+            published += 1
+    return {"published": published, "skipped": skipped}
+
+
+def delete_session_news(guild_id, session_id):
+    delete_race_news(guild_id, session_id)
 
 
 def _article(headline: str, lead: str, body: list[str], facts: list[str], category: str) -> dict:
