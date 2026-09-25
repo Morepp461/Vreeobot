@@ -66,7 +66,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 "season": int(season_key),
                 "gp_points": gp,
                 "sprint_points": sprint,
-                                "fastest_lap_bonus": fastest,
+                "fastest_lap_bonus": fastest,
                 "pole_bonus": pole if pole > 0 else DEFAULT_POLE_BONUS,
                 "source": "custom",
             }
@@ -78,13 +78,12 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         json.dumps(DEFAULT_GP_POINTS),
         json.dumps(DEFAULT_SPRINT_POINTS),
         "0",
-        "0",
+        str(DEFAULT_POLE_BONUS),
     ])
     return {
         "season": int(season_key),
         "gp_points": list(DEFAULT_GP_POINTS),
         "sprint_points": list(DEFAULT_SPRINT_POINTS),
-        "qualification_points": list(DEFAULT_QUALIFICATION_POINTS),
         "fastest_lap_bonus": 0,
         "pole_bonus": DEFAULT_POLE_BONUS,
         "source": "default",
