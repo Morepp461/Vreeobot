@@ -4,7 +4,8 @@ from collections import defaultdict
 from typing import Any
 
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
-from championship_data import get_scoring, race_points
+from championship_data import get_scoring, race_points, points_for_position
+from race_sessions_data import get_sessions, get_session_results
 
 
 def _num(value: Any) -> float | None:
@@ -279,17 +280,20 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
     drivers: dict[str, dict[str, Any]] = {}
     teams: dict[str, dict[str, Any]] = {}
 
+    def ensure(driver, team=""):
+        d = drivers.setdefault(driver.casefold(), {"name": driver, "points": 0, "wins": 0, "podiums": 0, "finishes": {}, "starts": 0})
+        if team:
+            teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "finishes": {}, "starts": 0})
+        return d
+
     for row in results:
         driver = str(row.get("driver", "")).strip()
         team = str(row.get("team", "")).strip()
         if not driver:
             continue
+        d = ensure(driver, team)
         race = race_map.get(str(row.get("race_id", "")), row)
         pts = race_points(row, race, scoring)
-        d = drivers.setdefault(driver.casefold(), {
-            "name": driver, "points": 0, "wins": 0, "podiums": 0,
-            "finishes": {}, "starts": 0,
-        })
         d["points"] += pts
         pos = _int(row.get("pos"))
         if pos is not None and pos > 0:
@@ -297,12 +301,8 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
             d["finishes"][pos] = d["finishes"].get(pos, 0) + 1
             d["wins"] += pos == 1
             d["podiums"] += pos <= 3
-
         if team:
-            t = teams.setdefault(team.casefold(), {
-                "name": team, "points": 0, "wins": 0, "podiums": 0,
-                "finishes": {}, "starts": 0,
-            })
+            t = teams[team.casefold()]
             t["points"] += pts
             if pos is not None and pos > 0:
                 t["starts"] += 1
@@ -310,15 +310,32 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 t["wins"] += pos == 1
                 t["podiums"] += pos <= 3
 
-    def sort_key(item: dict[str, Any]):
-        # F1-style tie-break support: points first, then race wins,
-        # then second places, third places, etc. through recorded positions.
+    # Sprint points are sourced from imported Sprint sessions. Qualification is
+    # intentionally non-scoring, matching the configurable season scoring model.
+    guild_ids = {str(r.get("guild_id", "")) for r in results if r.get("guild_id")}
+    for guild_id in guild_ids:
+        for session in get_sessions(guild_id, "SPRINT"):
+            if not any(str(r.get("round")) == str(session["round"]) and str(r.get("division","")) == str(session["division"]) for r in races):
+                continue
+            for row in get_session_results(session["session_id"]):
+                driver = str(row.get("driver", "")).strip()
+                team = str(row.get("team", "")).strip()
+                pos = _int(row.get("pos"))
+                if not driver:
+                    continue
+                d = ensure(driver, team)
+                pts = points_for_position(pos, scoring["sprint_points"])
+                if str(row.get("status", "")).strip().upper() in {"DSQ","DQ","DISQUALIFIED"}:
+                    pts = 0
+                d["points"] += pts
+                if team:
+                    teams[team.casefold()]["points"] += pts
+
+    def sort_key(item):
         finish_key = tuple(-item["finishes"].get(pos, 0) for pos in range(1, 51))
         return (-item["points"], finish_key, -item["starts"], item["name"].casefold())
 
-    driver_list = sorted(drivers.values(), key=sort_key)
-    team_list = sorted(teams.values(), key=sort_key)
-    return {"drivers": driver_list, "teams": team_list, "scoring": scoring}
+    return {"drivers": sorted(drivers.values(), key=sort_key), "teams": sorted(teams.values(), key=sort_key), "scoring": scoring}
 
 
 
