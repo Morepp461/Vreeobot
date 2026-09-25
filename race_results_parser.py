@@ -133,12 +133,12 @@ def _detect_table_columns(
 
     aliases = {
         "pos": ("pos", "position"),
-        "name": ("name",),
+        "name": ("name", "driver"),
         "team": ("team", "taam"),
         "grid": ("grid", "getd"),
-        "time": ("time", "titre"),
-        "gap": ("gap",),
-        "stops": ("stops",),
+        "time": ("time", "titre", "lap"),
+        "gap": ("gap", "delta"),
+        "stops": ("stops", "tyres", "tires"),
     }
     found: dict[str, float] = {}
 
@@ -169,7 +169,7 @@ def _detect_table_columns(
                         found[key] = x
                         break
 
-    required = ("pos", "name", "grid", "time", "gap")
+    required = ("pos", "name", "time", "gap") + (("grid",) if require_grid else ())
     if not all(key in found for key in required):
         return None
 
