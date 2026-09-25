@@ -52,7 +52,7 @@ class _ScoutTargetTypeSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         self.scout_view.target_type = self.values[0]
         self.scout_view.clear_items()
@@ -87,7 +87,7 @@ class _ScoutTeamSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         self.scout_view.team_name = self.values[0]
         self.scout_view.clear_items()
@@ -115,7 +115,7 @@ class _ScoutDriverSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         self.scout_view.driver_name = self.values[0]
         await self.scout_view.generate(interaction, "DRIVER")
@@ -142,7 +142,7 @@ class _ScoutPackageSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         await self.scout_view.generate(interaction, self.values[0])
 
@@ -175,13 +175,15 @@ class _ScoutTeamView(discord.ui.View):
             item.disabled = True
 
     async def generate(self, interaction: discord.Interaction, package: str):
+        # Acknowledge immediately because Sheets reads/rendering may exceed Discord's 3s window.
+        await interaction.response.defer()
         user_id = str(self.owner_id)
 
         member = None
         if not self.is_admin:
             member = await asyncio.to_thread(sheets.get_member_by_discord_id, user_id)
             if not member or member["status"].strip().lower() not in {"", "active"}:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "Akun kamu belum punya profile aktif.",
                     ephemeral=True,
                 )
@@ -190,7 +192,7 @@ class _ScoutTeamView(discord.ui.View):
 
         if package == "DRIVER":
             if not self.can_driver_scout:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "Scout driver hanya tersedia untuk Team Owner.",
                     ephemeral=True,
                 )
@@ -204,7 +206,7 @@ class _ScoutTeamView(discord.ui.View):
                 daily_count = 0
 
             if not self.is_admin and daily_count >= 5:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "Batas Technical Scout driver hari ini sudah mencapai **5x**.",
                     ephemeral=True,
                 )
@@ -213,7 +215,7 @@ class _ScoutTeamView(discord.ui.View):
 
             driver_name = self.driver_name
             if not driver_name:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "Pilih driver dulu.",
                     ephemeral=True,
                 )
@@ -229,7 +231,7 @@ class _ScoutTeamView(discord.ui.View):
             if driver_member and own_team:
                 driver_team = (driver_member.get("team") or "").strip().casefold()
                 if driver_team and driver_team == own_team:
-                    await interaction.response.send_message(
+                    await interaction.followup.send(
                         "Technical Scout driver harus mengarah ke driver dari team lain.",
                         ephemeral=True,
                     )
@@ -239,7 +241,7 @@ class _ScoutTeamView(discord.ui.View):
             dev = await asyncio.to_thread(sheets.read_driver_development, driver_name)
             source_skills = list(dev.get("skills", []))
             if not source_skills:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "Data atribut driver target belum tersedia.",
                     ephemeral=True,
                 )
@@ -274,7 +276,7 @@ class _ScoutTeamView(discord.ui.View):
                 0,
                 "DRIVER SCOUT • MAX 5X/HARI" if not self.is_admin else "ADMIN • NO LIMIT",
             )
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 content=f"🛰️ **Technical Scout — Driver / {driver_name}**",
                 file=discord.File(image, filename="technical-scout.png"),
             )
@@ -283,13 +285,13 @@ class _ScoutTeamView(discord.ui.View):
 
         team_name = self.team_name
         if not team_name:
-            await interaction.response.send_message("Pilih team dulu.", ephemeral=True)
+            await interaction.followup.send("Pilih team dulu.", ephemeral=True)
             return
 
         if not self.is_admin:
             own_team = (member.get("team") or "").strip().casefold() if member else ""
             if own_team and own_team == team_name.casefold():
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "Technical Scout harus mengarah ke team lain.",
                     ephemeral=True,
                 )
@@ -305,7 +307,7 @@ class _ScoutTeamView(discord.ui.View):
                 if self.now < next_available:
                     remaining = next_available - self.now
                     hours = max(1, int(remaining.total_seconds() // 3600))
-                    await interaction.response.send_message(
+                    await interaction.followup.send(
                         f"Technical Scout masih cooldown. Coba lagi sekitar **{hours} jam** lagi.",
                         ephemeral=True,
                     )
@@ -319,7 +321,7 @@ class _ScoutTeamView(discord.ui.View):
             else dev.get("zwei_parts", [])
         )
         if len(source_parts) < 8:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"Data {package} target belum punya minimal 8 atribut untuk di-scout.",
                 ephemeral=True,
             )
@@ -361,7 +363,7 @@ class _ScoutTeamView(discord.ui.View):
             report,
             cooldown_days,
         )
-        await interaction.response.send_message(
+        await interaction.followup.send(
             content=f"🛰️ **Technical Scout — {team_name} / {package}**",
             file=discord.File(image, filename="technical-scout.png"),
         )
