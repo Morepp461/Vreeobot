@@ -24,7 +24,7 @@ def _match_round(guild_id: str, circuit: str) -> str:
     return ""
 
 
-def _preview_embed(parsed: ParsedRace, round_no: str) -> discord.Embed:
+def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "") -> discord.Embed:
     embed = discord.Embed(
         title=f"🏁 Race Result Preview • {parsed.circuit or 'Unknown Circuit'}",
         description=(
@@ -114,7 +114,7 @@ class EditDriverModal(discord.ui.Modal, title="Edit Driver"):
 
         if self.import_view.message:
             await self.import_view.message.edit(
-                embed=_preview_embed(self.import_view.parsed, self.import_view.round_no),
+                embed=_preview_embed(self.import_view.parsed, self.import_view.round_no, self.import_view.division),
                 view=self.import_view,
             )
 
@@ -129,6 +129,7 @@ class RaceImportView(discord.ui.View):
         parsed: ParsedRace,
         round_no: str,
         known_drivers: list[str],
+        division: str,
     ):
         super().__init__(timeout=180)
         self.owner_id = owner_id
@@ -138,6 +139,7 @@ class RaceImportView(discord.ui.View):
         self.parsed = parsed
         self.round_no = round_no
         self.known_drivers = known_drivers
+        self.division = division
         self.message: discord.Message | discord.InteractionMessage | None = None
         self.completed = False
 
@@ -199,6 +201,7 @@ class RaceImportView(discord.ui.View):
                 self.guild_id,
                 self.round_no,
                 self.parsed.circuit,
+                self.division,
                 self.parsed.fastest_lap_driver,
                 self.parsed.fastest_lap_time,
                 self.parsed.pole_driver,
@@ -249,9 +252,22 @@ class RaceResults(commands.GroupCog, name="race-result"):
 
     @app_commands.command(name="import", description="Import hasil race dari screenshot.")
     @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(
+        division="Divisi race",
+        round_no="Round/putaran race",
+        screenshot="Screenshot hasil race",
+    )
+    @app_commands.choices(
+        division=[
+            app_commands.Choice(name="Premio", value="Premio"),
+            app_commands.Choice(name="Zwei", value="Zwei"),
+        ]
+    )
     async def import_result(
         self,
         interaction: discord.Interaction,
+        division: app_commands.Choice[str],
+        round_no: app_commands.Range[int, 1, 99],
         screenshot: discord.Attachment,
     ):
         await interaction.response.defer(ephemeral=True)
@@ -268,18 +284,30 @@ class RaceResults(commands.GroupCog, name="race-result"):
             except Exception:
                 roster = []
 
-            known_drivers = [
-                member["name"]
-                for member in roster
+            active_members = [
+                member for member in roster
                 if (
                     member.get("name")
-                    and (
-                        "driver" in member.get("category", "").strip().casefold()
-                        or "driver" in member.get("role", "").strip().casefold()
-                    )
                     and member.get("status", "").strip().casefold() in {"", "active"}
                 )
             ]
+            known_drivers = [
+                member["name"]
+                for member in active_members
+                if (
+                    "driver" in member.get("category", "").strip().casefold()
+                    or "driver" in member.get("role", "").strip().casefold()
+                )
+            ]
+            # Some guilds do not label drivers explicitly in Members.
+            # Fall back to active members who belong to a team, instead of
+            # passing an empty roster to the OCR canonicalizer.
+            if len(known_drivers) < 10:
+                known_drivers = [
+                    member["name"]
+                    for member in active_members
+                    if member.get("team", "").strip()
+                ]
             known_teams = [
                 member["team"]
                 for member in roster
@@ -314,19 +342,22 @@ class RaceResults(commands.GroupCog, name="race-result"):
             )
             return
 
-        round_no = await asyncio.to_thread(_match_round, guild_id, parsed.circuit)
+        selected_round = str(round_no)
+        if not selected_round:
+            selected_round = await asyncio.to_thread(_match_round, guild_id, parsed.circuit)
         view = RaceImportView(
             interaction.user.id,
             guild_id,
             screenshot.filename,
             import_hash,
             parsed,
-            round_no,
+            selected_round,
             known_drivers,
+            division.value,
         )
 
         message = await interaction.followup.send(
-            embed=_preview_embed(parsed, round_no),
+            embed=_preview_embed(parsed, selected_round, division.value),
             view=view,
             ephemeral=True,
             wait=True,

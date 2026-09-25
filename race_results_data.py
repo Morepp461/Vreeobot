@@ -26,6 +26,7 @@ RACE_META_HEADER = [
     "Source Filename",
     "Import Hash",
     "Imported At",
+    "Division",
 ]
 
 RACE_RESULTS_HEADER = [
@@ -42,6 +43,7 @@ RACE_RESULTS_HEADER = [
     "Gap",
     "Status",
     "Tyres",
+    "Division",
 ]
 
 
@@ -81,6 +83,7 @@ def save_race(
     guild_id: str,
     round_no: str,
     circuit: str,
+    division: str,
     fastest_lap_driver: str,
     fastest_lap_time: str,
     pole_driver: str,
@@ -111,6 +114,7 @@ def save_race(
         source_filename,
         import_hash,
         now,
+        division,
     ])
 
     result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
@@ -130,6 +134,7 @@ def save_race(
             result.get("gap", ""),
             result.get("status", ""),
             result.get("tyres", ""),
+            division,
         ])
     if rows:
         result_ws.append_rows(rows)
@@ -153,7 +158,8 @@ def get_race(race_id: str) -> dict[str, Any] | None:
                 "driver_of_the_day": row[8],
                 "source_filename": row[9],
                 "import_hash": row[10],
-                "imported_at": row[11],
+                "imported_at": row[11] if len(row) > 11 else "",
+                "division": row[12] if len(row) > 12 else "",
             }
     return None
 
@@ -178,5 +184,6 @@ def get_race_results(race_id: str) -> list[dict[str, str]]:
             "gap": row[10],
             "status": row[11],
             "tyres": row[12],
+            "division": row[13] if len(row) > 13 else "",
         })
     return result
