@@ -506,10 +506,11 @@ class RaceImportView(discord.ui.View):
             )
             return
 
-        try:
-            await publish_race_news(interaction.client, self.guild_id, record_id)
-        except Exception as exc:
-            print(f"Race news publish error: {exc}")
+        if self.session_type == "RACE":
+            try:
+                await publish_race_news(interaction.client, self.guild_id, record_id)
+            except Exception as exc:
+                print(f"Race news publish error: {exc}")
 
         self.completed = True
         for child in self.children:
