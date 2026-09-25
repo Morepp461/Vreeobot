@@ -10,12 +10,10 @@ import sheets
 from config import SPREADSHEET_ID
 
 PADDOCK_CONFIG_SHEET = "PaddockConfig"
-PADDOCK_SOCIAL_SHEET = "PaddockSocial"
 PADDOCK_STORY_SHEET = "PaddockStories"
 SPY_STATE_SHEET = "SpyState"
 
 PADDOCK_CONFIG_HEADER = ["Guild ID", "FIA Channel ID", "News Channel ID"]
-PADDOCK_SOCIAL_HEADER = ["Guild ID", "Team", "Channel ID"]
 PADDOCK_STORY_HEADER = [
     "Story ID", "Guild ID", "Source Type", "Source Channel ID", "Source Message ID",
     "Team", "Title", "Body", "Has Image", "Status", "Created At", "Published At",
@@ -65,41 +63,6 @@ def upsert_paddock_config(guild_id: str, **fields: str):
         str(fields.get("fia_channel_id", "")),
         str(fields.get("news_channel_id", "")),
     ])
-
-
-def get_social_channels(guild_id: str) -> list[dict[str, str]]:
-    ws = _sheet(PADDOCK_SOCIAL_SHEET, PADDOCK_SOCIAL_HEADER)
-    result = []
-    for row in ws.get_all_values()[1:]:
-        if len(row) >= 3 and row[0] == guild_id and row[1] and row[2]:
-            result.append({"team": row[1].strip(), "channel_id": row[2].strip()})
-    return result
-
-
-def upsert_social_channel(guild_id: str, team: str, channel_id: str):
-    ws = _sheet(PADDOCK_SOCIAL_SHEET, PADDOCK_SOCIAL_HEADER)
-    records = ws.get_all_values()
-    for idx, row in enumerate(records[1:], start=2):
-        if len(row) >= 2 and row[0] == guild_id and row[1].strip().casefold() == team.strip().casefold():
-            ws.update_cell(idx, 3, str(channel_id))
-            return
-    ws.append_row([guild_id, team.strip(), str(channel_id)])
-
-
-def remove_social_channel(guild_id: str, team: str) -> bool:
-    ws = _sheet(PADDOCK_SOCIAL_SHEET, PADDOCK_SOCIAL_HEADER)
-    for idx, row in enumerate(ws.get_all_values()[1:], start=2):
-        if len(row) >= 2 and row[0] == guild_id and row[1].strip().casefold() == team.strip().casefold():
-            ws.delete_rows(idx)
-            return True
-    return False
-
-
-def get_social_team_by_channel(guild_id: str, channel_id: str) -> str | None:
-    for item in get_social_channels(guild_id):
-        if item["channel_id"] == str(channel_id):
-            return item["team"]
-    return None
 
 
 def add_story(

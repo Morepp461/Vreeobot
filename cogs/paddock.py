@@ -14,11 +14,8 @@ from paddock_data import (
     get_paddock_config,
     get_published_count_today,
     get_queued_stories,
-    get_social_channels,
-    get_social_team_by_channel,
     mark_story_published,
     upsert_paddock_config,
-    upsert_social_channel,
 )
 from paddock_graphics import render_paddock_news
 
@@ -75,10 +72,24 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         team = None
         if cfg["fia_channel_id"] == str(message.channel.id):
             source_type = "FIA"
-        else:
-            team = await asyncio.to_thread(get_social_team_by_channel, guild_id, str(message.channel.id))
-            if team:
-                source_type = "VREEO PEDIA"
+        elif (
+            isinstance(message.channel, discord.Thread)
+            and isinstance(message.channel.parent, discord.ForumChannel)
+            and message.id == message.channel.id
+        ):
+            # Forum: hanya starter post yang diproses. Reply/comment di thread diabaikan.
+            member = await asyncio.to_thread(sheets.get_member_by_discord_id, str(message.author.id))
+            if not member or member["status"].strip().lower() not in {"", "active"}:
+                return
+            role = member["role"].strip().lower()
+            category = member["category"].strip().lower()
+            if not member["team"] or not (
+                category in {"driver", "team", "team owner", "principal"}
+                or role in {"driver", "owner", "team owner", "principal"}
+            ):
+                return
+            team = member["team"].strip()
+            source_type = "VREEO PEDIA"
         if not source_type:
             return
 
@@ -174,44 +185,16 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         await asyncio.to_thread(upsert_paddock_config, str(interaction.guild_id), news_channel_id=str(channel.id))
         await interaction.followup.send(f"Vree Paddock: {channel.mention} ✅", ephemeral=True)
 
-    @app_commands.command(name="set-team-social", description="Admin: hubungkan channel Vreeo Pedia dengan team.")
-    @app_commands.checks.has_permissions(administrator=True)
-    async def set_team_social(
-        self,
-        interaction: discord.Interaction,
-        team: str,
-        channel: discord.TextChannel,
-    ):
-        await interaction.response.defer(ephemeral=True)
-        targets = await asyncio.to_thread(sheets.get_admin_development_targets)
-        team_map = {x.casefold(): x for x in targets["teams"]}
-        canonical = team_map.get(team.strip().casefold())
-        if not canonical:
-            await interaction.followup.send("Nama team tidak ditemukan di Development Members.", ephemeral=True)
-            return
-        await asyncio.to_thread(
-            upsert_social_channel,
-            str(interaction.guild_id),
-            canonical,
-            str(channel.id),
-        )
-        await interaction.followup.send(
-            f"Vreeo Pedia **{canonical}** → {channel.mention} ✅",
-            ephemeral=True,
-        )
-
     @app_commands.command(name="status", description="Admin: lihat konfigurasi Paddock News.")
     @app_commands.checks.has_permissions(administrator=True)
     async def status(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         guild_id = str(interaction.guild_id)
         cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-        social = await asyncio.to_thread(get_social_channels, guild_id)
         fia = f"<#{cfg['fia_channel_id']}>" if cfg["fia_channel_id"] else "belum di-set"
         news = f"<#{cfg['news_channel_id']}>" if cfg["news_channel_id"] else "belum di-set"
-        socials = "\n".join(f"• {x['team']}: <#{x['channel_id']}>" for x in social) or "belum ada"
         await interaction.followup.send(
-            f"**Vree Paddock Configuration**\nFIA: {fia}\nNews: {news}\n**Vreeo Pedia:**\n{socials}",
+            f"**Vree Paddock Configuration**\nFIA: {fia}\nNews: {news}\nVreeo Pedia: otomatis dari starter post anggota resmi tim.",
             ephemeral=True,
         )
 
