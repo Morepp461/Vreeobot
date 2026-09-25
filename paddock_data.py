@@ -10,10 +10,12 @@ import sheets
 from config import SPREADSHEET_ID
 
 PADDOCK_CONFIG_SHEET = "PaddockConfig"
+PADDOCK_CHANNEL_SHEET = "PaddockChannels"
 PADDOCK_STORY_SHEET = "PaddockStories"
 SPY_STATE_SHEET = "SpyState"
 
 PADDOCK_CONFIG_HEADER = ["Guild ID", "FIA Channel ID", "News Channel ID"]
+PADDOCK_CHANNEL_HEADER = ["Guild ID", "Channel ID", "Direction", "Label", "Enabled"]
 PADDOCK_STORY_HEADER = [
     "Story ID", "Guild ID", "Source Type", "Source Channel ID", "Source Message ID",
     "Team", "Title", "Body", "Has Image", "Status", "Created At", "Published At",
@@ -36,19 +38,87 @@ def _sheet(name: str, header: list[str]):
     return ws
 
 
-def get_paddock_config(guild_id: str) -> dict[str, str]:
-    ws = _sheet(PADDOCK_CONFIG_SHEET, PADDOCK_CONFIG_HEADER)
-    for row in ws.get_all_values()[1:]:
-        if row and row[0] == guild_id:
-            return {
-                "guild_id": guild_id,
-                "fia_channel_id": row[1] if len(row) > 1 else "",
-                "news_channel_id": row[2] if len(row) > 2 else "",
-            }
-    return {"guild_id": guild_id, "fia_channel_id": "", "news_channel_id": ""}
+def get_paddock_config(guild_id: str) -> dict[str, Any]:
+    ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
+    rows = ws.get_all_values()[1:]
+    channels: list[dict[str, str]] = []
+    for row in rows:
+        if len(row) < 3 or row[0] != guild_id:
+            continue
+        enabled = row[4].strip().lower() if len(row) > 4 else "true"
+        if enabled not in {"", "true", "1", "yes", "on"}:
+            continue
+        channels.append({
+            "channel_id": row[1],
+            "direction": row[2].strip().upper(),
+            "label": row[3].strip() if len(row) > 3 else "",
+        })
+
+    # Backward compatibility with the old two-channel configuration.
+    if not channels:
+        legacy = _sheet(PADDOCK_CONFIG_SHEET, PADDOCK_CONFIG_HEADER)
+        for row in legacy.get_all_values()[1:]:
+            if row and row[0] == guild_id:
+                if len(row) > 1 and row[1]:
+                    channels.append({
+                        "channel_id": row[1],
+                        "direction": "SOURCE",
+                        "label": "FIA",
+                    })
+                if len(row) > 2 and row[2]:
+                    channels.append({
+                        "channel_id": row[2],
+                        "direction": "OUTPUT",
+                        "label": "Vree Paddock",
+                    })
+                break
+
+    return {
+        "guild_id": guild_id,
+        "source_channels": [c for c in channels if c["direction"] == "SOURCE"],
+        "output_channels": [c for c in channels if c["direction"] == "OUTPUT"],
+    }
+
+
+def add_paddock_channel(guild_id: str, channel_id: str, direction: str, label: str = "") -> bool:
+    direction = direction.strip().upper()
+    if direction not in {"SOURCE", "OUTPUT"}:
+        raise ValueError("direction must be SOURCE or OUTPUT")
+
+    ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
+    records = ws.get_all_values()
+    for row in records[1:]:
+        if (
+            len(row) >= 3
+            and row[0] == guild_id
+            and row[1] == str(channel_id)
+            and row[2].strip().upper() == direction
+        ):
+            return False
+
+    ws.append_row([guild_id, str(channel_id), direction, label.strip(), "TRUE"])
+    return True
+
+
+def remove_paddock_channel(guild_id: str, channel_id: str, direction: str) -> bool:
+    direction = direction.strip().upper()
+    ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
+    records = ws.get_all_values()
+    for idx, row in enumerate(records[1:], start=2):
+        if (
+            len(row) >= 3
+            and row[0] == guild_id
+            and row[1] == str(channel_id)
+            and row[2].strip().upper() == direction
+        ):
+            ws.delete_rows(idx)
+            return True
+    return False
 
 
 def upsert_paddock_config(guild_id: str, **fields: str):
+    # Kept for compatibility with older callers. New Paddock code uses
+    # add_paddock_channel/remove_paddock_channel instead.
     ws = _sheet(PADDOCK_CONFIG_SHEET, PADDOCK_CONFIG_HEADER)
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
