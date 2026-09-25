@@ -29,6 +29,7 @@ INITIAL_EXTENSIONS = [
     "cogs.spy",
     "cogs.paddock",
     "cogs.race_results",
+    "cogs.race_analytics",
 ]
 
 
