@@ -213,9 +213,18 @@ def parse_race_image(image_bytes: bytes) -> ParsedRace:
     h, w = image.shape[:2]
     rows: list[dict[str, str]] = []
 
-    for index in range(len(lines) - 1):
-        y1 = lines[index] + 2
-        y2 = lines[index + 1] - 2
+    # The supplied layout has red separators between rows, but the final
+    # separator is the image/table bottom border and is dark. Add it explicitly.
+    boundaries = list(lines)
+    if boundaries:
+        step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else int(h * 0.034)
+        final_boundary = min(h - 5, boundaries[-1] + step)
+        if final_boundary > boundaries[-1]:
+            boundaries.append(final_boundary)
+
+    for index in range(len(boundaries) - 1):
+        y1 = boundaries[index] + 2
+        y2 = boundaries[index + 1] - 2
         if y2 - y1 < 20:
             continue
 
