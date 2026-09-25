@@ -16,6 +16,7 @@ SESSION_RESULTS_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type"
 # them whenever a session is written/deleted.
 _SESSION_META_CACHE: dict[str, list[dict[str, Any]]] = {}
 _SESSION_RESULTS_CACHE: dict[str, list[dict[str, Any]]] = {}
+_SESSION_RESULTS_SNAPSHOT: dict[str, list[dict[str, Any]]] | None = None
 
 def _sheet(name, header):
     sh=sheets.get_client().open_by_key(SPREADSHEET_ID)
@@ -32,6 +33,8 @@ def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
         _SESSION_RESULTS_CACHE.pop(str(session_id), None)
     else:
         _SESSION_RESULTS_CACHE.clear()
+    global _SESSION_RESULTS_SNAPSHOT
+    _SESSION_RESULTS_SNAPSHOT = None
 
 def find_session_by_hash(import_hash):
     for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
@@ -68,10 +71,23 @@ def get_session_results(session_id):
     cached = _SESSION_RESULTS_CACHE.get(session_key)
     if cached is not None:
         return list(cached)
-    out=[]
-    for row in _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).get_all_values()[1:]:
-        if not row or row[0]!=session_key: continue
-        out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"pos":row[6],"driver_number":row[7],"driver":row[8],"team":row[9],"grid":row[10],"time":row[11],"gap":row[12],"status":row[13],"tyres":row[14] if len(row)>14 else ""})
+
+    global _SESSION_RESULTS_SNAPSHOT
+    if _SESSION_RESULTS_SNAPSHOT is None:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).get_all_values()[1:]:
+            if not row:
+                continue
+            item = {
+                "session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],
+                "session_type":row[4],"division":row[5],"pos":row[6],"driver_number":row[7],
+                "driver":row[8],"team":row[9],"grid":row[10],"time":row[11],"gap":row[12],
+                "status":row[13],"tyres":row[14] if len(row)>14 else "",
+            }
+            grouped.setdefault(str(row[0]), []).append(item)
+        _SESSION_RESULTS_SNAPSHOT = grouped
+
+    out = _SESSION_RESULTS_SNAPSHOT.get(session_key, [])
     _SESSION_RESULTS_CACHE[session_key] = out
     return list(out)
 
