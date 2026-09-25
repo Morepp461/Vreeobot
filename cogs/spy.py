@@ -36,20 +36,21 @@ class TechnicalScout(commands.GroupCog, name="spy"):
         state = await asyncio.to_thread(get_spy_state, user_id)
         now = datetime.now(sheets.WIB)
 
-        if state["next_available"]:
-            try:
-                next_available = datetime.fromisoformat(state["next_available"])
-            except ValueError:
-                next_available = now
-            if now < next_available:
-                remaining = next_available - now
-                hours = max(1, int(remaining.total_seconds() // 3600))
-                await interaction.followup.send(
-                    f"Technical Scout masih cooldown. Coba lagi sekitar **{hours} jam** lagi.",
-                    ephemeral=True,
-                )
-                return
-
+        if not is_admin and state["next_available"]:
+                    try:
+                        next_available = datetime.fromisoformat(state["next_available"])
+                    except ValueError:
+                        next_available = now
+                    if now < next_available:
+                        remaining = next_available - now
+                        hours = max(1, int(remaining.total_seconds() // 3600))
+                        await interaction.followup.send(
+                            f"Technical Scout masih cooldown. Coba lagi sekitar **{hours} jam** lagi.",
+                            ephemeral=True,
+                        )
+                        return
+        
+        
         targets = await asyncio.to_thread(sheets.get_admin_development_targets)
         team_map = {name.casefold(): name for name in targets["teams"]}
         team_name = team_map.get(target.strip().casefold())
@@ -58,7 +59,8 @@ class TechnicalScout(commands.GroupCog, name="spy"):
             return
 
         member = await asyncio.to_thread(sheets.get_member_by_discord_id, user_id)
-        if not member or member["status"].strip().lower() not in {"", "active"}:
+        is_admin = bool(interaction.user.guild_permissions.administrator)
+        if not is_admin and (not member or member["status"].strip().lower() not in {"", "active"}):
             await interaction.followup.send("Akun kamu belum punya profile aktif.", ephemeral=True)
             return
 
