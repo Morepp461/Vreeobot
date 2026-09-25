@@ -26,6 +26,7 @@ from race_analytics_data import (
     championship_standings,
     period_rows,
     season_records_after_race,
+    race_record_events,
 )
 
 
@@ -267,29 +268,22 @@ class RaceAnalytics(commands.Cog):
                         inline=False)
         await interaction.followup.send(embed=embed)
 
-    @group.command(name="records", description="Record Breaker + Milestone tracker.")
+    @group.command(name="records", description="Record Breaker + Achievement tracker dari race terbaru.")
     async def records(self, interaction: discord.Interaction):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
-        ranked = rank_drivers(results, races)
-        teams = rank_teams(results)
-        if not ranked:
+        if not races or not results:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
         latest = races[-1]
-        events = season_records_after_race(results, races, latest["race_id"])
-        if not events:
-            await interaction.followup.send("Belum ada record/milestone baru yang terpicu pada race terbaru.", ephemeral=True)
+        records = race_record_events(results, races, latest["race_id"])
+        milestones = season_records_after_race(results, races, latest["race_id"])
+        if not records and not milestones:
+            await interaction.followup.send("Race terbaru tidak memicu record atau milestone baru.", ephemeral=True)
             return
-        lines = [f"• **{event['name']}** mencapai **{event['label']}**." for event in events]
-        best_gain = max(
-            ((r["grid"], r["pos"], r["driver"], r["round"]) for r in results if str(r.get("grid")).isdigit() and str(r.get("pos")).isdigit()),
-            key=lambda x: int(x[0]) - int(x[1]),
-            default=None,
-        )
-        if best_gain:
-            lines.append(f"• **Biggest Grid Gain:** {best_gain[2]} — +{int(best_gain[0]) - int(best_gain[1])} (R{best_gain[3]})")
-        embed = discord.Embed(title="🏆 Record Breaker Alert", description=_field_lines(lines), color=discord.Color.gold())
+        lines = [f"🏆 **Record:** {e['name']} — {e['label']}" for e in records]
+        lines += [f"🎖️ **Achievement:** {e['name']} mencapai {e['label']}" for e in milestones]
+        embed = discord.Embed(title="🏆 Record & Achievement", description=_field_lines(lines), color=discord.Color.gold())
         await interaction.followup.send(embed=embed)
 
     @group.command(name="period", description="Driver/Team of the Period dari 5 race.")
