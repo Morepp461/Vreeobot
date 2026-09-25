@@ -246,7 +246,6 @@ def set_spy_state(
     for idx, row in enumerate(ws.get_all_values()[1:], start=2):
         if row and row[0] == str(user_id):
             current_count = row[4] if len(row) > 4 else "0"
-            current_date = row[5] if len(row) > 5 else today
             if daily_count is None:
                 daily_count = int(current_count or 0) if current_count.isdigit() else 0
             ws.update(f"B{idx}:F{idx}", [[
@@ -254,7 +253,7 @@ def set_spy_state(
                 str(cooldown_days),
                 last_target,
                 str(daily_count),
-                current_date,
+                today,
             ]])
             return
     ws.append_row([
