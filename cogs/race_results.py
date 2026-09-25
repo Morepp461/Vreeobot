@@ -9,7 +9,7 @@ from discord.ext import commands
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
 from race_sessions_data import delete_session, find_session_by_hash, save_session
-from race_news import publish_race_news, delete_race_news
+from race_news import publish_race_news, publish_session_news, delete_race_news, delete_session_news
 from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
 
@@ -506,11 +506,13 @@ class RaceImportView(discord.ui.View):
             )
             return
 
-        if self.session_type == "RACE":
-            try:
+        try:
+            if self.session_type == "RACE":
                 await publish_race_news(interaction.client, self.guild_id, record_id)
-            except Exception as exc:
-                print(f"Race news publish error: {exc}")
+            else:
+                await publish_session_news(interaction.client, self.guild_id, record_id)
+        except Exception as exc:
+            print(f"{self.session_type} news publish error: {exc}")
 
         self.completed = True
         for child in self.children:
@@ -629,6 +631,7 @@ class RaceResults(commands.GroupCog, name="race"):
         await interaction.response.defer(ephemeral=True)
         try:
             summary = await asyncio.to_thread(delete_session, session_id.strip(), str(interaction.guild_id))
+            await asyncio.to_thread(delete_session_news, str(interaction.guild_id), session_id.strip())
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
