@@ -109,60 +109,89 @@ def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.
     return best_name if best_score >= threshold else ""
 
 
-def _detect_table_columns(image: np.ndarray, first_line_y: int) -> dict[str, tuple[int, int]] | None:
+def _detect_table_columns(
+    image: np.ndarray,
+    first_line_y: int,
+    row_step: int | None = None,
+) -> dict[str, tuple[int, int]] | None:
+    """Locate table columns from the actual header text, independent of image size."""
     h, w = image.shape[:2]
-    top = max(0, first_line_y - max(90, int(h * 0.10)))
+    header_height = max(40, min(220, int((row_step or max(40, h // 30)) * 1.6)))
+    top = max(0, first_line_y - header_height)
     header = image[top:max(top + 20, first_line_y - 2), :]
-    data = pytesseract.image_to_data(
-        cv2.resize(header, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC),
-        config="--psm 6",
-        output_type=pytesseract.Output.DICT,
-    )
+
+    variants = [header]
+    gray = cv2.cvtColor(header, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    variants.extend([binary, cv2.bitwise_not(binary)])
+
     aliases = {
-        "pos": ("pos", "position"), "name": ("name",), "team": ("team",),
-        "grid": ("grid",), "time": ("time",), "gap": ("gap",), "stops": ("stops",),
+        "pos": ("pos", "position"),
+        "name": ("name",),
+        "team": ("team",),
+        "grid": ("grid",),
+        "time": ("time",),
+        "gap": ("gap",),
+        "stops": ("stops",),
     }
     found: dict[str, float] = {}
-    for i, raw in enumerate(data.get("text", [])):
-        token = re.sub(r"[^a-z]", "", raw.casefold())
-        if not token:
-            continue
-        try:
-            conf = float(data["conf"][i])
-        except (TypeError, ValueError):
-            conf = -1
-        if conf < 15:
-            continue
-        x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 4
-        for key, names in aliases.items():
-            if key not in found and (token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.72)):
-                found[key] = x
-                break
+
+    for variant in variants:
+        data = pytesseract.image_to_data(
+            cv2.resize(variant, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC),
+            config="--psm 11",
+            output_type=pytesseract.Output.DICT,
+        )
+        for i, raw in enumerate(data.get("text", [])):
+            token = re.sub(r"[^a-z]", "", raw.casefold())
+            if not token:
+                continue
+            try:
+                conf = float(data["conf"][i])
+            except (TypeError, ValueError):
+                conf = -1
+            if conf < 10:
+                continue
+            x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
+            for key, names in aliases.items():
+                if key in found:
+                    continue
+                if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.68):
+                    found[key] = x
+                    break
+
     required = ("pos", "name", "team", "grid", "time", "gap")
     if not all(key in found for key in required):
         return None
+
     centers = sorted((x, key) for key, x in found.items())
     bounds: dict[str, tuple[int, int]] = {}
     for i, (center, key) in enumerate(centers):
         left = 0 if i == 0 else int((centers[i - 1][0] + center) / 2)
         right = w if i == len(centers) - 1 else int((center + centers[i + 1][0]) / 2)
         bounds[key] = (max(0, left), min(w, right))
+
+    # The driver number is between Pos and Name. Keep it separate from the name crop.
     if "pos" in found and "name" in found:
-        split = int((found["pos"] + found["name"]) / 2)
-        bounds["driver_number"] = (split, split)
-        # Expand the driver-number crop to the gap between Pos and Name.
-        bounds["driver_number"] = (
-            int(found["pos"] - max(12, (found["name"] - found["pos"]) * 0.15)),
-            split,
-        )
+        pos_x, name_x = sorted((found["pos"], found["name"]))
+        split = int((pos_x + name_x) / 2)
+        bounds["driver_number"] = (max(0, int(pos_x - (name_x - pos_x) * 0.35)), split)
+        bounds["name"] = (split, bounds["name"][1])
+
     return bounds
 
 
+
+
 def _detect_row_lines(image: np.ndarray) -> list[int]:
+    """Detect horizontal red table separators using relative width, not pixel count."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    red = cv2.inRange(hsv, (0, 100, 80), (10, 255, 255))
-    strength = red.sum(axis=1)
-    candidates = np.where(strength > 100000)[0]
+    red = cv2.inRange(hsv, (0, 80, 60), (12, 255, 255))
+    width = image.shape[1]
+    row_counts = np.count_nonzero(red, axis=1)
+    # A separator spans a meaningful fraction of the table width; this scales with
+    # any screenshot resolution and does not assume a fixed number of rows.
+    candidates = np.where(row_counts >= max(12, int(width * 0.25)))[0]
     groups: list[list[int]] = []
     for y in candidates:
         if not groups or y > groups[-1][-1] + 1:
@@ -170,7 +199,9 @@ def _detect_row_lines(image: np.ndarray) -> list[int]:
         else:
             groups[-1].append(int(y))
     lines = [int(round(sum(group) / len(group))) for group in groups if group]
-    return [y for y in lines if y > image.shape[0] * 0.14]
+    return [y for y in lines if y > image.shape[0] * 0.12]
+
+
 
 
 def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | None:
@@ -226,53 +257,88 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
 def _parse_header(
     image: np.ndarray,
     known_drivers: Iterable[str] | None = None,
+    first_line_y: int | None = None,
 ) -> tuple[str, str, str, str, str, str]:
     h, w = image.shape[:2]
-    landscape = w / h >= 1.20
+    table_y = first_line_y if first_line_y is not None else int(h * 0.70)
+    header = image[:max(1, table_y - 2), :]
 
-    if landscape:
-        circuit_crop = image[int(h * 0.025):int(h * 0.105), int(w * 0.10):int(w * 0.34)]
-        fast_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.11):int(w * 0.31)]
-        pole_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.29):int(w * 0.50)]
-        dotd_crop = image[int(h * 0.105):int(h * 0.160), int(w * 0.47):int(w * 0.76)]
-        fast_time_crop = image[int(h * 0.160):int(h * 0.195), int(w * 0.11):int(w * 0.31)]
-        pole_time_crop = image[int(h * 0.160):int(h * 0.195), int(w * 0.29):int(w * 0.50)]
-    else:
-        circuit_crop = image[int(h * 0.025):int(h * 0.060), int(w * 0.13):int(w * 0.27)]
-        fast_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.13):int(w * 0.34)]
-        pole_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.34):int(w * 0.53)]
-        dotd_crop = image[int(h * 0.065):int(h * 0.105), int(w * 0.53):int(w * 0.80)]
-        fast_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.13):int(w * 0.34)]
-        pole_time_crop = image[int(h * 0.095):int(h * 0.110), int(w * 0.34):int(w * 0.53)]
+    gray = cv2.cvtColor(header, cv2.COLOR_BGR2GRAY)
+    variants = [header]
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    variants.extend([binary, cv2.bitwise_not(binary)])
+    anchors: dict[str, tuple[int, int, int, int]] = {}
 
-    circuit_text = _ocr(circuit_crop, psm=6, scale=6)
+    for variant in variants:
+        data = pytesseract.image_to_data(
+            cv2.resize(variant, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC),
+            config="--psm 11",
+            output_type=pytesseract.Output.DICT,
+        )
+        for i, raw in enumerate(data.get("text", [])):
+            token = re.sub(r"[^a-z]", "", raw.casefold())
+            if not token:
+                continue
+            try:
+                conf = float(data["conf"][i])
+            except (TypeError, ValueError):
+                conf = -1
+            if conf < 10:
+                continue
+            x = int(float(data["left"][i]) / 5)
+            y = int(float(data["top"][i]) / 5)
+            ww = int(float(data["width"][i]) / 5)
+            hh = int(float(data["height"][i]) / 5)
+            if token in {"fastest", "lap"} and "fast" not in anchors:
+                anchors["fast"] = (x, y, ww, hh)
+            elif token == "pole" and "pole" not in anchors:
+                anchors["pole"] = (x, y, ww, hh)
+            elif token == "driver" and "dotd" not in anchors:
+                anchors["dotd"] = (x, y, ww, hh)
+
+    def crop_from_anchor(anchor_key: str) -> np.ndarray:
+        if anchor_key not in anchors:
+            return np.empty((0, 0, 3), dtype=np.uint8)
+        x, y, ww, hh = anchors[anchor_key]
+        next_x = w
+        for key, (ox, _, _, _) in anchors.items():
+            if key != anchor_key and ox > x:
+                next_x = min(next_x, ox - 4)
+        right = max(x + ww + 8, next_x)
+        bottom = min(table_y, y + max(100, int(h * 0.12)))
+        return image[max(0, y):bottom, max(0, x - 6):min(w, right)]
+
+    def extract_driver(anchor_key: str) -> str:
+        crop = crop_from_anchor(anchor_key)
+        if crop.size == 0:
+            return ""
+        text = _ocr(crop, psm=6, scale=5)
+        text = re.sub(r"(?i)^.*?fastest\s+lap\s*:?-?\s*", "", text).strip()
+        text = re.sub(r"(?i)^.*?pole\s*:?-?\s*", "", text).strip()
+        text = re.sub(r"(?i)^.*?driver\s+of\s+the\s+day\s*:?-?\s*", "", text).strip()
+        text = re.sub(r"\d+:\d{2}(?::\d{2})?[,:.]\d{3}.*$", "", text).strip(" :-|")
+        return _canonicalize(text, known_drivers)
+
+    def extract_time(anchor_key: str) -> str:
+        crop = crop_from_anchor(anchor_key)
+        if crop.size == 0:
+            return ""
+        text = _ocr(crop, psm=6, scale=6, whitelist="0123456789:,.")
+        return _normalize_time(text)
+
+    circuit_crop = header[:max(1, int(table_y * 0.35)), :max(1, int(w * 0.55))]
+    circuit_text = _ocr(circuit_crop, psm=6, scale=5)
     circuit = circuit_text.splitlines()[0].strip() if circuit_text else ""
 
-    fast_text = _ocr(fast_crop, psm=6, scale=5)
-    pole_text = _ocr(pole_crop, psm=6, scale=5)
-    dotd_text = _ocr(dotd_crop, psm=6, scale=5)
-
-    def driver_from_header(text: str, label: str) -> str:
-        value = text.strip()
-        if label.casefold() in value.casefold():
-            value = value.split(label, 1)[1].lstrip(" :|-")
-        value = re.sub(r"(?i)^driver of the day\s*:?\s*", "", value).strip()
-        value = re.sub(r"\d+:\d{2}(?::\d{2})?[,:.]\d{3}.*$", "", value).strip(" :-|")
-        canonical = _canonicalize(value, known_drivers)
-        return canonical or value
-
-    fast_driver = driver_from_header(fast_text, "Fastest Lap")
-    pole_driver = driver_from_header(pole_text, "Pole")
-    dotd = driver_from_header(dotd_text, "Driver of the Day")
-
-    fast_time = _normalize_time(
-        _ocr(fast_time_crop, psm=7, whitelist="0123456789:,.", scale=8)
-    )
-    pole_time = _normalize_time(
-        _ocr(pole_time_crop, psm=7, whitelist="0123456789:,.", scale=8)
-    )
+    fast_driver = extract_driver("fast")
+    pole_driver = extract_driver("pole")
+    dotd = extract_driver("dotd")
+    fast_time = extract_time("fast")
+    pole_time = extract_time("pole")
 
     return circuit, fast_driver, fast_time, pole_driver, pole_time, dotd
+
+
 
 
 def parse_race_image(
@@ -297,7 +363,8 @@ def parse_race_image(
         if final_boundary > boundaries[-1]:
             boundaries.append(final_boundary)
 
-    columns = _detect_table_columns(image, boundaries[0]) if boundaries else None
+    row_step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else None
+    columns = _detect_table_columns(image, boundaries[0], row_step) if boundaries else None
     finished_position = 0
     row_warnings: list[str] = []
 
@@ -329,12 +396,14 @@ def parse_race_image(
         raw_name = _ocr(name_crop, psm=7, scale=5)
         driver = _canonicalize(raw_name, known_drivers)
         if not driver:
-            driver = re.sub(r"\s+", " ", raw_name).strip()
+            # Never pass unverified OCR text through as a driver when an event roster exists.
+            # Driver identity is the primary key for importing results.
+            driver = ""
 
         raw_team = _ocr(team_crop, psm=6, scale=4)
         team = _canonicalize(raw_team, known_teams)
         if not team:
-            team = re.sub(r"\s+", " ", raw_team).strip()
+            team = "" if known_teams else re.sub(r"\s+", " ", raw_team).strip()
         grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5)
         if not re.fullmatch(r"\d{1,2}", grid):
             grid = ""
@@ -369,7 +438,7 @@ def parse_race_image(
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
-        elif known_drivers and not _canonicalize(driver, known_drivers):
+        elif known_drivers and driver not in known_drivers:
             row_warnings.append(
                 f"Baris {index + 1}: nama driver tidak cocok dengan roster event — gunakan Edit Driver."
             )
@@ -393,7 +462,7 @@ def parse_race_image(
         })
 
     circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
-        image, known_drivers
+        image, known_drivers, boundaries[0] if boundaries else None
     )
 
     warnings: list[str] = []
