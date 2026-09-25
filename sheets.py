@@ -319,6 +319,20 @@ def add_calendar_round(guild_id: str, round_no: str, circuit: str):
     ws.append_row([guild_id, round_no, circuit])
 
 
+def advance_calendar_current(guild_id: str, completed_round: str) -> dict | None:
+    """Advance current round only when the imported race matches the current calendar round."""
+    rounds = get_calendar(guild_id)
+    current_cfg = get_guild_config(guild_id)
+    current = current_cfg.get("current_round") if current_cfg else ""
+    if str(current) != str(completed_round):
+        return None
+    idx = next((i for i, item in enumerate(rounds) if str(item["round"]) == str(completed_round)), -1)
+    if idx < 0 or idx + 1 >= len(rounds):
+        return None
+    next_round = rounds[idx + 1]
+    upsert_guild_config(guild_id, current_round=next_round["round"])
+    return next_round
+
 def remove_calendar_round(guild_id: str, round_no: str) -> bool:
     """Hapus 1 round dari kalender. Return False kalau round-nya gak ketemu."""
     ws = get_calendar_sheet()

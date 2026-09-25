@@ -8,7 +8,7 @@ from discord.ext import commands
 
 import sheets
 from race_results_data import find_race_by_hash, make_import_hash, save_race
-from race_results_parser import ParsedRace, _canonicalize, parse_race_image
+from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
 
 def _match_round(guild_id: str, circuit: str) -> str:
@@ -67,7 +67,7 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
     )
     field = discord.ui.TextInput(
         label="Field",
-        placeholder="driver, team, grid, time, gap, tyres, pos, fastest_lap_driver, dll",
+        placeholder="driver, team, grid, time, gap, tyres, pos, driver_number, status, fastest_lap_driver, dll",
         required=True,
         max_length=32,
     )
@@ -96,6 +96,9 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             "tyre": "tyres",
             "tyres": "tyres",
             "tire": "tyres",
+            "driver_number": "driver_number",
+            "number": "driver_number",
+            "status": "status",
             "tires": "tyres",
             "pos": "pos",
             "position": "pos",
@@ -116,7 +119,7 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
         }
         field = aliases.get(field, field)
         allowed = {
-            "driver", "team", "grid", "time", "gap", "tyres", "pos",
+            "driver", "driver_number", "team", "grid", "time", "gap", "tyres", "status", "pos",
             "fastest_lap_driver", "fastest_lap_time",
             "pole_driver", "pole_time", "driver_of_the_day",
             "circuit", "round", "division",
@@ -164,6 +167,16 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
         if not raw_value:
             await interaction.response.send_message("❌ Nilai baru tidak boleh kosong.", ephemeral=True)
             return
+
+        if field in {"fastest_lap_time", "pole_time", "time"}:
+            normalized_time = _normalize_time(raw_value)
+            if not normalized_time:
+                await interaction.response.send_message(
+                    "❌ Format waktu tidak valid. Contoh: `1:35.825` atau `1:35:825`.",
+                    ephemeral=True,
+                )
+                return
+            raw_value = normalized_time
 
         if field in {"driver", "fastest_lap_driver", "pole_driver", "driver_of_the_day"}:
             canonical = _canonicalize(raw_value, self.import_view.known_drivers, threshold=0.94)
@@ -239,6 +252,10 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
 
         if field == "round":
             self.import_view.round_no = raw_value
+            calendar = await asyncio.to_thread(sheets.get_calendar, self.import_view.guild_id)
+            match = next((item for item in calendar if str(item["round"]) == raw_value), None)
+            if match:
+                self.import_view.parsed.circuit = match["circuit"]
         elif field == "division":
             self.import_view.division = raw_value
 
@@ -479,8 +496,16 @@ class RaceResults(commands.GroupCog, name="race-result"):
             return
 
         selected_round = str(round_no)
-        if not selected_round:
-            selected_round = await asyncio.to_thread(_match_round, guild_id, parsed.circuit)
+        calendar = await asyncio.to_thread(sheets.get_calendar, guild_id)
+        calendar_match = next((item for item in calendar if str(item["round"]) == selected_round), None)
+        if not calendar_match:
+            await interaction.followup.send(
+                f"❌ Round {selected_round} tidak ada di Calendar. Set dulu round tersebut di `/calendar setup`.",
+                ephemeral=True,
+            )
+            return
+        # Calendar is the source of truth for circuit; never trust OCR for the event circuit.
+        parsed.circuit = calendar_match["circuit"]
         view = RaceImportView(
             interaction.user.id,
             guild_id,

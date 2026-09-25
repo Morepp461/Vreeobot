@@ -139,6 +139,9 @@ def save_race(
     if rows:
         result_ws.append_rows(rows)
 
+    # A confirmed race completes the current calendar round and moves Current forward.
+    sheets.advance_calendar_current(guild_id, round_no)
+
     return race_id
 
 
