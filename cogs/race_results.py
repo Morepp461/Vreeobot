@@ -591,12 +591,9 @@ class RaceResults(commands.GroupCog, name="race"):
             return
         try:
             image_bytes = await screenshot.read()
-            roster = await asyncio.to_thread(sheets.get_all_members)
-            active_members = [m for m in roster if m.get("name") and m.get("status", "").strip().casefold() in {"", "active"}]
-            known_drivers = [m["name"] for m in active_members if "driver" in m.get("category", "").casefold() or "driver" in m.get("role", "").casefold()]
-            if len(known_drivers) < 10:
-                known_drivers = [m["name"] for m in active_members if m.get("team", "").strip()]
-            known_teams = [m["team"] for m in roster if m.get("team", "").strip()]
+            roster = await asyncio.to_thread(sheets.get_race_roster, division.value)
+            known_drivers = roster["drivers"]
+            known_teams = roster["teams"]
             parsed = await asyncio.to_thread(
                 parse_race_image,
                 image_bytes,
@@ -689,46 +686,15 @@ class RaceResults(commands.GroupCog, name="race"):
 
         try:
             image_bytes = await screenshot.read()
-            try:
-                roster = await asyncio.to_thread(sheets.get_all_members)
-            except Exception:
-                roster = []
-
-            active_members = [
-                member for member in roster
-                if (
-                    member.get("name")
-                    and member.get("status", "").strip().casefold() in {"", "active"}
-                )
-            ]
-            known_drivers = [
-                member["name"]
-                for member in active_members
-                if (
-                    "driver" in member.get("category", "").strip().casefold()
-                    or "driver" in member.get("role", "").strip().casefold()
-                )
-            ]
-            # Some guilds do not label drivers explicitly in Members.
-            # Fall back to active members who belong to a team, instead of
-            # passing an empty roster to the OCR canonicalizer.
-            if len(known_drivers) < 10:
-                known_drivers = [
-                    member["name"]
-                    for member in active_members
-                    if member.get("team", "").strip()
-                ]
-            known_teams = [
-                member["team"]
-                for member in roster
-                if member.get("team", "").strip()
-            ]
-
+            roster = await asyncio.to_thread(sheets.get_race_roster, division.value)
+            known_drivers = roster["drivers"]
+            known_teams = roster["teams"]
             parsed = await asyncio.to_thread(
                 parse_race_image,
                 image_bytes,
                 known_drivers,
                 known_teams,
+                session_type="RACE",
             )
         except Exception as exc:
             print(f"Race parser error: {exc}")
