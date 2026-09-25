@@ -66,6 +66,11 @@ def _normalize_time(value: str) -> str:
     m = re.search(r"(\d):(\d{2}):(\d{2})[.,](\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
+    # Accept game-style minute:second:millisecond, e.g. 1:35:825,
+    # and normalize it to minute:second.millisecond.
+    m = re.search(r"(\d{1,2}):(\d{2}):(\d{3})", value)
+    if m:
+        return f"{m.group(1)}:{m.group(2)}.{m.group(3)}"
     m = re.search(r"(\d{1,2}):(\d{2})[.,](\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)}.{m.group(3)}"
