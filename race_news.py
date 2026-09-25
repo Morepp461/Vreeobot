@@ -14,6 +14,7 @@ from race_analytics_data import (
     milestone_stats,
     rank_drivers,
     season_records_after_race,
+    race_record_events,
 )
 
 NEWS_SHEET = "RaceNewsLog"
@@ -177,20 +178,20 @@ def build_race_news(guild_id, race_id):
         )
     ]
 
-    events = season_records_after_race(results, races, race_id)
-    if events:
-        grouped = []
-        for event in events:
-            grouped.append(f"{event['name']} mencapai {event['label']}")
+    record_events = race_record_events(results, races, race_id)
+    milestone_events = season_records_after_race(results, races, race_id)
+    if record_events or milestone_events:
+        items = [f"{event['name']} menetapkan {event['label']}" for event in record_events]
+        items += [f"{event['name']} mencapai milestone {event['label']}" for event in milestone_events]
         stories.append(
             (
                 "record_achievement",
-                f"CATATAN BARU TERCATAT PADA {str(race['circuit']).upper()}",
+                f"RECORD DAN MILESTONE DI {str(race['circuit']).upper()}",
                 _article(
-                    f"Catatan Baru Tercipta di {race['circuit']}",
-                    f"Race Result {round_label} mencatat milestone baru yang terpicu oleh hasil balapan terbaru.",
-                    [". ".join(grouped) + "."],
-                    [f"Event: {event['label']} • {event['name']}" for event in events],
+                    f"Record dan Milestone Baru di {race['circuit']}",
+                    f"Hasil {round_label} menghasilkan catatan baru yang dapat diverifikasi dari Race Result.",
+                    [". ".join(items) + "."],
+                    [f"{event['type']}: {event['name']} — {event['label']}" for event in record_events + milestone_events],
                 ),
             )
         )
