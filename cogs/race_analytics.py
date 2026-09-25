@@ -344,7 +344,7 @@ class RaceAnalytics(commands.Cog):
                 f"Best avg finish: **{ranked[0]['name']} — P{_fmt(ranked[0]['avg_finish'])}**\n"
                 f"Most wins: **{max(ranked, key=lambda x: x['wins'])['name']} — {max(s['wins'] for s in ranked)}**\n"
                 f"Most podiums: **{max(ranked, key=lambda x: x['podiums'])['name']} — {max(s['podiums'] for s in ranked)}**\n"
-                f"Team avg leader: **{team_ranked[0]['name']} — P{_fmt(team_ranked[0]['avg_finish'])}**"
+                f"Team avg leader: **{team_ranked[0]['name']} — P{_fmt(team_ranked[0]['avg_finish'])}**" if team_ranked else "Team avg leader: **—**"
             ),
             inline=True,
         )
