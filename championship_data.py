@@ -19,8 +19,8 @@ SCORING_HEADER = [
 
 DEFAULT_GP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
-# Qualification points are fixed by the league rules: top 6 only, P1-P6 = 6-1.
-DEFAULT_QUALIFICATION_POINTS = [6, 5, 4, 3, 2, 1]
+# Pole bonus is fixed by the league rules: P1 in Qualification earns 2 points.
+DEFAULT_POLE_BONUS = 2
 
 
 def _sheet():
@@ -66,9 +66,8 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 "season": int(season_key),
                 "gp_points": gp,
                 "sprint_points": sprint,
-                "qualification_points": list(DEFAULT_QUALIFICATION_POINTS),
                 "fastest_lap_bonus": fastest,
-                "pole_bonus": pole,
+                "pole_bonus": pole if pole > 0 else DEFAULT_POLE_BONUS,
                 "source": "custom",
             }
 
@@ -79,15 +78,14 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         json.dumps(DEFAULT_GP_POINTS),
         json.dumps(DEFAULT_SPRINT_POINTS),
         "0",
-        "0",
+        str(DEFAULT_POLE_BONUS),
     ])
     return {
         "season": int(season_key),
         "gp_points": list(DEFAULT_GP_POINTS),
         "sprint_points": list(DEFAULT_SPRINT_POINTS),
-        "qualification_points": list(DEFAULT_QUALIFICATION_POINTS),
         "fastest_lap_bonus": 0,
-        "pole_bonus": 0,
+        "pole_bonus": DEFAULT_POLE_BONUS,
         "source": "default",
     }
 
@@ -97,7 +95,7 @@ def set_scoring(
     gp_points: list[int],
     sprint_points: list[int] | None = None,
     fastest_lap_bonus: int = 0,
-    pole_bonus: int = 0,
+    pole_bonus: int = DEFAULT_POLE_BONUS,
 ) -> dict[str, Any]:
     if season < 1:
         raise ValueError("Season harus >= 1.")
