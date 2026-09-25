@@ -151,7 +151,7 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int) -> list[str]:
     # Fixed-format screenshot: two tyre circles sit at these normalized x positions.
     center_y = (y1 + y2) // 2
     compounds = []
-    for normalized_x in (0.897, 0.928):
+    for normalized_x in (0.897, 0.921, 0.945):
         compound = _classify_marker(image, int(image.shape[1] * normalized_x), center_y)
         if compound:
             compounds.append(compound)
@@ -207,10 +207,11 @@ def parse_race_image(
         raise ValueError("Gambar tidak bisa dibaca.")
 
     lines = _detect_row_lines(image)
-    if len(lines) < 20:
+    if len(lines) < 2:
         raise ValueError("Format screenshot tidak dikenali: garis tabel hasil race tidak ditemukan.")
 
     h, w = image.shape[:2]
+    landscape = w / h >= 1.20
     rows: list[dict[str, str]] = []
     boundaries = list(lines)
     if boundaries:
@@ -228,13 +229,20 @@ def parse_race_image(
         if y2 - y1 < 20:
             continue
 
-        # These boundaries match the supplied 905x1535 race-result layout.
-        number_crop = image[y1:y2, int(w * 0.13):int(w * 0.175)]
-        name_crop = image[y1:y2, int(w * 0.20):int(w * 0.395)]
-        team_crop = image[y1:y2, int(w * 0.395):int(w * 0.535)]
-        grid_crop = image[y1:y2, int(w * 0.55):int(w * 0.63)]
-        time_crop = image[y1:y2, int(w * 0.635):int(w * 0.77)]
-        gap_crop = image[y1:y2, int(w * 0.765):int(w * 0.89)]
+        if landscape:
+            number_crop = image[y1:y2, int(w * 0.105):int(w * 0.15)]
+            name_crop = image[y1:y2, int(w * 0.17):int(w * 0.335)]
+            team_crop = image[y1:y2, int(w * 0.335):int(w * 0.61)]
+            grid_crop = image[y1:y2, int(w * 0.61):int(w * 0.675)]
+            time_crop = image[y1:y2, int(w * 0.675):int(w * 0.79)]
+            gap_crop = image[y1:y2, int(w * 0.79):int(w * 0.89)]
+        else:
+            number_crop = image[y1:y2, int(w * 0.13):int(w * 0.175)]
+            name_crop = image[y1:y2, int(w * 0.20):int(w * 0.395)]
+            team_crop = image[y1:y2, int(w * 0.395):int(w * 0.535)]
+            grid_crop = image[y1:y2, int(w * 0.55):int(w * 0.63)]
+            time_crop = image[y1:y2, int(w * 0.635):int(w * 0.77)]
+            gap_crop = image[y1:y2, int(w * 0.765):int(w * 0.89)]
 
         driver_number = _ocr(number_crop, psm=10, whitelist="0123456789", scale=4)
         if not re.fullmatch(r"\d{1,3}", driver_number):
@@ -311,8 +319,8 @@ def parse_race_image(
     )
 
     warnings: list[str] = []
-    if len(rows) != 24:
-        warnings.append(f"Parser menemukan {len(rows)} baris, bukan 24.")
+    if not rows:
+        warnings.append("Tidak ada baris hasil race yang berhasil dibaca.")
     if not circuit:
         warnings.append("Nama race/circuit tidak terbaca.")
     if not fast_driver or not fast_time:
