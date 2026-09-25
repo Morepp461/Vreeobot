@@ -537,10 +537,10 @@ def race_record_events(results: list[dict[str, Any]], races: list[dict[str, Any]
     current = stats(current_results, current_races)
     events = []
     labels = {
-        "wins": "most wins",
-        "podiums": "most podiums",
-        "fastest_laps": "most fastest laps",
-        "dotd": "most Driver of the Day awards",
+        "wins": "wins record",
+        "podiums": "podiums record",
+        "fastest_laps": "fastest lap record",
+        "dotd": "Driver of the Day record",
     }
     latest_names = {str(r.get("driver", "")).casefold() for r in results if r.get("race_id") == race_id and r.get("driver")}
     for field, label in labels.items():
@@ -595,13 +595,17 @@ def season_records_after_race(results: list[dict[str, Any]], races: list[dict[st
         prev = before_driver.get(item["name"].casefold(), {})
         if item["points"] > prev.get("points", 0) and item["points"] > 0:
             # Only emit a record/milestone if the latest race crosses a concrete threshold.
+            current_stats = enrich_driver_stats(driver_stats(current, item["name"]), ordered[:target_idx + 1])
+            previous_stats = enrich_driver_stats(driver_stats(before, item["name"]), before_races)
             for field, label, thresholds in (
                 ("wins", "wins", (1, 5, 10, 25, 50)),
                 ("podiums", "podiums", (1, 5, 10, 25, 50)),
                 ("starts", "starts", (1, 5, 10, 25, 50)),
+                ("fastest_laps", "fastest laps", (1, 5, 10, 25, 50)),
+                ("dotd", "Driver of the Day", (1, 5, 10, 25, 50)),
             ):
-                old = int(prev.get(field, 0))
-                new = int(item.get(field, 0))
+                old = int(previous_stats.get(field, prev.get(field, 0)) or 0)
+                new = int(current_stats.get(field, item.get(field, 0)) or 0)
                 crossed = [t for t in thresholds if old < t <= new]
                 for threshold in crossed:
                     events.append({
