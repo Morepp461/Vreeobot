@@ -298,7 +298,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             str(interaction.guild_id),
             str(channel.id),
             "OUTPUT",
-            "Vree Paddock",
+            "Vreeo Paddock",
         )
         if added:
             await interaction.followup.send(
@@ -347,7 +347,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         ) or "belum di-set"
 
         await interaction.followup.send(
-            f"**Vree Paddock Configuration**\n\n"
+            f"**Vreeo Paddock Configuration**\n\n"
             f"**Sources:**\n{sources}\n\n"
             f"**Outputs:**\n{outputs}\n\n"
             f"Forum source diproses lewat starter post thread; hanya Team Owner / Principal yang diproses.",
