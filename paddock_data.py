@@ -69,7 +69,7 @@ def get_paddock_config(guild_id: str) -> dict[str, Any]:
                     channels.append({
                         "channel_id": row[2],
                         "direction": "OUTPUT",
-                        "label": "Vree Paddock",
+                        "label": "Vreeo Paddock",
                     })
                 break
 
