@@ -84,7 +84,8 @@ class PaddockNews(commands.GroupCog, name="paddock"):
                 [f"Informasi pendukung yang tersedia: {fact}" for fact in detail_facts],
                 [f"Catatan tambahan dari materi sumber: {fact}" for fact in detail_facts],
             ]
-            body = [item for item in bodies[mode] if item]
+            body = [leads[mode]]
+            body.extend(item for item in bodies[mode] if item)
             body.append(f"Sumber: {label} • dipublikasikan {stamp}.")
             return headlines[mode][:256], "\n\n".join(body)[:1800]
 
