@@ -10,12 +10,13 @@ from discord import app_commands
 
 import sheets
 from paddock_data import (
+    add_paddock_channel,
     add_story,
     get_paddock_config,
     get_published_count_today,
     get_queued_stories,
     mark_story_published,
-    upsert_paddock_config,
+    remove_paddock_channel,
 )
 from paddock_graphics import render_paddock_news
 
@@ -32,72 +33,88 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     def cog_unload(self):
         self.publisher.cancel()
 
-    def _article_from_message(self, message: discord.Message, source_type: str, team: str | None):
+    def _article_from_message(
+        self,
+        message: discord.Message,
+        source_label: str,
+        team: str | None,
+    ):
         content = (message.content or "").strip()
         has_image = any(
             (a.content_type or "").startswith("image/")
             for a in message.attachments
         )
-        if source_type == "FIA":
-            title = "FIA RILIS PENGUMUMAN BARU"
-            body = content or "FIA baru saja merilis pengumuman resmi terkait jalannya kejuaraan."
-            if has_image:
-                body += " Pengumuman ini juga dilengkapi materi visual dari FIA."
-            return title, body
 
-        display_team = team or message.author.display_name
+        label = source_label.strip() or "PADDOCK SOURCE"
+        author_name = team or message.author.display_name
+
         if content:
-            title = f"UPDATE BARU DARI {display_team.upper()}"
-            body = f"{display_team} membagikan update baru di Vreeo Pedia.\n\n{content}"
+            title = f"UPDATE DARI {author_name.upper()}"
+            body = f"{author_name} membagikan update melalui {label}.\n\n{content}"
         else:
-            title = f"TEASER BARU DARI {display_team.upper()}"
-            body = (
-                f"{display_team} baru saja mengunggah materi baru di Vreeo Pedia. "
-                "Detail lengkapnya belum dijelaskan di postingan tersebut."
-            )
+            title = f"MATERI BARU DARI {author_name.upper()}"
+            body = f"{author_name} baru saja mengunggah materi melalui {label}."
+
         if has_image:
-            body += " Postingan ini menyertakan materi visual dari tim."
+            body += " Postingan ini menyertakan materi visual dari sumber."
         return title, body
 
-    @commands.Cog.listener()
+    async def _resolve_source(self, message: discord.Message, cfg: dict):
+        source_by_channel = {
+            item["channel_id"]: item
+            for item in cfg["source_channels"]
+        }
+
+        # Normal text/announcement/media channels: match the message channel directly.
+        direct = source_by_channel.get(str(message.channel.id))
+        if direct and not isinstance(message.channel, discord.Thread):
+            return direct["label"], None
+
+        # Forum/media channels: Discord delivers posts as Threads, so match the
+        # configured parent channel and only process the starter post.
+        if isinstance(message.channel, discord.Thread):
+            parent = message.channel.parent
+            parent_id = str(parent.id) if parent else str(message.channel.parent_id or "")
+            configured = source_by_channel.get(parent_id)
+            if not configured or message.id != message.channel.id:
+                return None, None
+
+            member = await asyncio.to_thread(
+                sheets.get_member_by_discord_id,
+                str(message.author.id),
+            )
+            team = None
+            if member:
+                status = member.get("status", "").strip().lower()
+                if status not in {"", "active"}:
+                    return None, None
+                team = member.get("team", "").strip() or None
+
+            return configured["label"], team
+
+        # A configured forum/media channel can also appear as the resolved channel
+        # object in some gateway interactions; no message should be processed there
+        # because forum posts are represented by threads.
+        return None, None
+
     async def on_message(self, message: discord.Message):
         if message.guild is None or message.author.bot:
             return
+
         guild_id = str(message.guild.id)
         cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-        if not cfg["fia_channel_id"] and not cfg["news_channel_id"]:
+        if not cfg["source_channels"] or not cfg["output_channels"]:
             return
 
-        source_type = None
-        team = None
-        if cfg["fia_channel_id"] == str(message.channel.id):
-            source_type = "FIA"
-        elif (
-            isinstance(message.channel, discord.Thread)
-            and isinstance(message.channel.parent, discord.ForumChannel)
-            and message.id == message.channel.id
-        ):
-            # Forum: hanya starter post yang diproses. Reply/comment di thread diabaikan.
-            member = await asyncio.to_thread(sheets.get_member_by_discord_id, str(message.author.id))
-            if not member or member["status"].strip().lower() not in {"", "active"}:
-                return
-            role = member["role"].strip().lower()
-            category = member["category"].strip().lower()
-            if not member["team"] or not (
-                category in {"driver", "team", "team owner", "principal"}
-                or role in {"driver", "owner", "team owner", "principal"}
-            ):
-                return
-            team = member["team"].strip()
-            source_type = "VREEO PEDIA"
-        if not source_type:
+        source_label, team = await self._resolve_source(message, cfg)
+        if source_label is None:
             return
 
-        title, body = self._article_from_message(message, source_type, team)
-        story_id = await asyncio.to_thread(
+        title, body = self._article_from_message(message, source_label, team)
+        await asyncio.to_thread(
             add_story,
             guild_id,
-            source_type,
+            source_label,
             str(message.channel.id),
             str(message.id),
             team or "",
@@ -105,17 +122,26 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             body,
             any((a.content_type or "").startswith("image/") for a in message.attachments),
         )
-        # Source events are queued first; the publisher spaces them through the day.
 
-    async def _try_publish(self, guild_id: str, story_id: str | None = None, immediate: bool = False):
+    async def _try_publish(
+        self,
+        guild_id: str,
+        story_id: str | None = None,
+        immediate: bool = False,
+    ):
         cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-        if not cfg["news_channel_id"]:
+        output_ids = [item["channel_id"] for item in cfg["output_channels"]]
+        if not output_ids:
             return
+
         count = await asyncio.to_thread(get_published_count_today, guild_id)
         if not immediate:
             target = self.daily_targets.get(guild_id)
             if target is None or target[0] != datetime.now(sheets.WIB).strftime("%Y-%m-%d"):
-                target = (datetime.now(sheets.WIB).strftime("%Y-%m-%d"), random.randint(2, 4))
+                target = (
+                    datetime.now(sheets.WIB).strftime("%Y-%m-%d"),
+                    random.randint(2, 4),
+                )
                 self.daily_targets[guild_id] = target
             if count >= target[1]:
                 return
@@ -126,8 +152,13 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         if not stories:
             return
         story = stories[0]
-        channel = self.bot.get_channel(int(cfg["news_channel_id"]))
-        if channel is None:
+
+        channels: list[discord.abc.Messageable] = []
+        for channel_id in output_ids:
+            channel = self.bot.get_channel(int(channel_id))
+            if channel is not None:
+                channels.append(channel)
+        if not channels:
             return
 
         image_bytes = None
@@ -152,11 +183,20 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             story["team"],
             image_bytes,
         )
-        await channel.send(
-            file=discord.File(graphic, filename="vree-paddock.png"),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        await asyncio.to_thread(mark_story_published, story["story_id"])
+
+        sent_any = False
+        for channel in channels:
+            try:
+                await channel.send(
+                    file=discord.File(graphic, filename="vree-paddock.png"),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                sent_any = True
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                print(f"Paddock output error in channel {getattr(channel, 'id', '?')}: {exc}")
+
+        if sent_any:
+            await asyncio.to_thread(mark_story_published, story["story_id"])
 
     @tasks.loop(minutes=20)
     async def publisher(self):
@@ -171,30 +211,118 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     async def before_publisher(self):
         await self.bot.wait_until_ready()
 
-    @app_commands.command(name="set-fia", description="Admin: set channel FIA Announcement.")
+    @app_commands.command(name="add-source", description="Tambah channel sumber Paddock.")
     @app_commands.checks.has_permissions(administrator=True)
-    async def set_fia(self, interaction: discord.Interaction, channel: discord.TextChannel):
+    async def add_source(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | discord.ForumChannel | discord.NewsChannel,
+        label: str,
+    ):
         await interaction.response.defer(ephemeral=True)
-        await asyncio.to_thread(upsert_paddock_config, str(interaction.guild_id), fia_channel_id=str(channel.id))
-        await interaction.followup.send(f"FIA Announcement: {channel.mention} ✅", ephemeral=True)
+        added = await asyncio.to_thread(
+            add_paddock_channel,
+            str(interaction.guild_id),
+            str(channel.id),
+            "SOURCE",
+            label,
+        )
+        if added:
+            await interaction.followup.send(
+                f"Source Paddock ditambahkan: {channel.mention} • label: **{label}** ✅",
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send(
+                f"Source {channel.mention} sudah terdaftar. ❌",
+                ephemeral=True,
+            )
 
-    @app_commands.command(name="set-news", description="Admin: set channel Vree Paddock.")
+    @app_commands.command(name="remove-source", description="Hapus channel sumber Paddock.")
     @app_commands.checks.has_permissions(administrator=True)
-    async def set_news(self, interaction: discord.Interaction, channel: discord.TextChannel):
+    async def remove_source(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | discord.ForumChannel | discord.NewsChannel,
+    ):
         await interaction.response.defer(ephemeral=True)
-        await asyncio.to_thread(upsert_paddock_config, str(interaction.guild_id), news_channel_id=str(channel.id))
-        await interaction.followup.send(f"Vree Paddock: {channel.mention} ✅", ephemeral=True)
+        removed = await asyncio.to_thread(
+            remove_paddock_channel,
+            str(interaction.guild_id),
+            str(channel.id),
+            "SOURCE",
+        )
+        await interaction.followup.send(
+            f"{'Source dihapus' if removed else 'Source tidak ditemukan'}: {channel.mention}",
+            ephemeral=True,
+        )
 
-    @app_commands.command(name="status", description="Admin: lihat konfigurasi Paddock News.")
+    @app_commands.command(name="add-output", description="Tambah channel output Paddock.")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def add_output(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | discord.NewsChannel,
+    ):
+        await interaction.response.defer(ephemeral=True)
+        added = await asyncio.to_thread(
+            add_paddock_channel,
+            str(interaction.guild_id),
+            str(channel.id),
+            "OUTPUT",
+            "Vree Paddock",
+        )
+        if added:
+            await interaction.followup.send(
+                f"Output Paddock ditambahkan: {channel.mention} ✅",
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send(
+                f"Output {channel.mention} sudah terdaftar. ❌",
+                ephemeral=True,
+            )
+
+    @app_commands.command(name="remove-output", description="Hapus channel output Paddock.")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def remove_output(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | discord.NewsChannel,
+    ):
+        await interaction.response.defer(ephemeral=True)
+        removed = await asyncio.to_thread(
+            remove_paddock_channel,
+            str(interaction.guild_id),
+            str(channel.id),
+            "OUTPUT",
+        )
+        await interaction.followup.send(
+            f"{'Output dihapus' if removed else 'Output tidak ditemukan'}: {channel.mention}",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="status", description="Lihat konfigurasi Paddock News.")
     @app_commands.checks.has_permissions(administrator=True)
     async def status(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         guild_id = str(interaction.guild_id)
         cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-        fia = f"<#{cfg['fia_channel_id']}>" if cfg["fia_channel_id"] else "belum di-set"
-        news = f"<#{cfg['news_channel_id']}>" if cfg["news_channel_id"] else "belum di-set"
+
+        sources = "\n".join(
+            f"• <#{item['channel_id']}> — {item['label'] or 'PADDOCK SOURCE'}"
+            for item in cfg["source_channels"]
+        ) or "belum di-set"
+        outputs = "\n".join(
+            f"• <#{item['channel_id']}>"
+            for item in cfg["output_channels"]
+        ) or "belum di-set"
+
         await interaction.followup.send(
-            f"**Vree Paddock Configuration**\nFIA: {fia}\nNews: {news}\nVreeo Pedia: otomatis dari starter post anggota resmi tim.",
+            f"**Vree Paddock Configuration**\n\n"
+            f"**Sources:**\n{sources}\n\n"
+            f"**Outputs:**\n{outputs}\n\n"
+            f"Forum source diproses lewat starter post thread; reply/comment tidak dibuat artikel.",
             ephemeral=True,
         )
 
