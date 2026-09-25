@@ -305,6 +305,9 @@ class RaceResults(commands.GroupCog, name="race-result"):
             )
             return
 
+        if roster_error:
+            parsed.warnings.append("Roster driver/team tidak berhasil diakses saat OCR; teks OCR ditampilkan apa adanya. Confirm tetap dikunci sampai roster tersedia.")
+
         guild_id = str(interaction.guild_id)
         import_hash = make_import_hash(image_bytes)
         duplicate = await asyncio.to_thread(
