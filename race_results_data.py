@@ -145,6 +145,11 @@ def save_race(
 
     # A confirmed race completes the current calendar round and moves Current forward.
     sheets.advance_calendar_current(guild_id, round_no)
+    try:
+        from race_analytics_data import invalidate_analytics_cache
+        invalidate_analytics_cache(guild_id)
+    except Exception:
+        pass
 
     return race_id
 
@@ -214,6 +219,12 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
     ):
         sheets.upsert_guild_config(guild_id, current_round=completed_round)
         calendar_rolled_back = True
+
+    try:
+        from race_analytics_data import invalidate_analytics_cache
+        invalidate_analytics_cache(guild_id)
+    except Exception:
+        pass
 
     return {
         "race_id": race_id,
