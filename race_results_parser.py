@@ -114,9 +114,9 @@ def _detect_table_columns(
     first_line_y: int,
     row_step: int | None = None,
 ) -> dict[str, tuple[int, int]] | None:
-    """Locate table columns from the actual header text, independent of image size."""
+    """Detect row OCR crops from the table's own header anchors."""
     h, w = image.shape[:2]
-    header_height = max(40, min(220, int((row_step or max(40, h // 30)) * 1.6)))
+    header_height = max(55, min(240, int((row_step or max(45, h // 30)) * 1.8)))
     top = max(0, first_line_y - header_height)
     header = image[top:max(top + 20, first_line_y - 2), :]
 
@@ -128,55 +128,66 @@ def _detect_table_columns(
     aliases = {
         "pos": ("pos", "position"),
         "name": ("name",),
-        "team": ("team",),
-        "grid": ("grid",),
-        "time": ("time",),
+        "team": ("team", "taam"),
+        "grid": ("grid", "getd"),
+        "time": ("time", "titre"),
         "gap": ("gap",),
         "stops": ("stops",),
     }
     found: dict[str, float] = {}
 
+    # PSM 6 is important here because the result header is a single horizontal
+    # row. PSM 11 is retained as a fallback for layouts where the header wraps.
     for variant in variants:
-        data = pytesseract.image_to_data(
-            cv2.resize(variant, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC),
-            config="--psm 11",
-            output_type=pytesseract.Output.DICT,
-        )
-        for i, raw in enumerate(data.get("text", [])):
-            token = re.sub(r"[^a-z]", "", raw.casefold())
-            if not token:
-                continue
-            try:
-                conf = float(data["conf"][i])
-            except (TypeError, ValueError):
-                conf = -1
-            if conf < 10:
-                continue
-            x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
-            for key, names in aliases.items():
-                if key in found:
+        for psm in (6, 11):
+            data = pytesseract.image_to_data(
+                cv2.resize(variant, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC),
+                config=f"--psm {psm}",
+                output_type=pytesseract.Output.DICT,
+            )
+            for i, raw in enumerate(data.get("text", [])):
+                token = re.sub(r"[^a-z]", "", raw.casefold())
+                if not token:
                     continue
-                if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.68):
-                    found[key] = x
-                    break
+                try:
+                    conf = float(data["conf"][i])
+                except (TypeError, ValueError):
+                    conf = -1
+                if conf < 10:
+                    continue
+                x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
+                for key, names in aliases.items():
+                    if key in found:
+                        continue
+                    if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.68):
+                        found[key] = x
+                        break
 
-    required = ("pos", "name", "team", "grid", "time", "gap")
+    required = ("pos", "name", "grid", "time", "gap")
     if not all(key in found for key in required):
         return None
 
-    centers = sorted((x, key) for key, x in found.items())
+    # Header labels are anchors, not column centers. A row's text normally runs
+    # from one label anchor to the next label anchor, which avoids clipping names
+    # such as "Renn Verstappen" at the midpoint between Name and Team.
+    ordered = sorted((x, key) for key, x in found.items())
     bounds: dict[str, tuple[int, int]] = {}
-    for i, (center, key) in enumerate(centers):
-        left = 0 if i == 0 else int((centers[i - 1][0] + center) / 2)
-        right = w if i == len(centers) - 1 else int((center + centers[i + 1][0]) / 2)
+    for i, (x, key) in enumerate(ordered):
+        if i == 0:
+            left = 0
+        else:
+            left = int(ordered[i - 1][0])
+        if i + 1 < len(ordered):
+            right = int(ordered[i + 1][0])
+        else:
+            right = w
         bounds[key] = (max(0, left), min(w, right))
 
-    # The driver number is between Pos and Name. Keep it separate from the name crop.
+    # Driver number is between the Pos and Name anchors; keep it separate from
+    # the actual name OCR, which starts at the Name anchor.
     if "pos" in found and "name" in found:
         pos_x, name_x = sorted((found["pos"], found["name"]))
-        split = int((pos_x + name_x) / 2)
-        bounds["driver_number"] = (max(0, int(pos_x - (name_x - pos_x) * 0.35)), split)
-        bounds["name"] = (split, bounds["name"][1])
+        bounds["driver_number"] = (int(pos_x), int(name_x))
 
     return bounds
 
