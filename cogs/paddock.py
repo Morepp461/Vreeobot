@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import random
 from datetime import datetime
 
 import discord
@@ -13,12 +12,12 @@ from paddock_data import (
     add_paddock_channel,
     add_story,
     get_paddock_config,
-    get_published_count_today,
+    get_article_count_today,
+    get_daily_article_limit,
     get_queued_stories,
     mark_story_published,
     remove_paddock_channel,
 )
-from paddock_graphics import render_paddock_news
 
 
 class PaddockNews(commands.GroupCog, name="paddock"):
@@ -40,41 +39,34 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         team: str | None,
     ):
         content = (message.content or "").strip()
-        has_image = any(
-            (a.content_type or "").startswith("image/")
-            for a in message.attachments
-        )
-
-        # Teks hanya boleh masuk antrean berita jika minimal 100 karakter.
-        # Postingan dengan gambar tetap bisa menjadi bahan berita walau tanpa teks.
+        has_image = any((a.content_type or "").startswith("image/") for a in message.attachments)
         if not content and not has_image:
             return None, None
         if content and len(content) < 100 and not has_image:
             return None, None
 
-        label = source_label.strip() or "PADDOCK SOURCE"
         author_name = team or message.author.display_name
+        label = source_label.strip() or "PADDOCK SOURCE"
         created_at = message.created_at.astimezone(sheets.WIB).strftime("%d %B %Y, %H:%M WIB")
-
         if content:
-            title = f"UPDATE DARI {author_name.upper()}"
-            what = content
+            sentences = [part.strip() for part in content.replace("\n", " ").split(".") if part.strip()]
+            lead = sentences[0] + ("." if not sentences[0].endswith((".", "!", "?")) else "")
+            detail = " ".join(sentences[1:]).strip()
+            title = f"{author_name}: {lead[:88]}"
+            body = lead
+            if detail:
+                body += f"\n\n{detail}"
+            body += f"\n\nMateri ini dipublikasikan melalui {label} pada {created_at}."
         else:
-            title = f"MATERI VISUAL DARI {author_name.upper()}"
-            what = "Materi visual dibagikan sebagai bagian dari update sumber."
-
-        # Susun berita dengan 5W1H tanpa mengarang fakta yang tidak ada di sumber.
-        body = (
-            f"**WHAT:** {what}\n"
-            f"**WHO:** {author_name}\n"
-            f"**WHEN:** {created_at}\n"
-            f"**WHERE:** {label}\n"
-            f"**WHY:** Tidak dijelaskan secara eksplisit dalam materi sumber.\n"
-            f"**HOW:** Materi dibagikan melalui {label}."
-        )
+            title = f"{author_name} membagikan materi visual"
+            body = (
+                f"{author_name} membagikan materi visual melalui {label}. "
+                f"Sumber dipublikasikan pada {created_at}; konteks tambahan tidak ditambahkan "
+                "karena tidak tercantum dalam materi sumber."
+            )
         if has_image:
-            body += "\n\nPostingan menyertakan materi visual dari sumber."
-        return title, body
+            body += "\n\nMateri sumber menyertakan visual."
+        return title[:256], body[:1800]
 
     async def _resolve_source(self, message: discord.Message, cfg: dict):
         source_by_channel = {
@@ -139,6 +131,8 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             return
 
         title, body = self._article_from_message(message, source_label, team)
+        if not title or not body:
+            return
         await asyncio.to_thread(
             add_story,
             guild_id,
@@ -162,17 +156,10 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         if not output_ids:
             return
 
-        count = await asyncio.to_thread(get_published_count_today, guild_id)
-        if not immediate:
-            target = self.daily_targets.get(guild_id)
-            if target is None or target[0] != datetime.now(sheets.WIB).strftime("%Y-%m-%d"):
-                target = (
-                    datetime.now(sheets.WIB).strftime("%Y-%m-%d"),
-                    random.randint(2, 4),
-                )
-                self.daily_targets[guild_id] = target
-            if count >= target[1]:
-                return
+        count = await asyncio.to_thread(get_article_count_today, guild_id)
+        daily_limit = await asyncio.to_thread(get_daily_article_limit)
+        if count >= daily_limit:
+            return
 
         stories = await asyncio.to_thread(get_queued_stories, guild_id, 10)
         if story_id:
@@ -189,34 +176,19 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         if not channels:
             return
 
-        image_bytes = None
-        source_channel = self.bot.get_channel(int(story["source_channel_id"]))
-        if source_channel:
-            try:
-                source_message = await source_channel.fetch_message(int(story["source_message_id"]))
-                attachment = next(
-                    (a for a in source_message.attachments if (a.content_type or "").startswith("image/")),
-                    None,
-                )
-                if attachment:
-                    image_bytes = await attachment.read()
-            except (discord.HTTPException, ValueError):
-                image_bytes = None
-
-        graphic = await asyncio.to_thread(
-            render_paddock_news,
-            story["title"],
-            story["body"],
-            story["source_type"],
-            story["team"],
-            image_bytes,
-        )
-
         sent_any = False
+        embed = discord.Embed(
+            title=story["title"][:256],
+            description=story["body"][:4096],
+            color=discord.Color.red(),
+        )
+        embed.add_field(name="Desk", value="VREEO PADDOCK", inline=True)
+        embed.add_field(name="Sumber", value=story["source_type"][:1024], inline=True)
+        embed.set_footer(text="Vreeo Paddock • Artikel disusun dari materi sumber")
         for channel in channels:
             try:
                 await channel.send(
-                    file=discord.File(graphic, filename="vree-paddock.png"),
+                    embed=embed,
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 sent_any = True
@@ -346,11 +318,17 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             for item in cfg["output_channels"]
         ) or "belum di-set"
 
+        count = await asyncio.to_thread(get_article_count_today, guild_id)
+        limit = await asyncio.to_thread(get_daily_article_limit)
+        remaining = max(0, limit - count)
         await interaction.followup.send(
-            f"**Vreeo Paddock Configuration**\n\n"
+            f"**Vreeo Paddock Status**\n\n"
             f"**Sources:**\n{sources}\n\n"
             f"**Outputs:**\n{outputs}\n\n"
-            f"Forum source diproses lewat starter post thread; hanya Team Owner / Principal yang diproses.",
+            f"**Publisher:** ACTIVE\n"
+            f"**Artikel hari ini:** {count}/{limit}\n"
+            f"**Sisa kuota:** {remaining}\n\n"
+            f"Artikel memakai Discord Embed tanpa graphic image. Forum starter post hanya Team Owner / Principal.",
             ephemeral=True,
         )
 

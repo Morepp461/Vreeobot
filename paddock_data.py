@@ -194,6 +194,29 @@ def mark_story_published(story_id: str):
             return
 
 
+
+def get_article_count_today(guild_id: str) -> int:
+    """Count all published Vreeo Paddock articles for the current WIB day."""
+    today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
+    total = 0
+    story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
+    for row in story_ws.get_all_values()[1:]:
+        if len(row) >= 12 and row[1] == guild_id and row[9].strip().upper() == "PUBLISHED" and row[11].startswith(today):
+            total += 1
+    try:
+        news_ws = sheets.get_client().open_by_key(SPREADSHEET_ID).worksheet("RaceNewsLog")
+        for row in news_ws.get_all_values()[1:]:
+            if len(row) >= 4 and row[0] == guild_id and row[3].startswith(today):
+                total += 1
+    except gspread.WorksheetNotFound:
+        pass
+    return total
+
+
+def get_daily_article_limit() -> int:
+    return 12
+
+
 def get_published_count_today(guild_id: str) -> int:
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
