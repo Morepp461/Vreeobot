@@ -72,7 +72,7 @@ def _warning_progress(view: "RaceImportView") -> str:
 
 def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "", view: "RaceImportView | None" = None) -> discord.Embed:
     embed = discord.Embed(
-        title=f"🏁 Race Result Preview • {parsed.circuit or 'Unknown Circuit'}",
+        title=f"🏁 {(view.session_type.title() if view else 'Race Result')} Preview • {parsed.circuit or 'Unknown Circuit'}",
         description=(
             f"**Round:** {round_no or 'Tidak terdeteksi'}\n"
             f"**Fastest Lap:** {parsed.fastest_lap_driver or '?'} — {parsed.fastest_lap_time or '?'}\n"
