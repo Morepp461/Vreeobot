@@ -114,9 +114,9 @@ def _detect_table_columns(
     first_line_y: int,
     row_step: int | None = None,
 ) -> dict[str, tuple[int, int]] | None:
-    """Locate table columns from the actual header text, independent of image size."""
+    """Detect row OCR crops from the table's own header anchors."""
     h, w = image.shape[:2]
-    header_height = max(40, min(220, int((row_step or max(40, h // 30)) * 1.6)))
+    header_height = max(55, min(240, int((row_step or max(45, h // 30)) * 1.8)))
     top = max(0, first_line_y - header_height)
     header = image[top:max(top + 20, first_line_y - 2), :]
 
@@ -128,55 +128,102 @@ def _detect_table_columns(
     aliases = {
         "pos": ("pos", "position"),
         "name": ("name",),
-        "team": ("team",),
-        "grid": ("grid",),
-        "time": ("time",),
+        "team": ("team", "taam"),
+        "grid": ("grid", "getd"),
+        "time": ("time", "titre"),
         "gap": ("gap",),
         "stops": ("stops",),
     }
     found: dict[str, float] = {}
 
+    # PSM 6 is important here because the result header is a single horizontal
+    # row. PSM 11 is retained as a fallback for layouts where the header wraps.
     for variant in variants:
-        data = pytesseract.image_to_data(
-            cv2.resize(variant, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC),
-            config="--psm 11",
-            output_type=pytesseract.Output.DICT,
-        )
-        for i, raw in enumerate(data.get("text", [])):
-            token = re.sub(r"[^a-z]", "", raw.casefold())
-            if not token:
-                continue
-            try:
-                conf = float(data["conf"][i])
-            except (TypeError, ValueError):
-                conf = -1
-            if conf < 10:
-                continue
-            x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
-            for key, names in aliases.items():
-                if key in found:
+        for psm in (6, 11):
+            data = pytesseract.image_to_data(
+                cv2.resize(variant, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC),
+                config=f"--psm {psm}",
+                output_type=pytesseract.Output.DICT,
+            )
+            for i, raw in enumerate(data.get("text", [])):
+                token = re.sub(r"[^a-z]", "", raw.casefold())
+                if not token:
                     continue
-                if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.68):
-                    found[key] = x
-                    break
+                try:
+                    conf = float(data["conf"][i])
+                except (TypeError, ValueError):
+                    conf = -1
+                if conf < 10:
+                    continue
+                x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
+                for key, names in aliases.items():
+                    if key in found:
+                        continue
+                    if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.68):
+                        found[key] = x
+                        break
 
-    required = ("pos", "name", "team", "grid", "time", "gap")
+    required = ("pos", "name", "grid", "time", "gap")
     if not all(key in found for key in required):
         return None
 
-    centers = sorted((x, key) for key, x in found.items())
-    bounds: dict[str, tuple[int, int]] = {}
-    for i, (center, key) in enumerate(centers):
-        left = 0 if i == 0 else int((centers[i - 1][0] + center) / 2)
-        right = w if i == len(centers) - 1 else int((center + centers[i + 1][0]) / 2)
-        bounds[key] = (max(0, left), min(w, right))
+    # Header labels are anchors. Row text is offset slightly from the labels:
+    # driver names start to the right of "Name", team text starts just left of
+    # "Team", etc. Derive those offsets from neighboring header spacing.
+    def span(key: str, previous: str, next_key: str, left_ratio: float, right_ratio: float) -> tuple[int, int]:
+        x = found[key]
+        prev_x = found[previous]
+        next_x = found[next_key]
+        left = x - left_ratio * (x - prev_x) if previous else x + left_ratio * (next_x - x)
+        right = next_x - right_ratio * (next_x - x)
+        return max(0, int(left)), min(w, int(right))
 
-    # The driver number is between Pos and Name. Keep it separate from the name crop.
-    if "pos" in found and "name" in found:
-        pos_x, name_x = sorted((found["pos"], found["name"]))
-        split = int((pos_x + name_x) / 2)
-        bounds["driver_number"] = (max(0, int(pos_x - (name_x - pos_x) * 0.35)), split)
-        bounds["name"] = (split, bounds["name"][1])
+    if "team" in found:
+        bounds["name"] = (
+            max(0, int(found["name"] + 0.17 * (found["team"] - found["name"]))),
+            min(w, int(found["team"] - 0.10 * (found["grid"] - found["team"]))),
+        )
+        bounds["team"] = (
+            max(0, int(found["team"] - 0.10 * (found["grid"] - found["team"]))),
+            min(w, int(found["grid"] - 0.10 * (found["grid"] - found["time"]))),
+        )
+    else:
+        # If Team is not OCR'd, keep Name wide enough for full surnames and
+        # derive Team from the Name→Grid span.
+        bounds["name"] = (
+            max(0, int(found["name"] + 0.10 * (found["grid"] - found["name"]))),
+            min(w, int(found["name"] + 0.45 * (found["grid"] - found["name"]))),
+        )
+
+    bounds["grid"] = (
+        max(0, int(found["grid"] - 0.15 * (found["time"] - found["grid"]))),
+        min(w, int(found["time"] - 0.20 * (found["time"] - found["grid"]))),
+    )
+    bounds["time"] = (
+        max(0, int(found["time"] - 0.25 * (found["gap"] - found["time"]))),
+        min(w, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
+    )
+    if "stops" in found:
+        bounds["gap"] = (
+            max(0, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
+            min(w, int(found["stops"] - 0.10 * (found["stops"] - found["gap"]))),
+        )
+        bounds["stops"] = (
+            max(0, int(found["stops"] - 0.10 * (found["stops"] - found["gap"]))),
+            w,
+        )
+    else:
+        bounds["gap"] = (
+            max(0, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
+            w,
+        )
+
+    # Driver number sits between Pos and Name. It is auxiliary; the driver name
+    # crop deliberately starts after this area so the number cannot contaminate it.
+    bounds["driver_number"] = (
+        max(0, int(found["name"] - 0.55 * (found["name"] - found["pos"]))),
+        int(found["name"] - 0.05 * (found["name"] - found["pos"])),
+    )
 
     return bounds
 
