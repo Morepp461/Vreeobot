@@ -544,21 +544,30 @@ def parse_race_image(
             "tyres": tyres,
         })
 
-    circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
-        image, known_drivers, boundaries[0] if boundaries else None
-    )
+    if session_type == "RACE":
+        circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
+            image, known_drivers, boundaries[0] if boundaries else None
+        )
+    else:
+        circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = "", "", "", "", "", ""
+
+    if session_type == "QUALIFICATION":
+        for row in rows:
+            if row.get("pos", "").isdigit() and not row.get("grid"):
+                row["grid"] = row["pos"]
 
     warnings: list[str] = []
     if not rows:
-        warnings.append("Tidak ada baris hasil race yang berhasil dibaca.")
-    if not circuit:
-        warnings.append("Nama race/circuit tidak terbaca.")
-    if not fast_driver or not fast_time:
-        warnings.append("Fastest Lap tidak terbaca lengkap.")
-    if not pole_driver or not pole_time:
-        warnings.append("Pole tidak terbaca lengkap.")
-    if not dotd:
-        warnings.append("Driver of the Day tidak terbaca.")
+        warnings.append("Tidak ada baris hasil yang berhasil dibaca dari gambar.")
+    if session_type == "RACE":
+        if not circuit:
+            warnings.append("Nama race/circuit tidak terbaca.")
+        if not fast_driver or not fast_time:
+            warnings.append("Fastest Lap tidak terbaca lengkap.")
+        if not pole_driver or not pole_time:
+            warnings.append("Pole tidak terbaca lengkap.")
+        if not dotd:
+            warnings.append("Driver of the Day tidak terbaca.")
     warnings.extend(row_warnings)
 
     drivers = [row["driver"] for row in rows if row["driver"]]
