@@ -174,15 +174,18 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         await asyncio.to_thread(upsert_paddock_config, str(interaction.guild_id), news_channel_id=str(channel.id))
         await interaction.followup.send(f"Vree Paddock: {channel.mention} ✅", ephemeral=True)
 
-    @app_commands.command(name="set-team-social", description="Admin: hubungkan channel Vreeo Pedia dengan team.")
+    @app_commands.command(name="set-team-social", description="Admin: hubungkan post Forum Vreeo Pedia dengan team.")
     @app_commands.checks.has_permissions(administrator=True)
     async def set_team_social(
         self,
         interaction: discord.Interaction,
         team: str,
-        channel: discord.TextChannel,
+        post: discord.Thread,
     ):
         await interaction.response.defer(ephemeral=True)
+        if not isinstance(post.parent, discord.ForumChannel):
+            await interaction.followup.send("Post Vreeo Pedia harus berasal dari Forum Channel.", ephemeral=True)
+            return
         targets = await asyncio.to_thread(sheets.get_admin_development_targets)
         team_map = {x.casefold(): x for x in targets["teams"]}
         canonical = team_map.get(team.strip().casefold())
@@ -193,10 +196,10 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             upsert_social_channel,
             str(interaction.guild_id),
             canonical,
-            str(channel.id),
+            str(post.id),
         )
         await interaction.followup.send(
-            f"Vreeo Pedia **{canonical}** → {channel.mention} ✅",
+            f"Vreeo Pedia **{canonical}** → {post.mention} ✅",
             ephemeral=True,
         )
 
@@ -209,7 +212,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         social = await asyncio.to_thread(get_social_channels, guild_id)
         fia = f"<#{cfg['fia_channel_id']}>" if cfg["fia_channel_id"] else "belum di-set"
         news = f"<#{cfg['news_channel_id']}>" if cfg["news_channel_id"] else "belum di-set"
-        socials = "\n".join(f"• {x['team']}: <#{x['channel_id']}>" for x in social) or "belum ada"
+        socials = "\n".join(f"• {x['team']}: <#{x['channel_id']}> (post)" for x in social) or "belum ada"
         await interaction.followup.send(
             f"**Vree Paddock Configuration**\nFIA: {fia}\nNews: {news}\n**Vreeo Pedia:**\n{socials}",
             ephemeral=True,
