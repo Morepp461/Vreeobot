@@ -315,7 +315,6 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             self.import_view.division = raw_value
 
         self.import_view.warning_select.refresh()
-        self.import_view.warning_select.refresh()
         if self.import_view.message:
             await self.import_view.message.edit(
                 embed=_preview_embed(
@@ -382,8 +381,6 @@ class RaceImportView(discord.ui.View):
         division: str,
     ):
         super().__init__(timeout=180)
-        self.warning_select = ParserWarningSelect(self)
-        self.add_item(self.warning_select)
         self.owner_id = owner_id
         self.guild_id = guild_id
         self.source_filename = source_filename
@@ -395,6 +392,8 @@ class RaceImportView(discord.ui.View):
         self.message: discord.Message | discord.InteractionMessage | None = None
         self.completed = False
         self.initial_warning_count = max(1, len(_warning_items(self)))
+        self.warning_select = ParserWarningSelect(self)
+        self.add_item(self.warning_select)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
