@@ -107,7 +107,7 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
     im = _glow(im, (1050, -170, 1750, 540), PURPLE, 115, 25)
     d = ImageDraw.Draw(im, "RGBA")
 
-    sharp(d, (78, 44), "VREE PADDOCK", F_TITLE, WHITE)
+    sharp(d, (78, 44), "VREEO PADDOCK", F_TITLE, WHITE)
     sharp(d, (1200, 58), "MEJA BERITA", F_HEAD, TEAL)
     d.line((78, 128, 1522, 128), fill=TEAL, width=3)
 
@@ -150,5 +150,5 @@ def render_paddock_news(title, body, source_type, team="", image_bytes=None):
     else:
         source_label = "POSTINGAN TIM / VREEO PEDIA"
     sharp(d, (1062, 785), source_label, F_BODY_B, TEAL)
-    sharp(d, (1062, 820), "VREE PADDOCK", F_TINY, MUTED)
+    sharp(d, (1062, 820), "VREEO PADDOCK", F_TINY, MUTED)
     return save(im, optimize=False)
