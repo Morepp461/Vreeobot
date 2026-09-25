@@ -590,10 +590,16 @@ def season_records_after_race(results: list[dict[str, Any]], races: list[dict[st
     before_rank = championship_standings(before, before_races, season)
     current_rank = championship_standings(current, ordered[:target_idx + 1], season)
     before_driver = {x["name"].casefold(): x for x in before_rank["drivers"]}
+    latest_names = {
+        str(r.get("driver", "")).strip().casefold()
+        for r in results
+        if r.get("race_id") == race_id and r.get("driver")
+    }
     events = []
     for item in current_rank["drivers"]:
+        if item["name"].casefold() not in latest_names:
+            continue
         prev = before_driver.get(item["name"].casefold(), {})
-        if item["points"] > prev.get("points", 0) and item["points"] > 0:
             # Only emit a record/milestone if the latest race crosses a concrete threshold.
             current_stats = enrich_driver_stats(driver_stats(current, item["name"]), ordered[:target_idx + 1])
             previous_stats = enrich_driver_stats(driver_stats(before, item["name"]), before_races)
