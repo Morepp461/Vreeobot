@@ -42,24 +42,24 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             for a in message.attachments
         )
         if source_type == "FIA":
-            title = "FIA ISSUES A NEW PADDOCK UPDATE"
-            body = content or "The FIA has published a new official announcement for the championship."
+            title = "FIA RILIS PENGUMUMAN BARU"
+            body = content or "FIA baru saja merilis pengumuman resmi terkait jalannya kejuaraan."
             if has_image:
-                body += " The announcement is accompanied by official visual material."
+                body += " Pengumuman ini juga dilengkapi materi visual dari FIA."
             return title, body
 
         display_team = team or message.author.display_name
         if content:
-            title = f"{display_team.upper()} SHARES A NEW PADDOCK UPDATE"
-            body = content
+            title = f"UPDATE BARU DARI {display_team.upper()}"
+            body = f"{display_team} membagikan update baru di Vreeo Pedia.\n\n{content}"
         else:
-            title = f"{display_team.upper()} TEASES A NEW DEVELOPMENT"
+            title = f"TEASER BARU DARI {display_team.upper()}"
             body = (
-                f"{display_team} has published a new visual through its official Vreeo Pedia channel. "
-                "The team has not yet disclosed the full details of the announcement."
+                f"{display_team} baru saja mengunggah materi baru di Vreeo Pedia. "
+                "Detail lengkapnya belum dijelaskan di postingan tersebut."
             )
         if has_image:
-            body += " The post includes official visual material released through Vreeo Pedia."
+            body += " Postingan ini menyertakan materi visual dari tim."
         return title, body
 
     @commands.Cog.listener()
