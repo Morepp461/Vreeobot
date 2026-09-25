@@ -663,6 +663,72 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
             }
     return None
 
+def get_race_roster(division: str) -> dict[str, list[str]]:
+    """Return driver/team roster for Race OCR, respecting the Development sheet layout.
+
+    The Development workbook is organized in team blocks: a team sheet followed
+    by two Premio driver sheets and two Zwei driver sheets. Sheet names are matched
+    to active member names, so Race OCR does not need a hardcoded driver table.
+    If the workbook cannot be read or the layout cannot be resolved, Members is
+    used as a safe fallback.
+    """
+    division_key = str(division or "").strip().casefold()
+    members = get_all_members()
+    active = [m for m in members if m.get("status", "").strip().casefold() in {"", "active"}]
+    driver_members = [
+        m for m in active
+        if "driver" in m.get("category", "").casefold() or "driver" in m.get("role", "").casefold()
+    ]
+    team_names = sorted(
+        {m["team"].strip() for m in active if m.get("team", "").strip()},
+        key=str.casefold,
+    )
+    all_driver_names = sorted(
+        {m["name"].strip() for m in driver_members if m.get("name", "").strip()},
+        key=str.casefold,
+    )
+
+    try:
+        workbook = get_development_spreadsheet()
+        worksheets = workbook.worksheets()
+        title_map = {ws.title.strip().casefold(): ws.title.strip() for ws in worksheets}
+        driver_by_key = {m["name"].strip().casefold(): m for m in driver_members if m.get("name", "").strip()}
+        premio_drivers: set[str] = set()
+        zwei_drivers: set[str] = set()
+        division_teams: set[str] = set()
+
+        for index, ws in enumerate(worksheets):
+            team = next((name for name in team_names if name.casefold() == ws.title.strip().casefold()), None)
+            if not team:
+                continue
+            following = worksheets[index + 1:index + 5]
+            for offset, driver_ws in enumerate(following):
+                member = driver_by_key.get(driver_ws.title.strip().casefold())
+                if not member:
+                    continue
+                if offset < 2:
+                    premio_drivers.add(member["name"])
+                    if division_key == "premio":
+                        division_teams.add(member.get("team", "").strip())
+                else:
+                    zwei_drivers.add(member["name"])
+                    if division_key == "zwei":
+                        division_teams.add(member.get("team", "").strip())
+
+        selected_drivers = premio_drivers if division_key == "premio" else zwei_drivers if division_key == "zwei" else set(all_driver_names)
+        selected_teams = division_teams if division_key in {"premio", "zwei"} else set(team_names)
+
+        if selected_drivers:
+            return {
+                "drivers": sorted(selected_drivers, key=str.casefold),
+                "teams": sorted(selected_teams or set(team_names), key=str.casefold),
+            }
+    except Exception:
+        pass
+
+    return {"drivers": all_driver_names, "teams": team_names}
+
+
 def get_all_members() -> list[dict]:
     ws = get_members_sheet()
     result = []
