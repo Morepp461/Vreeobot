@@ -400,7 +400,7 @@ class TechnicalScout(commands.GroupCog, name="spy"):
                 or category in {"team owner"}
             )
 
-        if not is_admin and state["next_available"]:
+        if not is_admin and not is_team_owner and state["next_available"]:
             try:
                 next_available = datetime.fromisoformat(state["next_available"])
             except ValueError:
