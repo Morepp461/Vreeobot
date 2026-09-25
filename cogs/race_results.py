@@ -187,21 +187,21 @@ class RaceResults(commands.GroupCog, name="race-result"):
                 known_drivers,
                 known_teams,
             )
+        except Exception as exc:
+            print(f"Race parser error: {exc}")
+            await interaction.followup.send(
+                "❌ Screenshot tidak bisa diproses. Pastikan formatnya sama dengan "
+                "hasil race yang dipakai Vreeobot.",
+                ephemeral=True,
+            )
+            return
+
         if any(warning.startswith("BLOCKING:") for warning in parsed.warnings):
             blocking = [warning.removeprefix("BLOCKING:").strip() for warning in parsed.warnings if warning.startswith("BLOCKING:")]
             await interaction.followup.send(
                 "❌ Import dihentikan supaya data tidak rusak.\n"
                 + "\n".join(f"• {warning}" for warning in blocking)
                 + "\n\nNama driver adalah kunci data, jadi screenshot harus menghasilkan nama yang 100% cocok dengan roster.",
-                ephemeral=True,
-            )
-            return
-
-        except Exception as exc:
-            print(f"Race parser error: {exc}")
-            await interaction.followup.send(
-                "❌ Screenshot tidak bisa diproses. Pastikan formatnya sama dengan "
-                "hasil race yang dipakai Vreeobot.",
                 ephemeral=True,
             )
             return
