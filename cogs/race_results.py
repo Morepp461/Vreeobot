@@ -263,22 +263,26 @@ class RaceResults(commands.GroupCog, name="race-result"):
 
         try:
             image_bytes = await screenshot.read()
+            roster_error = ""
             try:
                 roster = await asyncio.to_thread(sheets.get_all_members)
-            except Exception:
+            except Exception as exc:
                 roster = []
+                roster_error = str(exc)
+                print(f"Race roster lookup error: {exc}")
 
+            # Do not turn a temporary roster/API failure into a screen full of
+            # "unreadable" fields. Keep the OCR text visible so the admin can
+            # still correct driver names from the preview.
             known_drivers = [
                 member["name"]
                 for member in roster
-                if (
-                    member.get("name")
-                    and (
-                        "driver" in member.get("category", "").strip().casefold()
-                        or "driver" in member.get("role", "").strip().casefold()
-                    )
-                    and member.get("status", "").strip().casefold() in {"", "active"}
+                if member.get("name", "").strip()
+                and (
+                    "driver" in member.get("category", "").strip().casefold()
+                    or "driver" in member.get("role", "").strip().casefold()
                 )
+                and member.get("status", "").strip().casefold() in {"", "active"}
             ]
             known_teams = [
                 member["team"]
@@ -289,8 +293,8 @@ class RaceResults(commands.GroupCog, name="race-result"):
             parsed = await asyncio.to_thread(
                 parse_race_image,
                 image_bytes,
-                known_drivers,
-                known_teams,
+                known_drivers or None,
+                known_teams or None,
             )
         except Exception as exc:
             print(f"Race parser error: {exc}")
