@@ -503,7 +503,7 @@ class RaceImportView(discord.ui.View):
             return
 
         try:
-            await publish_race_news(self.bot, self.guild_id, race_id)
+            await publish_race_news(interaction.client, self.guild_id, race_id)
         except Exception as exc:
             print(f"Race news publish error: {exc}")
 
