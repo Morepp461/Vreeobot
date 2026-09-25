@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import Any
 
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
+from championship_data import get_scoring, race_points
 
 
 def _num(value: Any) -> float | None:
@@ -270,3 +271,110 @@ def milestone_stats(stats: dict[str, Any]) -> list[str]:
             if value >= threshold:
                 milestones.append(f"{threshold} {label}")
     return milestones
+
+
+def championship_standings(results: list[dict[str, Any]], races: list[dict[str, Any]], season: int | str) -> dict[str, list[dict[str, Any]]]:
+    scoring = get_scoring(season)
+    race_map = {str(r["race_id"]): r for r in races}
+    drivers: dict[str, dict[str, Any]] = {}
+    teams: dict[str, dict[str, Any]] = {}
+
+    for row in results:
+        driver = str(row.get("driver", "")).strip()
+        team = str(row.get("team", "")).strip()
+        if not driver:
+            continue
+        race = race_map.get(str(row.get("race_id", "")), row)
+        pts = race_points(row, race, scoring)
+        d = drivers.setdefault(driver.casefold(), {
+            "name": driver, "points": 0, "wins": 0, "podiums": 0,
+            "finishes": {}, "starts": 0,
+        })
+        d["points"] += pts
+        pos = _int(row.get("pos"))
+        if pos is not None and pos > 0:
+            d["starts"] += 1
+            d["finishes"][pos] = d["finishes"].get(pos, 0) + 1
+            d["wins"] += pos == 1
+            d["podiums"] += pos <= 3
+
+        if team:
+            t = teams.setdefault(team.casefold(), {
+                "name": team, "points": 0, "wins": 0, "podiums": 0,
+                "finishes": {}, "starts": 0,
+            })
+            t["points"] += pts
+            if pos is not None and pos > 0:
+                t["starts"] += 1
+                t["finishes"][pos] = t["finishes"].get(pos, 0) + 1
+                t["wins"] += pos == 1
+                t["podiums"] += pos <= 3
+
+    def sort_key(item: dict[str, Any]):
+        # F1-style tie-break support: points first, then race wins,
+        # then second places, third places, etc. through recorded positions.
+        finish_key = tuple(-item["finishes"].get(pos, 0) for pos in range(1, 51))
+        return (-item["points"], finish_key, -item["starts"], item["name"].casefold())
+
+    driver_list = sorted(drivers.values(), key=sort_key)
+    team_list = sorted(teams.values(), key=sort_key)
+    return {"drivers": driver_list, "teams": team_list, "scoring": scoring}
+
+
+def period_rows(results: list[dict[str, Any]], races: list[dict[str, Any]], season: int | str, period_size: int = 5):
+    ordered = sorted(races, key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))))
+    periods = []
+    for start in range(0, len(ordered), period_size):
+        chunk = ordered[start:start + period_size]
+        ids = {r["race_id"] for r in chunk}
+        chunk_results = [r for r in results if r.get("race_id") in ids]
+        points = championship_standings(chunk_results, chunk, season)
+        periods.append({
+            "number": start // period_size + 1,
+            "races": chunk,
+            "drivers": points["drivers"],
+            "teams": points["teams"],
+        })
+    return periods
+
+
+def season_records_after_race(results: list[dict[str, Any]], races: list[dict[str, Any]], race_id: str) -> list[dict[str, Any]]:
+    ordered = sorted(races, key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))))
+    target_idx = next((i for i, r in enumerate(ordered) if r.get("race_id") == race_id), -1)
+    if target_idx < 0:
+        return []
+    before_races = ordered[:target_idx]
+    before_ids = {r["race_id"] for r in before_races}
+    before = [r for r in results if r.get("race_id") in before_ids]
+    current_ids = {r["race_id"] for r in ordered[:target_idx + 1]}
+    current = [r for r in results if r.get("race_id") in current_ids]
+    season = 1
+    try:
+        import sheets as _sheets
+        season = _sheets.get_development_config().get("season", 1)
+    except Exception:
+        pass
+    before_rank = championship_standings(before, before_races, season)
+    current_rank = championship_standings(current, ordered[:target_idx + 1], season)
+    before_driver = {x["name"].casefold(): x for x in before_rank["drivers"]}
+    events = []
+    for item in current_rank["drivers"]:
+        prev = before_driver.get(item["name"].casefold(), {})
+        if item["points"] > prev.get("points", 0) and item["points"] > 0:
+            # Only emit a record/milestone if the latest race crosses a concrete threshold.
+            for field, label, thresholds in (
+                ("wins", "wins", (1, 5, 10, 25, 50)),
+                ("podiums", "podiums", (1, 5, 10, 25, 50)),
+                ("starts", "starts", (1, 5, 10, 25, 50)),
+            ):
+                old = int(prev.get(field, 0))
+                new = int(item.get(field, 0))
+                crossed = [t for t in thresholds if old < t <= new]
+                for threshold in crossed:
+                    events.append({
+                        "type": "milestone",
+                        "name": item["name"],
+                        "label": f"{threshold} {label}",
+                        "value": new,
+                    })
+    return events
