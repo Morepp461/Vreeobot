@@ -213,7 +213,7 @@ class RaceAnalytics(commands.Cog):
             )
         await interaction.followup.send(embed=embed)
 
-    @group.command(name="ranking", description="Driver/Team Power Ranking berbasis performa race.")
+    @group.command(name="ranking", description="Driver/Team Performance Ranking berbasis data race.")
     async def ranking(self, interaction: discord.Interaction):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
@@ -231,8 +231,8 @@ class RaceAnalytics(commands.Cog):
             for i, s in enumerate(teams, 1)
         ]
         embed = discord.Embed(
-            title="📊 Race Performance Power Ranking",
-            description="Ranking ini dihitung ulang dari Race Result; bukan championship points.",
+            title="📊 Race Performance Ranking",
+            description="Urutan transparan dari Race Result: avg finish, wins, podiums, grid gain, fastest lap, dan DOTD. Ini bukan championship points.",
             color=discord.Color.gold(),
         )
         embed.add_field(name="Drivers", value=_field_lines(d_lines), inline=True)
