@@ -272,6 +272,7 @@ class _ScoutTeamView(discord.ui.View):
                 driver_name,
                 report,
                 0,
+                "DRIVER SCOUT • MAX 5X/HARI" if not self.is_admin else "ADMIN • NO LIMIT",
             )
             await interaction.response.send_message(
                 content=f"🛰️ **Technical Scout — Driver / {driver_name}**",
