@@ -13,6 +13,7 @@ from race_analytics_data import (
     driver_stats,
     enrich_driver_stats,
     find_driver,
+    filter_race_division,
     find_team,
     get_all_races,
     get_all_results,
@@ -117,18 +118,25 @@ class RaceAnalytics(commands.Cog):
         await interaction.followup.send(embed=embed)
 
     @group.command(name="team", description="Team Profile/Form/Achievement Card.")
-    @app_commands.describe(team="Nama team persis seperti di Race Result.")
-    async def team(self, interaction: discord.Interaction, team: str):
+    @app_commands.describe(team="Nama team persis seperti di Race Result.", division="Divisi team yang dianalisis.")
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Semua Divisi", value="ALL"),
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def team(self, interaction: discord.Interaction, team: str, division: app_commands.Choice[str] | None = None):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
+        races, results = filter_race_division(races, results, division.value if division else None)
         canonical = find_team(results, team)
         if not canonical:
             await interaction.followup.send("❌ Team belum punya Race Result.", ephemeral=True)
             return
         stats = team_stats(results, canonical)
+        division_label = division.value if division and division.value != "ALL" else "Semua Divisi"
         embed = discord.Embed(
             title=f"🏁 Team Profile Card • {canonical}",
-            description="Race Result derived team profile.",
+            description=f"Race Result derived team profile • {division_label}.",
             color=discord.Color.dark_teal(),
         )
         embed.add_field(
@@ -266,10 +274,16 @@ class RaceAnalytics(commands.Cog):
         await interaction.followup.send(embed=embed)
 
     @group.command(name="compare-team", description="Team Comparison + Team vs Team Tracker.")
-    @app_commands.describe(team_a="Team pertama.", team_b="Team kedua.")
-    async def compare_team(self, interaction: discord.Interaction, team_a: str, team_b: str):
+    @app_commands.describe(team_a="Team pertama.", team_b="Team kedua.", division="Divisi team yang dianalisis.")
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Semua Divisi", value="ALL"),
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def compare_team(self, interaction: discord.Interaction, team_a: str, team_b: str, division: app_commands.Choice[str] | None = None):
         await interaction.response.defer()
-        _, results = await self._load(str(interaction.guild_id))
+        races, results = await self._load(str(interaction.guild_id))
+        _, results = filter_race_division(races, results, division.value if division else None)
         a = find_team(results, team_a)
         b = find_team(results, team_b)
         if not a or not b or a.casefold() == b.casefold():
@@ -290,9 +304,16 @@ class RaceAnalytics(commands.Cog):
         await interaction.followup.send(embed=embed)
 
     @group.command(name="ranking", description="Driver/Team Performance Ranking berbasis data race.")
-    async def ranking(self, interaction: discord.Interaction):
+    @app_commands.describe(division="Divisi ranking yang dianalisis.")
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Semua Divisi", value="ALL"),
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def ranking(self, interaction: discord.Interaction, division: app_commands.Choice[str] | None = None):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
+        races, results = filter_race_division(races, results, division.value if division else None)
         if not results:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
@@ -510,9 +531,16 @@ class RaceAnalytics(commands.Cog):
             await interaction.followup.send(embed=embed)
 
     @group.command(name="standings", description="Race Performance Standings tanpa mengarang championship points.")
-    async def standings(self, interaction: discord.Interaction):
+    @app_commands.describe(division="Divisi standings yang dianalisis.")
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Semua Divisi", value="ALL"),
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def standings(self, interaction: discord.Interaction, division: app_commands.Choice[str] | None = None):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
+        races, results = filter_race_division(races, results, division.value if division else None)
         ranked = rank_drivers(results, races)
         if not ranked:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
@@ -542,9 +570,16 @@ class RaceAnalytics(commands.Cog):
             await interaction.followup.send(embed=embed)
 
     @group.command(name="championship", description="Klasemen Championship Driver dan Team berbasis points season.")
-    async def championship(self, interaction: discord.Interaction):
+    @app_commands.describe(division="Divisi championship yang dianalisis.")
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Semua Divisi", value="ALL"),
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def championship(self, interaction: discord.Interaction, division: app_commands.Choice[str] | None = None):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
+        races, results = filter_race_division(races, results, division.value if division else None)
         if not results:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
@@ -552,8 +587,9 @@ class RaceAnalytics(commands.Cog):
         standings = await asyncio.to_thread(championship_standings, results, races, season)
         drivers = standings["drivers"]
         teams = standings["teams"]
+        division_label = division.value if division and division.value != "ALL" else "Semua Divisi"
         embed = discord.Embed(
-            title=f"🏆 Championship Standings • Season {season}",
+            title=f"🏆 Championship Standings • Season {season} • {division_label}",
             description="Points dihitung dari Race Result menggunakan konfigurasi SeasonScoring.",
             color=discord.Color.gold(),
         )
