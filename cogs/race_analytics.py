@@ -17,6 +17,7 @@ from race_analytics_data import (
     find_team,
     get_all_races,
     get_all_results,
+    get_analytics_snapshot,
     head_to_head,
     rivalry_profile,
     latest_week_rows,
@@ -59,9 +60,7 @@ class RaceAnalytics(commands.Cog):
     )
 
     async def _load(self, guild_id: str):
-        return await asyncio.to_thread(
-            lambda: (get_all_races(guild_id), get_all_results(guild_id))
-        )
+        return await asyncio.to_thread(get_analytics_snapshot, guild_id)
 
     @group.command(name="driver", description="Driver Career/Profile/Form/Achievement Card.")
     @app_commands.describe(driver="Nama driver persis seperti di Race Result.")

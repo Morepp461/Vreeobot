@@ -10,6 +10,7 @@ from paddock_data import get_paddock_config, get_article_count_today, get_daily_
 from race_analytics_data import (
     get_all_races,
     get_all_results,
+    get_analytics_snapshot,
     head_to_head,
     race_record_events,
     season_records_after_race,
@@ -62,6 +63,13 @@ def delete_race_news(guild_id, race_id):
             ws.delete_rows(idx + 1)
 
 
+def _int(value):
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
 def _rows(results, race_id):
     rows = [row for row in results if row["race_id"] == race_id]
     return sorted(rows, key=lambda row: int(row["pos"]) if str(row.get("pos")).isdigit() else 9999)
@@ -71,114 +79,107 @@ def _session_rows(session_id):
     return sorted(rows, key=lambda row: int(row["pos"]) if str(row.get("pos")).isdigit() else 9999)
 
 
+def _gap_seconds(value: str) -> float | None:
+    raw = str(value or "").strip().replace(",", ".")
+    if not raw or raw in {"-:--.---", "+-:--.---", "+0.000"}:
+        return None
+    raw = raw.lstrip("+")
+    try:
+        if ":" in raw:
+            parts = raw.split(":")
+            return float(parts[0]) * 60 + float(parts[1])
+        return float(raw)
+    except ValueError:
+        return None
+
+
 def _session_article(session, rows):
     session_type = str(session.get("session_type", "")).upper()
     label = "Qualifying" if session_type == "QUALIFICATION" else "Sprint"
     winner = next((row for row in rows if str(row.get("pos")) == "1"), None)
-    podium = [row for row in rows if str(row.get("pos")).isdigit() and int(row["pos"]) <= 3]
+    second = next((row for row in rows if str(row.get("pos")) == "2"), None)
+    third = next((row for row in rows if str(row.get("pos")) == "3"), None)
     winner_name = winner.get("driver", "—") if winner else "—"
-    podium_text = " • ".join(f"P{row['pos']} {row.get('driver', '—')}" for row in podium)
+    podium = [x.get("driver", "—") for x in (winner, second, third) if x]
     division = session.get("division") or "—"
-    return _article(
-        f"{label}: {winner_name} Kuasai {session.get('circuit') or 'Race Weekend'}",
-        f"Hasil {label.lower()} R{session.get('round', '?')} divisi {division} tercatat otomatis dari input VreeoBot.",
-        [
-            f"Tiga besar: {podium_text or 'belum lengkap'}.",
-            f"Grid/result yang tersimpan berisi {len(rows)} driver.",
-        ],
-        [
-            f"P1: {winner_name}",
-            f"Podium: {podium_text or '—'}",
+    round_no = session.get("round", "?")
+    circuit = session.get("circuit") or "Race Weekend"
+
+    if label == "Qualifying":
+        gap = _gap_seconds(second.get("gap", "")) if second else None
+        if gap is not None:
+            headline = f"{winner_name} Meraih Pole — Selisih {gap:.3f} Detik"
+            lead = f"{winner_name} mengunci P1 di {circuit}; P2 tertinggal {gap:.3f} detik pada Qualifying R{round_no}."
+        else:
+            headline = f"{winner_name} Kunci Pole di {circuit}"
+            lead = f"{winner_name} memimpin hasil Qualifying R{round_no} di {circuit}."
+        body = [
+            f"P1 **{winner_name}**, disusul {second.get('driver', '—') if second else '—'} dan {third.get('driver', '—') if third else '—'}.",
+            f"Pole time: **{winner.get('time', '—') if winner else '—'}**.",
+            "Pole ini menjadi basis bonus 2 poin Championship sesuai aturan scoring.",
+        ]
+        facts = [
+            f"Pole: {winner_name}",
+            f"Pole time: {winner.get('time', '—') if winner else '—'}",
+            f"P2: {second.get('driver', '—') if second else '—'}",
+            f"Gap P1-P2: {second.get('gap', '—') if second else '—'}",
             f"Divisi: {division}",
-            f"Session: {label}",
-        ],
-        f"{label.upper()} REPORT",
-    )
+        ]
+    else:
+        grid = _int(winner.get("grid")) if winner else None
+        finish = _int(winner.get("pos")) if winner else None
+        gain = grid - finish if grid is not None and finish is not None else 0
+        fastest = session.get("fastest_lap_driver") or "—"
+        if gain >= 3:
+            headline = f"{winner_name} Membalikkan Keadaan: +{gain} Posisi di Sprint"
+            lead = f"{winner_name} menang di Sprint R{round_no} setelah start dari grid P{grid} dan finis P1."
+        elif winner_name and winner_name == fastest:
+            headline = f"{winner_name} Lengkap: Menang dan Fastest Lap"
+            lead = f"{winner_name} memimpin Sprint R{round_no} sekaligus tercatat sebagai pemilik fastest lap."
+        else:
+            headline = f"{winner_name} Menang di Sprint {circuit}"
+            lead = f"{winner_name} memimpin Sprint R{round_no} di {circuit}, dengan {len(rows)} hasil masuk ledger."
+        body = [
+            f"Podium Sprint: **P1 {winner_name} • P2 {second.get('driver', '—') if second else '—'} • P3 {third.get('driver', '—') if third else '—'}**.",
+            f"Start P{grid if grid is not None else '—'} → finish P1 untuk {winner_name}.",
+            f"Fastest lap: **{fastest}**" + (f" ({session.get('fastest_lap_time')})." if session.get("fastest_lap_time") else "."),
+        ]
+        facts = [
+            f"Pemenang: {winner_name}",
+            f"Grid → Finish: P{grid if grid is not None else '—'} → P1",
+            f"Podium: {' • '.join(podium) or '—'}",
+            f"Fastest lap: {fastest}",
+            f"Divisi: {division}",
+        ]
+
+    return _article(headline, lead, body, facts, f"{label.upper()} REPORT")
 
 
 def _session_highlight(session, rows):
-    session_type = str(session.get("session_type", "")).upper()
-    if session_type != "SPRINT":
+    if str(session.get("session_type", "")).upper() != "SPRINT":
         return None
     gains = []
     for row in rows:
-        try:
-            grid = int(row.get("grid", ""))
-            pos = int(row.get("pos", ""))
-        except (TypeError, ValueError):
-            continue
-        if grid > pos:
+        grid, pos = _int(row.get("grid")), _int(row.get("pos"))
+        if grid is not None and pos is not None and grid > pos:
             gains.append((grid - pos, row.get("driver", "—"), grid, pos))
     if not gains:
         return None
-    gains.sort(reverse=True)
+    gains.sort(key=lambda item: (-item[0], item[1].casefold()))
     gain, driver, grid, pos = gains[0]
     if gain < 3:
         return None
     return _article(
-        f"Comeback Sprint: {driver} Naik {gain} Posisi",
-        f"{driver} mencatat perpindahan posisi terbesar pada sprint R{session.get('round', '?')}.",
+        f"{driver} Jadi Pencuri Spotlight: +{gain} Posisi",
+        f"{driver} membuat pergerakan terbesar di Sprint, dari P{grid} ke P{pos}.",
         [
-            f"Driver tersebut finis P{pos} setelah start dari grid P{grid}.",
-            "Sorotan ini hanya dibuat dari selisih Grid dan Pos yang terbaca di hasil sprint.",
+            f"Perubahan posisi bersih: **+{gain}**.",
+            "Sorotan ini dihitung langsung dari kolom Grid dan Pos pada hasil Sprint.",
+            "Tidak ada penilaian subjektif yang ditambahkan ke statistik.",
         ],
-        [
-            f"Driver: {driver}",
-            f"Grid: P{grid}",
-            f"Finish: P{pos}",
-            f"Gain: +{gain}",
-        ],
-        "SPRINT HIGHLIGHT",
+        [f"Driver: {driver}", f"Grid: P{grid}", f"Finish: P{pos}", f"Gain: +{gain}"],
+        "SPRINT SPOTLIGHT",
     )
-
-
-def build_session_news(guild_id, session_id):
-    sessions = get_sessions(guild_id)
-    session = next((item for item in sessions if item["session_id"] == session_id), None)
-    if not session:
-        return []
-    rows = _session_rows(session_id)
-    stories = [("session_result", _session_article(session, rows))]
-    highlight = _session_highlight(session, rows)
-    if highlight:
-        stories.append(("session_highlight", highlight))
-    return stories
-
-
-async def publish_session_news(bot, guild_id, session_id):
-    cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-    outputs = [item["channel_id"] for item in cfg["output_channels"]]
-    if not outputs:
-        return {"published": 0, "skipped": 0}
-
-    published = 0
-    skipped = 0
-    for story_type, article in await asyncio.to_thread(build_session_news, guild_id, session_id):
-        if await asyncio.to_thread(_published, guild_id, session_id, story_type):
-            skipped += 1
-            continue
-        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
-        if current_count >= await asyncio.to_thread(get_daily_article_limit):
-            break
-        embed = _embed(article)
-        sent = False
-        for channel_id in outputs:
-            channel = bot.get_channel(int(channel_id))
-            if channel is None:
-                continue
-            try:
-                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-                sent = True
-            except (discord.Forbidden, discord.HTTPException) as exc:
-                print(f"Session news output error in channel {channel_id}: {exc}")
-        if sent:
-            await asyncio.to_thread(_mark, guild_id, session_id, story_type)
-            published += 1
-    return {"published": published, "skipped": skipped}
-
-
-def delete_session_news(guild_id, session_id):
-    delete_race_news(guild_id, session_id)
 
 
 def _article(headline: str, lead: str, body: list[str], facts: list[str], category: str) -> dict:
@@ -195,72 +196,146 @@ def _race_article(race, rows):
     winner = next((row for row in rows if row.get("pos") == "1"), None)
     podium = [row for row in rows if str(row.get("pos")).isdigit() and int(row["pos"]) <= 3]
     winner_name = winner.get("driver", "—") if winner else "—"
-    podium_text = " • ".join(f"P{row['pos']} {row.get('driver', '—')}" for row in podium)
     circuit = race["circuit"]
-    round_label = f"Ronde {race['round']}"
-    return _article(
-        f"{winner_name} Menang di {circuit}",
-        f"{winner_name} menjadi pemenang pada {round_label} di {circuit}, berdasarkan hasil race yang tersimpan di Vreeobot.",
-        [
-            f"Tiga besar ditempati {podium_text or 'belum lengkap'}. Hasil tersebut menjadi klasifikasi utama yang tercatat untuk balapan ini.",
-            f"Pole position dicatat oleh {race.get('pole_driver') or 'belum tercatat'}"
-            + (f" dengan waktu {race.get('pole_time')}." if race.get("pole_time") else "."),
-            f"Fastest lap tercatat atas nama {race.get('fastest_lap_driver') or 'belum tercatat'}"
-            + (f" ({race.get('fastest_lap_time')})." if race.get("fastest_lap_time") else "."),
-        ],
-        [
-            f"Pemenang: {winner_name}",
-            f"Podium: {podium_text or 'belum tersedia'}",
-            f"Pole: {race.get('pole_driver') or '—'} — {race.get('pole_time') or '—'}",
-            f"Fastest lap: {race.get('fastest_lap_driver') or '—'} — {race.get('fastest_lap_time') or '—'}",
-            f"Driver of the Day: {race.get('driver_of_the_day') or '—'}",
-        ],
-        "RACE REPORT",
-    )
+    round_no = race.get("round", "?")
+    pole = race.get("pole_driver") or "—"
+    fastest = race.get("fastest_lap_driver") or "—"
+    dotd = race.get("driver_of_the_day") or "—"
+
+    gainers = []
+    for row in rows:
+        grid, pos = _int(row.get("grid")), _int(row.get("pos"))
+        if grid is not None and pos is not None:
+            gainers.append((grid - pos, row.get("driver", "—"), grid, pos))
+    biggest_gain = max(gainers, default=(0, "—", 0, 0))
+    losers = [item for item in gainers if item[0] < 0]
+    biggest_loss = min(losers, default=(0, "—", 0, 0))
+
+    close = []
+    for row in rows:
+        gap = _gap_seconds(row.get("gap", ""))
+        pos = _int(row.get("pos"))
+        if gap is not None and pos and pos > 1:
+            close.append((gap, row.get("driver", "—"), pos))
+    closest = min(close, default=None)
+
+    if winner_name == pole:
+        headline = f"{winner_name} Convert Pole Jadi Kemenangan di {circuit}"
+        lead = f"Pole berubah menjadi kemenangan untuk {winner_name} pada R{round_no}; start terdepan berhasil dikonversi menjadi P1."
+    elif biggest_gain[0] >= 5:
+        headline = f"{winner_name} Menang, {biggest_gain[1]} Mengamuk dari P{biggest_gain[2]}"
+        lead = f"{winner_name} mengambil kemenangan di {circuit}, sementara {biggest_gain[1]} mencatat gain terbesar: +{biggest_gain[0]} posisi."
+    elif closest and closest[0] <= 1.0:
+        headline = f"{winner_name} Menang dalam Finis Ketat di {circuit}"
+        lead = f"R{round_no} di {circuit} ditutup dengan margin {closest[0]:.3f} detik untuk {closest[1]} di P{closest[2]}."
+    elif fastest != winner_name:
+        headline = f"{winner_name} Menang, {fastest} Rebut Fastest Lap"
+        lead = f"{winner_name} membawa P1 di {circuit}, tetapi fastest lap jatuh kepada {fastest}."
+    else:
+        headline = f"{winner_name} Menang di {circuit}"
+        lead = f"{winner_name} keluar sebagai pemenang R{round_no} di {circuit}."
+
+    podium_text = " • ".join(f"P{row['pos']} {row.get('driver', '—')}" for row in podium)
+    body = [
+        f"Podium: **{podium_text or 'belum lengkap'}**.",
+        f"Pole: **{pole}** • Fastest Lap: **{fastest}** • DOTD: **{dotd}**.",
+    ]
+    if biggest_gain[0] > 0:
+        body.append(f"Pergerakan terbesar ke depan: **{biggest_gain[1]} +{biggest_gain[0]}** (P{biggest_gain[2]} → P{biggest_gain[3]}).")
+    if biggest_loss[0] < 0:
+        body.append(f"Penurunan posisi terbesar: **{biggest_loss[1]} {biggest_loss[0]}**.")
+    if closest and closest[0] <= 1.0:
+        body.append(f"Margin finis paling rapat yang terbaca: **{closest[0]:.3f} detik**.")
+
+    facts = [
+        f"Pemenang: {winner_name}",
+        f"Podium: {podium_text or '—'}",
+        f"Pole: {pole}",
+        f"Fastest lap: {fastest}",
+        f"DOTD: {dotd}",
+    ]
+    return _article(headline, lead, body, facts, "RACE REPORT")
+
 
 
 def build_race_news(guild_id, race_id):
-    races = get_all_races(guild_id)
-    results = get_all_results(guild_id)
+    races, results = get_analytics_snapshot(guild_id)
     race = next((item for item in races if item["race_id"] == race_id), None)
     if not race:
         return []
 
     rows = _rows(results, race_id)
-    stories = []
-    race_article = _race_article(race, rows)
-    stories.append(("race_result", race_article))
+    stories = [("race_result", _race_article(race, rows))]
+
+    # Build a small set of evidence-backed secondary angles so the Paddock
+    # does not publish the same generic race recap every round.
+    winner = next((row for row in rows if _int(row.get("pos")) == 1), None)
+    podium = [row for row in rows if _int(row.get("pos")) and _int(row.get("pos")) <= 3]
+    if winner:
+        winner_name = winner.get("driver", "—")
+        pole = race.get("pole_driver") or ""
+        grid = _int(winner.get("grid"))
+        if pole and winner_name.casefold() != pole.casefold() and grid is not None and grid > 1:
+            stories.append(("race_comeback", _article(
+                f"{winner_name}: Menang dari Grid P{grid}",
+                f"{winner_name} mengambil kemenangan setelah tidak start dari pole di {race['circuit']}.",
+                [
+                    f"Grid awal: **P{grid}** → finish **P1**.",
+                    f"Pole race dicatat oleh **{pole}**.",
+                    "Angle ini hanya diterbitkan ketika Grid dan Pole tersedia di data.",
+                ],
+                [f"Driver: {winner_name}", f"Start: P{grid}", "Finish: P1", f"Pole: {pole}"],
+                "RACE COMEBACK",
+            )))
+
+        team_counts = {}
+        for row in podium:
+            team = str(row.get("team", "")).strip()
+            if team:
+                team_counts.setdefault(team, 0)
+                team_counts[team] += 1
+        double_team = next((team for team, count in team_counts.items() if count >= 2), None)
+        if double_team:
+            names = [row.get("driver", "—") for row in podium if str(row.get("team", "")).strip().casefold() == double_team.casefold()]
+            stories.append(("team_double_podium", _article(
+                f"{double_team} Kuasai {len(names)} Slot Podium",
+                f"{double_team} menempatkan {len(names)} driver di tiga besar pada R{race['round']}.",
+                [
+                    f"Driver: **{' • '.join(names)}**.",
+                    f"Posisi podium yang diraih: **{', '.join('P'+str(row.get('pos')) for row in podium if str(row.get('team','')).casefold() == double_team.casefold())}**.",
+                ],
+                [f"Team: {double_team}", f"Podium slots: {len(names)}"],
+                "TEAM STORY",
+            )))
 
     record_events = race_record_events(results, races, race_id)
     milestone_events = season_records_after_race(results, races, race_id)
 
-    # Record and achievement are separate editorial events. Ordinary leaders
-    # are never promoted to a record/achievement story.
     if record_events:
-        facts = [f"{e['name']} — {e['label']}" for e in record_events]
-        body = [
-            "Data historis setelah balapan ini menunjukkan perubahan pada catatan tertinggi yang sebelumnya dimiliki di musim berjalan.",
-            "Peristiwa hanya dicantumkan ketika angka setelah race benar-benar melewati rekor sebelumnya dan melibatkan pembalap pada race tersebut.",
-        ]
-        stories.append(("record", _article(
-            f"Rekor Baru Tercatat di {race['circuit']}",
-            f"{len(record_events)} catatan rekor baru terdeteksi setelah {race['circuit']}.",
-            body,
-            facts,
-            "RECORD BREAKER",
-        )))
+        for idx, event in enumerate(record_events):
+            stories.append((f"record_{idx}", _article(
+                f"REKOR PECAH: {event['name']}",
+                f"{event['name']} sekarang memegang angka tertinggi yang tercatat untuk **{event['label'].split(':')[0]}** setelah R{race['round']}.",
+                [
+                    f"Catatan baru: **{event['label']}**.",
+                    "Perubahan ini hanya dipublikasikan ketika statistik setelah race benar-benar melewati rekor sebelumnya.",
+                ],
+                [f"Driver: {event['name']}", f"Record: {event['label']}", f"Value: {event['value']}"],
+                "RECORD BREAKER",
+            )))
 
     if milestone_events:
-        facts = [f"{e['name']} — {e['label']}" for e in milestone_events]
-        stories.append(("achievement", _article(
-            f"Milestone Baru Setelah {race['circuit']}",
-            f"Hasil {race['circuit']} membuat sejumlah pencapaian terukur melewati ambang milestone yang telah ditentukan.",
-            [
-                "Pencapaian di bawah berasal dari perubahan statistik akibat race ini; angka yang hanya menjadi pemimpin klasemen tidak otomatis dianggap achievement.",
-            ],
-            facts,
-            "ACHIEVEMENT",
-        )))
+        for idx, event in enumerate(milestone_events):
+            stories.append((f"achievement_{idx}", _article(
+                f"ACHIEVEMENT UNLOCKED: {event['name']}",
+                f"{event['name']} melewati milestone **{event['label']}** setelah R{race['round']} di {race['circuit']}.",
+                [
+                    f"Milestone yang baru tercapai: **{event['label']}**.",
+                    "Pencapaian hanya dipicu ketika angka sebelum race masih di bawah threshold dan hasil race membuatnya melewati threshold tersebut.",
+                ],
+                [f"Driver: {event['name']}", f"Milestone: {event['label']}", f"Value: {event['value']}"],
+                "ACHIEVEMENT",
+            )))
 
     names = [row["driver"] for row in rows if row.get("driver")]
     best = None
@@ -276,21 +351,17 @@ def build_race_news(guild_id, race_id):
         _, h2h, total = best
         stories.append(("rivalry", _article(
             f"{h2h['a']} vs {h2h['b']}: H2H Terbaru",
-            f"Hasil {race['round']} menambah satu pertemuan pada catatan head-to-head {h2h['a']} dan {h2h['b']}.",
+            f"R{race['round']} menambah satu pertemuan pada duel {h2h['a']} vs {h2h['b']}.",
             [
-                f"Setelah {total} pertemuan yang memiliki hasil finis lengkap, {h2h['a']} unggul {h2h['a_wins']} kali dan {h2h['b']} unggul {h2h['b_wins']} kali.",
-                f"{h2h['ties']} pertemuan tercatat imbang berdasarkan posisi finis.",
+                f"Setelah **{total}** pertemuan lengkap, {h2h['a']} unggul **{h2h['a_wins']}** kali dan {h2h['b']} unggul **{h2h['b_wins']}** kali.",
+                f"Imbang: **{h2h['ties']}**.",
             ],
-            [
-                f"Pertemuan: {total} race",
-                f"{h2h['a']}: {h2h['a_wins']} H2H",
-                f"{h2h['b']}: {h2h['b_wins']} H2H",
-                f"Imbang: {h2h['ties']}",
-            ],
+            [f"Meetings: {total}", f"{h2h['a']}: {h2h['a_wins']}", f"{h2h['b']}: {h2h['b_wins']}", f"Ties: {h2h['ties']}"],
             "RIVALRY",
         )))
 
     return stories
+
 
 
 def _embed(article: dict) -> discord.Embed:

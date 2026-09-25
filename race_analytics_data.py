@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import time
 from typing import Any
 
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
@@ -22,6 +23,29 @@ def _int(value: Any) -> int | None:
 
 def _key(value: str) -> str:
     return str(value or "").strip().casefold()
+
+
+_ANALYTICS_SNAPSHOT_CACHE: dict[str, tuple[float, tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = {}
+_ANALYTICS_CACHE_TTL = 120.0
+
+
+def invalidate_analytics_cache(guild_id: str | None = None):
+    if guild_id is None:
+        _ANALYTICS_SNAPSHOT_CACHE.clear()
+    else:
+        _ANALYTICS_SNAPSHOT_CACHE.pop(str(guild_id), None)
+
+
+def get_analytics_snapshot(guild_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    key = str(guild_id)
+    cached = _ANALYTICS_SNAPSHOT_CACHE.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _ANALYTICS_CACHE_TTL:
+        races, results = cached[1]
+        return list(races), list(results)
+    snapshot = (get_all_races(key), get_all_results(key))
+    _ANALYTICS_SNAPSHOT_CACHE[key] = (now, snapshot)
+    return list(snapshot[0]), list(snapshot[1])
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
@@ -504,12 +528,22 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 t["wins"] += pos == 1
                 t["podiums"] += pos <= 3
 
-    # Sprint points come from imported Sprint sessions. Qualification contributes
-    # only the 2-point pole bonus.
-    guild_ids = {str(r.get("guild_id", "")) for r in results if r.get("guild_id")}
+    # Sprint points come from imported Sprint sessions.
+    # Qualification contributes only the Pole bonus stored on RaceMeta.
+    race_keys = {
+        (str(r.get("round", "")), str(r.get("division", "")).strip().casefold())
+        for r in races
+    }
+    guild_ids = {
+        str(r.get("guild_id", ""))
+        for r in races + results
+        if r.get("guild_id")
+    }
+
     for guild_id in guild_ids:
         for session in get_sessions(guild_id, "SPRINT"):
-            if not any(str(r.get("round")) == str(session["round"]) and str(r.get("division","")) == str(session["division"]) for r in races):
+            session_key = (str(session.get("round", "")), str(session.get("division", "")).strip().casefold())
+            if session_key not in race_keys:
                 continue
             for row in get_session_results(session["session_id"]):
                 driver = str(row.get("driver", "")).strip()
@@ -519,31 +553,28 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     continue
                 d = ensure(driver, team)
                 pts = points_for_position(pos, scoring["sprint_points"])
-                if str(row.get("status", "")).strip().upper() in {"DSQ","DQ","DISQUALIFIED"}:
+                if str(row.get("status", "")).strip().upper() in {"DSQ", "DQ", "DISQUALIFIED"}:
                     pts = 0
                 d["points"] += pts
                 if team:
                     teams[team.casefold()]["points"] += pts
 
-
-    for guild_id in guild_ids:
-        for session in get_sessions(guild_id, "QUALIFICATION"):
-            if not any(str(r.get("round")) == str(session["round"]) and str(r.get("division","")) == str(session["division"]) for r in races):
-                continue
-            rows = get_session_results(session["session_id"])
-            pole_row = next((r for r in rows if _int(r.get("pos")) == 1), None)
-            if not pole_row:
-                continue
-            driver = str(pole_row.get("driver", "")).strip()
-            team = str(pole_row.get("team", "")).strip()
-            if not driver:
-                continue
-            d = ensure(driver, team)
-            if str(pole_row.get("status", "")).strip().upper() not in {"DSQ","DQ","DISQUALIFIED"}:
-                pts = int(scoring.get("pole_bonus", 2))
-                d["points"] += pts
+    # Pole is already authoritative in RaceMeta and avoids a second full
+    # Qualification-session scan for every championship request.
+    for race in races:
+        pole_driver = str(race.get("pole_driver", "")).strip()
+        if not pole_driver:
+            continue
+        d = ensure(pole_driver, "")
+        d["points"] += int(scoring.get("pole_bonus", 2))
+        for row in results:
+            if str(row.get("race_id", "")) == str(race.get("race_id", "")) and _key(row.get("driver", "")) == _key(pole_driver):
+                team = str(row.get("team", "")).strip()
                 if team:
-                    teams[team.casefold()]["points"] += pts
+                    teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "finishes": {}, "starts": 0})
+                    teams[team.casefold()]["points"] += int(scoring.get("pole_bonus", 2))
+                break
+
 
     def sort_key(item):
         finish_key = tuple(-item["finishes"].get(pos, 0) for pos in range(1, 51))

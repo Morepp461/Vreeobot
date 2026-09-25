@@ -494,6 +494,8 @@ class RaceImportView(discord.ui.View):
                     save_session,
                     self.guild_id, self.round_no, self.parsed.circuit, self.session_type,
                     self.division, self.source_filename, self.import_hash, self.parsed.results,
+                    self.parsed.fastest_lap_driver, self.parsed.fastest_lap_time,
+                    self.parsed.pole_driver, self.parsed.pole_time,
                 )
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
