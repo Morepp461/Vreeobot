@@ -20,7 +20,7 @@ PADDOCK_STORY_HEADER = [
     "Story ID", "Guild ID", "Source Type", "Source Channel ID", "Source Message ID",
     "Team", "Title", "Body", "Has Image", "Status", "Created At", "Published At",
 ]
-SPY_STATE_HEADER = ["User ID", "Next Available", "Cooldown Days", "Last Target"]
+SPY_STATE_HEADER = ["User ID", "Next Available", "Cooldown Days", "Last Target", "Daily Count", "Count Date"]
 
 
 def _sheet(name: str, header: list[str]):
@@ -207,21 +207,61 @@ def get_published_count_today(guild_id: str) -> int:
 
 def get_spy_state(user_id: str) -> dict[str, str]:
     ws = _sheet(SPY_STATE_SHEET, SPY_STATE_HEADER)
+    today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     for row in ws.get_all_values()[1:]:
         if row and row[0] == str(user_id):
+            count_date = row[5] if len(row) > 5 else ""
+            daily_count = row[4] if len(row) > 4 else "0"
+            if count_date != today:
+                daily_count = "0"
+                count_date = today
             return {
                 "user_id": row[0],
                 "next_available": row[1] if len(row) > 1 else "",
                 "cooldown_days": row[2] if len(row) > 2 else "",
                 "last_target": row[3] if len(row) > 3 else "",
+                "daily_count": daily_count,
+                "count_date": count_date,
             }
-    return {"user_id": str(user_id), "next_available": "", "cooldown_days": "", "last_target": ""}
+    return {
+        "user_id": str(user_id),
+        "next_available": "",
+        "cooldown_days": "",
+        "last_target": "",
+        "daily_count": "0",
+        "count_date": today,
+    }
 
 
-def set_spy_state(user_id: str, next_available: str, cooldown_days: int, last_target: str):
+def set_spy_state(
+    user_id: str,
+    next_available: str,
+    cooldown_days: int,
+    last_target: str,
+    daily_count: int | None = None,
+    count_date: str | None = None,
+):
     ws = _sheet(SPY_STATE_SHEET, SPY_STATE_HEADER)
+    today = count_date or datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     for idx, row in enumerate(ws.get_all_values()[1:], start=2):
         if row and row[0] == str(user_id):
-            ws.update(f"B{idx}:D{idx}", [[next_available, str(cooldown_days), last_target]])
+            current_count = row[4] if len(row) > 4 else "0"
+            current_date = row[5] if len(row) > 5 else today
+            if daily_count is None:
+                daily_count = int(current_count or 0) if current_count.isdigit() else 0
+            ws.update(f"B{idx}:F{idx}", [[
+                next_available,
+                str(cooldown_days),
+                last_target,
+                str(daily_count),
+                current_date,
+            ]])
             return
-    ws.append_row([str(user_id), next_available, str(cooldown_days), last_target])
+    ws.append_row([
+        str(user_id),
+        next_available,
+        str(cooldown_days),
+        last_target,
+        str(daily_count or 0),
+        today,
+    ])
