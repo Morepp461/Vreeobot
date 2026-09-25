@@ -260,40 +260,77 @@ def build_race_news(guild_id, race_id):
         return []
 
     rows = _rows(results, race_id)
-    stories = []
-    race_article = _race_article(race, rows)
-    stories.append(("race_result", race_article))
+    stories = [("race_result", _race_article(race, rows))]
+
+    # Build a small set of evidence-backed secondary angles so the Paddock
+    # does not publish the same generic race recap every round.
+    winner = next((row for row in rows if _int(row.get("pos")) == 1), None)
+    podium = [row for row in rows if _int(row.get("pos")) and _int(row.get("pos")) <= 3]
+    if winner:
+        winner_name = winner.get("driver", "—")
+        pole = race.get("pole_driver") or ""
+        grid = _int(winner.get("grid"))
+        if pole and winner_name.casefold() != pole.casefold() and grid is not None and grid > 1:
+            stories.append(("race_comeback", _article(
+                f"{winner_name}: Menang dari Grid P{grid}",
+                f"{winner_name} mengambil kemenangan setelah tidak start dari pole di {race['circuit']}.",
+                [
+                    f"Grid awal: **P{grid}** → finish **P1**.",
+                    f"Pole race dicatat oleh **{pole}**.",
+                    "Angle ini hanya diterbitkan ketika Grid dan Pole tersedia di data.",
+                ],
+                [f"Driver: {winner_name}", f"Start: P{grid}", "Finish: P1", f"Pole: {pole}"],
+                "RACE COMEBACK",
+            )))
+
+        team_counts = {}
+        for row in podium:
+            team = str(row.get("team", "")).strip()
+            if team:
+                team_counts.setdefault(team, 0)
+                team_counts[team] += 1
+        double_team = next((team for team, count in team_counts.items() if count >= 2), None)
+        if double_team:
+            names = [row.get("driver", "—") for row in podium if str(row.get("team", "")).strip().casefold() == double_team.casefold()]
+            stories.append(("team_double_podium", _article(
+                f"{double_team} Kuasai {len(names)} Slot Podium",
+                f"{double_team} menempatkan {len(names)} driver di tiga besar pada R{race['round']}.",
+                [
+                    f"Driver: **{' • '.join(names)}**.",
+                    f"Posisi podium yang diraih: **{', '.join('P'+str(row.get('pos')) for row in podium if str(row.get('team','')).casefold() == double_team.casefold())}**.",
+                ],
+                [f"Team: {double_team}", f"Podium slots: {len(names)}"],
+                "TEAM STORY",
+            )))
 
     record_events = race_record_events(results, races, race_id)
     milestone_events = season_records_after_race(results, races, race_id)
 
-    # Record and achievement are separate editorial events. Ordinary leaders
-    # are never promoted to a record/achievement story.
     if record_events:
-        facts = [f"{e['name']} — {e['label']}" for e in record_events]
-        body = [
-            "Data historis setelah balapan ini menunjukkan perubahan pada catatan tertinggi yang sebelumnya dimiliki di musim berjalan.",
-            "Peristiwa hanya dicantumkan ketika angka setelah race benar-benar melewati rekor sebelumnya dan melibatkan pembalap pada race tersebut.",
-        ]
-        stories.append(("record", _article(
-            f"Rekor Baru Tercatat di {race['circuit']}",
-            f"{len(record_events)} catatan rekor baru terdeteksi setelah {race['circuit']}.",
-            body,
-            facts,
-            "RECORD BREAKER",
-        )))
+        for idx, event in enumerate(record_events):
+            stories.append((f"record_{idx}", _article(
+                f"REKOR PECAH: {event['name']}",
+                f"{event['name']} sekarang memegang angka tertinggi yang tercatat untuk **{event['label'].split(':')[0]}** setelah R{race['round']}.",
+                [
+                    f"Catatan baru: **{event['label']}**.",
+                    "Perubahan ini hanya dipublikasikan ketika statistik setelah race benar-benar melewati rekor sebelumnya.",
+                ],
+                [f"Driver: {event['name']}", f"Record: {event['label']}", f"Value: {event['value']}"],
+                "RECORD BREAKER",
+            )))
 
     if milestone_events:
-        facts = [f"{e['name']} — {e['label']}" for e in milestone_events]
-        stories.append(("achievement", _article(
-            f"Milestone Baru Setelah {race['circuit']}",
-            f"Hasil {race['circuit']} membuat sejumlah pencapaian terukur melewati ambang milestone yang telah ditentukan.",
-            [
-                "Pencapaian di bawah berasal dari perubahan statistik akibat race ini; angka yang hanya menjadi pemimpin klasemen tidak otomatis dianggap achievement.",
-            ],
-            facts,
-            "ACHIEVEMENT",
-        )))
+        for idx, event in enumerate(milestone_events):
+            stories.append((f"achievement_{idx}", _article(
+                f"ACHIEVEMENT UNLOCKED: {event['name']}",
+                f"{event['name']} melewati milestone **{event['label']}** setelah R{race['round']} di {race['circuit']}.",
+                [
+                    f"Milestone yang baru tercapai: **{event['label']}**.",
+                    "Pencapaian hanya dipicu ketika angka sebelum race masih di bawah threshold dan hasil race membuatnya melewati threshold tersebut.",
+                ],
+                [f"Driver: {event['name']}", f"Milestone: {event['label']}", f"Value: {event['value']}"],
+                "ACHIEVEMENT",
+            )))
 
     names = [row["driver"] for row in rows if row.get("driver")]
     best = None
@@ -309,21 +346,17 @@ def build_race_news(guild_id, race_id):
         _, h2h, total = best
         stories.append(("rivalry", _article(
             f"{h2h['a']} vs {h2h['b']}: H2H Terbaru",
-            f"Hasil {race['round']} menambah satu pertemuan pada catatan head-to-head {h2h['a']} dan {h2h['b']}.",
+            f"R{race['round']} menambah satu pertemuan pada duel {h2h['a']} vs {h2h['b']}.",
             [
-                f"Setelah {total} pertemuan yang memiliki hasil finis lengkap, {h2h['a']} unggul {h2h['a_wins']} kali dan {h2h['b']} unggul {h2h['b_wins']} kali.",
-                f"{h2h['ties']} pertemuan tercatat imbang berdasarkan posisi finis.",
+                f"Setelah **{total}** pertemuan lengkap, {h2h['a']} unggul **{h2h['a_wins']}** kali dan {h2h['b']} unggul **{h2h['b_wins']}** kali.",
+                f"Imbang: **{h2h['ties']}**.",
             ],
-            [
-                f"Pertemuan: {total} race",
-                f"{h2h['a']}: {h2h['a_wins']} H2H",
-                f"{h2h['b']}: {h2h['b_wins']} H2H",
-                f"Imbang: {h2h['ties']}",
-            ],
+            [f"Meetings: {total}", f"{h2h['a']}: {h2h['a_wins']}", f"{h2h['b']}: {h2h['b_wins']}", f"Ties: {h2h['ties']}"],
             "RIVALRY",
         )))
 
     return stories
+
 
 
 def _embed(article: dict) -> discord.Embed:
