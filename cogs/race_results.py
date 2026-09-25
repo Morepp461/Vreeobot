@@ -57,18 +57,24 @@ def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "") -> dis
     return embed
 
 
-class EditDriverModal(discord.ui.Modal, title="Edit Driver"):
+class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
     row_number = discord.ui.TextInput(
         label="Nomor baris",
-        placeholder="Contoh: 7",
-        required=True,
+        placeholder="1-24 untuk result, kosong untuk header",
+        required=False,
         max_length=2,
     )
-    driver_name = discord.ui.TextInput(
-        label="Nama driver",
-        placeholder="Pilih nama driver yang benar dari roster",
+    field = discord.ui.TextInput(
+        label="Field",
+        placeholder="driver, team, grid, time, gap, tyres, pos, fastest_lap_driver, dll",
         required=True,
-        max_length=80,
+        max_length=32,
+    )
+    value = discord.ui.TextInput(
+        label="Nilai baru",
+        placeholder="Contoh: Charles Leclerc",
+        required=True,
+        max_length=100,
     )
 
     def __init__(self, view: "RaceImportView"):
@@ -76,47 +82,145 @@ class EditDriverModal(discord.ui.Modal, title="Edit Driver"):
         self.import_view = view
 
     async def on_submit(self, interaction: discord.Interaction):
-        try:
-            row_index = int(str(self.row_number.value).strip()) - 1
-        except ValueError:
-            await interaction.response.send_message("❌ Nomor baris harus berupa angka.", ephemeral=True)
-            return
-
-        if row_index < 0 or row_index >= len(self.import_view.parsed.results):
+        field = str(self.field.value).strip().casefold().replace(" ", "_")
+        aliases = {
+            "driver": "driver",
+            "nama": "driver",
+            "name": "driver",
+            "team": "team",
+            "tim": "team",
+            "grid": "grid",
+            "time": "time",
+            "gap": "gap",
+            "tyre": "tyres",
+            "tyres": "tyres",
+            "tire": "tyres",
+            "tires": "tyres",
+            "pos": "pos",
+            "position": "pos",
+            "fastest": "fastest_lap_driver",
+            "fastest_lap_driver": "fastest_lap_driver",
+            "fastest_time": "fastest_lap_time",
+            "fastest_lap_time": "fastest_lap_time",
+            "pole": "pole_driver",
+            "pole_driver": "pole_driver",
+            "pole_time": "pole_time",
+            "dotd": "driver_of_the_day",
+            "driver_of_the_day": "driver_of_the_day",
+            "circuit": "circuit",
+            "round": "round",
+            "round_no": "round",
+            "division": "division",
+        }
+        field = aliases.get(field, field)
+        allowed = {
+            "driver", "team", "grid", "time", "gap", "tyres", "pos",
+            "fastest_lap_driver", "fastest_lap_time",
+            "pole_driver", "pole_time", "driver_of_the_day",
+            "circuit", "round", "division",
+        }
+        if field not in allowed:
             await interaction.response.send_message(
-                f"❌ Baris harus antara 1–{len(self.import_view.parsed.results)}.",
+                "❌ Field tidak dikenal. Gunakan driver, team, grid, time, gap, tyres, pos, "
+                "fastest_lap_driver, fastest_lap_time, pole_driver, pole_time, "
+                "driver_of_the_day, circuit, round, atau division.",
                 ephemeral=True,
             )
             return
 
-        edited = str(self.driver_name.value).strip()
-        canonical = _canonicalize(edited, self.import_view.known_drivers, threshold=0.94)
-        if not canonical:
-            await interaction.response.send_message(
-                "❌ Nama driver tidak ditemukan di roster aktif. Masukkan nama yang benar.",
-                ephemeral=True,
-            )
+        raw_value = str(self.value.value).strip()
+        if not raw_value:
+            await interaction.response.send_message("❌ Nilai baru tidak boleh kosong.", ephemeral=True)
             return
 
-        for index, row in enumerate(self.import_view.parsed.results):
-            if index != row_index and row.get("driver", "").casefold() == canonical.casefold():
+        if field in {"driver", "fastest_lap_driver", "pole_driver", "driver_of_the_day"}:
+            canonical = _canonicalize(raw_value, self.import_view.known_drivers, threshold=0.94)
+            if not canonical:
                 await interaction.response.send_message(
-                    f"❌ **{canonical}** sudah dipakai di baris {index + 1}.",
+                    "❌ Nama driver tidak ditemukan di roster aktif event ini.",
+                    ephemeral=True,
+                )
+                return
+            raw_value = canonical
+
+        if field == "division":
+            value_cf = raw_value.casefold()
+            if value_cf not in {"premio", "zwei"}:
+                await interaction.response.send_message("❌ Division hanya Premio atau Zwei.", ephemeral=True)
+                return
+            raw_value = "Premio" if value_cf == "premio" else "Zwei"
+
+        if field == "round":
+            try:
+                round_int = int(raw_value)
+                if not 1 <= round_int <= 99:
+                    raise ValueError
+                raw_value = str(round_int)
+            except ValueError:
+                await interaction.response.send_message("❌ Round harus angka 1-99.", ephemeral=True)
+                return
+
+        row_text = str(self.row_number.value).strip()
+        header_fields = {
+            "fastest_lap_driver", "fastest_lap_time", "pole_driver", "pole_time",
+            "driver_of_the_day", "circuit", "round", "division",
+        }
+        if field in header_fields:
+            if row_text:
+                await interaction.response.send_message(
+                    "❌ Field header tidak memakai nomor baris. Kosongkan Nomor baris.",
+                    ephemeral=True,
+                )
+            else:
+                setattr(self.import_view.parsed, field, raw_value)
+                await interaction.response.send_message(f"✅ **{field}** diperbarui.", ephemeral=True)
+        else:
+            try:
+                row_index = int(row_text) - 1
+            except ValueError:
+                await interaction.response.send_message(
+                    "❌ Nomor baris wajib diisi untuk field hasil race.",
+                    ephemeral=True,
+                )
+                return
+            if row_index < 0 or row_index >= len(self.import_view.parsed.results):
+                await interaction.response.send_message(
+                    f"❌ Baris harus antara 1–{len(self.import_view.parsed.results)}.",
                     ephemeral=True,
                 )
                 return
 
-        self.import_view.parsed.results[row_index]["driver"] = canonical
-        await interaction.response.send_message(
-            f"✅ Baris {row_index + 1} diperbaiki menjadi **{canonical}**.",
-            ephemeral=True,
-        )
+            if field == "driver":
+                for index, row in enumerate(self.import_view.parsed.results):
+                    if index != row_index and row.get("driver", "").casefold() == raw_value.casefold():
+                        await interaction.response.send_message(
+                            f"❌ **{raw_value}** sudah dipakai di baris {index + 1}.",
+                            ephemeral=True,
+                        )
+                        return
+
+            self.import_view.parsed.results[row_index][field] = raw_value
+            await interaction.response.send_message(
+                f"✅ Baris {row_index + 1}: **{field}** diperbarui.",
+                ephemeral=True,
+            )
+
+        if field == "round":
+            self.import_view.round_no = raw_value
+        elif field == "division":
+            self.import_view.division = raw_value
 
         if self.import_view.message:
             await self.import_view.message.edit(
-                embed=_preview_embed(self.import_view.parsed, self.import_view.round_no, self.import_view.division),
+                embed=_preview_embed(
+                    self.import_view.parsed,
+                    self.import_view.round_no,
+                    self.import_view.division,
+                ),
                 view=self.import_view,
             )
+
+
 
 
 class RaceImportView(discord.ui.View):
@@ -161,9 +265,9 @@ class RaceImportView(discord.ui.View):
             except Exception:
                 pass
 
-    @discord.ui.button(label="Edit Driver", style=discord.ButtonStyle.primary)
-    async def edit_driver(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(EditDriverModal(self))
+    @discord.ui.button(label="Edit Data", style=discord.ButtonStyle.primary)
+    async def edit_data(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(EditRaceDataModal(self))
 
     @discord.ui.button(label="Confirm Import", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -189,7 +293,7 @@ class RaceImportView(discord.ui.View):
             await interaction.response.send_message(
                 "❌ Belum bisa diimport karena masih ada nama driver yang bermasalah:\n"
                 + "\n".join(f"• {item}" for item in invalid[:15])
-                + "\n\nGunakan **Edit Driver** untuk memperbaiki barisnya.",
+                + "\n\nGunakan **Edit Data** untuk memperbaiki barisnya.",
                 ephemeral=True,
             )
             return
