@@ -600,24 +600,50 @@ def season_records_after_race(results: list[dict[str, Any]], races: list[dict[st
         if item["name"].casefold() not in latest_names:
             continue
         prev = before_driver.get(item["name"].casefold(), {})
-            # Only emit a record/milestone if the latest race crosses a concrete threshold.
-            current_stats = enrich_driver_stats(driver_stats(current, item["name"]), ordered[:target_idx + 1])
-            previous_stats = enrich_driver_stats(driver_stats(before, item["name"]), before_races)
-            for field, label, thresholds in (
-                ("wins", "wins", (1, 5, 10, 25, 50)),
-                ("podiums", "podiums", (1, 5, 10, 25, 50)),
-                ("starts", "starts", (1, 5, 10, 25, 50)),
-                ("fastest_laps", "fastest laps", (1, 5, 10, 25, 50)),
-                ("dotd", "Driver of the Day", (1, 5, 10, 25, 50)),
-            ):
-                old = int(previous_stats.get(field, prev.get(field, 0)) or 0)
-                new = int(current_stats.get(field, item.get(field, 0)) or 0)
-                crossed = [t for t in thresholds if old < t <= new]
-                for threshold in crossed:
-                    events.append({
-                        "type": "milestone",
-                        "name": item["name"],
-                        "label": f"{threshold} {label}",
-                        "value": new,
-                    })
+        # Only emit a record/milestone if the latest race crosses a concrete threshold.
+        current_stats = enrich_driver_stats(driver_stats(current, item["name"]), ordered[:target_idx + 1])
+        previous_stats = enrich_driver_stats(driver_stats(before, item["name"]), before_races)
+        for field, label, thresholds in (
+            ("wins", "wins", (1, 5, 10, 25, 50)),
+            ("podiums", "podiums", (1, 5, 10, 25, 50)),
+            ("starts", "starts", (1, 5, 10, 25, 50)),
+            ("fastest_laps", "fastest laps", (1, 5, 10, 25, 50)),
+            ("dotd", "Driver of the Day", (1, 5, 10, 25, 50)),
+        ):
+            old = int(previous_stats.get(field, prev.get(field, 0)) or 0)
+            new = int(current_stats.get(field, item.get(field, 0)) or 0)
+            crossed = [t for t in thresholds if old < t <= new]
+            for threshold in crossed:
+                events.append({
+                    "type": "milestone",
+                    "name": item["name"],
+                    "label": f"{threshold} {label}",
+                    "value": new,
+                })
+    return events
+
+
+def race_rivalry_events(results: list[dict[str, Any]], races: list[dict[str, Any]], race_id: str) -> list[dict[str, Any]]:
+    """Return evidence-backed rivalry moments from one race."""
+    rows = [r for r in results if str(r.get("race_id", "")) == str(race_id)]
+    valid = [r for r in rows if _int(r.get("pos")) is not None and str(r.get("driver", "")).strip()]
+    events = []
+    for i, left in enumerate(valid):
+        for right in valid[i + 1:]:
+            lp, rp = _int(left.get("pos")), _int(right.get("pos"))
+            if lp is None or rp is None or abs(lp - rp) > 1:
+                continue
+            a, b = str(left["driver"]).strip(), str(right["driver"]).strip()
+            meetings = 0
+            for race in races:
+                rid = str(race.get("race_id", ""))
+                pair = [r for r in results if str(r.get("race_id", "")) == rid and _key(r.get("driver", "")) in {_key(a), _key(b)}]
+                names = {_key(r.get("driver", "")) for r in pair}
+                if {_key(a), _key(b)} <= names:
+                    ar = next((r for r in pair if _key(r.get("driver", "")) == _key(a)), None)
+                    br = next((r for r in pair if _key(r.get("driver", "")) == _key(b)), None)
+                    if _int(ar.get("pos")) is not None and _int(br.get("pos")) is not None:
+                        meetings += 1
+            if meetings >= 3:
+                events.append({"type": "rivalry", "name": f"{a} vs {b}", "label": f"close finish P{lp}–P{rp} • {meetings} race meetings"})
     return events
