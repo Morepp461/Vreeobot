@@ -52,7 +52,7 @@ class _ScoutTargetTypeSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         self.scout_view.target_type = self.values[0]
         self.scout_view.clear_items()
@@ -87,7 +87,7 @@ class _ScoutTeamSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         self.scout_view.team_name = self.values[0]
         self.scout_view.clear_items()
@@ -115,7 +115,7 @@ class _ScoutDriverSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         self.scout_view.driver_name = self.values[0]
         await self.scout_view.generate(interaction, "DRIVER")
@@ -142,7 +142,7 @@ class _ScoutPackageSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.scout_view.owner_id:
-            await interaction.followup.send("Menu ini bukan untuk kamu.", ephemeral=True)
+            await interaction.response.send_message("Menu ini bukan untuk kamu.", ephemeral=True)
             return
         await self.scout_view.generate(interaction, self.values[0])
 
