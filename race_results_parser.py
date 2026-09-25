@@ -427,6 +427,7 @@ def parse_race_image(
     image_bytes: bytes,
     known_drivers: Iterable[str] | None = None,
     known_teams: Iterable[str] | None = None,
+    session_type: str = "RACE",
 ) -> ParsedRace:
     image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
@@ -446,7 +447,15 @@ def parse_race_image(
             boundaries.append(final_boundary)
 
     row_step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else None
-    columns = _detect_table_columns(image, boundaries[0], row_step) if boundaries else None
+    session_type = str(session_type or "RACE").upper()
+    columns = _detect_table_columns(
+        image,
+        boundaries[0],
+        row_step,
+        require_grid=session_type != "QUALIFICATION",
+    ) if boundaries else None
+    if columns is None:
+        raise ValueError("Header tabel hasil tidak berhasil dibaca dari gambar; posisi kolom tidak lagi diambil dari hardcode.")
     finished_position = 0
     row_warnings: list[str] = []
 
@@ -456,22 +465,14 @@ def parse_race_image(
         if y2 - y1 < 20:
             continue
 
-        if columns:
-            number_crop = image[y1:y2, columns["driver_number"][0]:columns["driver_number"][1]]
-            name_crop = image[y1:y2, columns["name"][0]:columns["name"][1]]
-            team_crop = image[y1:y2, columns["team"][0]:columns["team"][1]]
-            grid_crop = image[y1:y2, columns["grid"][0]:columns["grid"][1]]
-            time_crop = image[y1:y2, columns["time"][0]:columns["time"][1]]
-            gap_crop = image[y1:y2, columns["gap"][0]:columns["gap"][1]]
-        else:
-            number_crop = image[y1:y2, int(w * 0.13):int(w * 0.175)]
-            name_crop = image[y1:y2, int(w * 0.20):int(w * 0.395)]
-            team_crop = image[y1:y2, int(w * 0.395):int(w * 0.535)]
-            grid_crop = image[y1:y2, int(w * 0.55):int(w * 0.63)]
-            time_crop = image[y1:y2, int(w * 0.635):int(w * 0.77)]
-            gap_crop = image[y1:y2, int(w * 0.765):int(w * 0.89)]
+        number_crop = image[y1:y2, columns["driver_number"][0]:columns["driver_number"][1]] if "driver_number" in columns else np.empty((0, 0, 3), dtype=np.uint8)
+        name_crop = image[y1:y2, columns["name"][0]:columns["name"][1]]
+        team_crop = image[y1:y2, columns["team"][0]:columns["team"][1]] if "team" in columns else np.empty((0, 0, 3), dtype=np.uint8)
+        grid_crop = image[y1:y2, columns["grid"][0]:columns["grid"][1]] if "grid" in columns else np.empty((0, 0, 3), dtype=np.uint8)
+        time_crop = image[y1:y2, columns["time"][0]:columns["time"][1]]
+        gap_crop = image[y1:y2, columns["gap"][0]:columns["gap"][1]]
 
-        driver_number = _ocr(number_crop, psm=10, whitelist="0123456789", scale=4)
+        driver_number = _ocr(number_crop, psm=10, whitelist="0123456789", scale=4) if number_crop.size else ""
         if not re.fullmatch(r"\d{1,3}", driver_number):
             driver_number = ""
 
@@ -482,11 +483,11 @@ def parse_race_image(
             # Driver identity is the primary key for importing results.
             driver = ""
 
-        raw_team = _ocr(team_crop, psm=6, scale=4)
+        raw_team = _ocr(team_crop, psm=6, scale=4) if team_crop.size else ""
         team = _canonicalize(raw_team, known_teams)
         if not team:
             team = "" if known_teams else re.sub(r"\s+", " ", raw_team).strip()
-        grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5)
+        grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5) if grid_crop.size else ""
         if not re.fullmatch(r"\d{1,2}", grid):
             grid = ""
 
@@ -516,7 +517,7 @@ def parse_race_image(
             time = _normalize_time(raw_time)
             gap = _normalize_gap(raw_gap)
 
-        tyres = ", ".join(_classify_tyres(image, y1, y2, columns.get("stops") if columns else None))
+        tyres = ", ".join(_classify_tyres(image, y1, y2, columns.get("stops"))) if session_type in {"RACE", "SPRINT"} else ""
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
@@ -528,7 +529,7 @@ def parse_race_image(
             row_warnings.append(f"Baris {index + 1}: team tidak terbaca.")
         if status == "FINISHED" and not time:
             row_warnings.append(f"Baris {index + 1}: waktu finish tidak terbaca.")
-        if not tyres:
+        if session_type in {"RACE", "SPRINT"} and not tyres:
             row_warnings.append(f"Baris {index + 1}: tyre tidak terbaca.")
 
         rows.append({
