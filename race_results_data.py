@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import datetime
+from typing import Any
+
+import gspread
+
+import sheets
+from config import SPREADSHEET_ID
+
+RACE_META_SHEET = "RaceMeta"
+RACE_RESULTS_SHEET = "RaceResults"
+
+RACE_META_HEADER = [
+    "Race ID",
+    "Guild ID",
+    "Round",
+    "Circuit",
+    "Fastest Lap Driver",
+    "Fastest Lap Time",
+    "Pole Driver",
+    "Pole Time",
+    "Driver of the Day",
+    "Source Filename",
+    "Import Hash",
+    "Imported At",
+]
+
+RACE_RESULTS_HEADER = [
+    "Race ID",
+    "Guild ID",
+    "Round",
+    "Circuit",
+    "Pos",
+    "Driver Number",
+    "Driver",
+    "Team",
+    "Grid",
+    "Time",
+    "Gap",
+    "Status",
+    "Tyres",
+]
+
+
+def _sheet(name: str, header: list[str]):
+    sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
+    try:
+        ws = sh.worksheet(name)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=name, rows=1000, cols=len(header) + 2)
+        ws.append_row(header)
+        return ws
+    if ws.col_count < len(header):
+        ws.resize(cols=len(header))
+    if len(ws.row_values(1)) < len(header):
+        ws.update("A1", [header])
+    return ws
+
+
+def make_import_hash(image_bytes: bytes) -> str:
+    return hashlib.sha256(image_bytes).hexdigest()
+
+
+def find_race_by_hash(import_hash: str) -> dict[str, str] | None:
+    ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    for row in ws.get_all_values()[1:]:
+        if len(row) > 10 and row[10] == import_hash:
+            return {
+                "race_id": row[0],
+                "guild_id": row[1],
+                "round": row[2],
+                "circuit": row[3],
+            }
+    return None
+
+
+def save_race(
+    guild_id: str,
+    round_no: str,
+    circuit: str,
+    fastest_lap_driver: str,
+    fastest_lap_time: str,
+    pole_driver: str,
+    pole_time: str,
+    driver_of_the_day: str,
+    source_filename: str,
+    import_hash: str,
+    results: list[dict[str, Any]],
+) -> str:
+    existing = find_race_by_hash(import_hash)
+    if existing:
+        raise ValueError(f"Race screenshot sudah pernah diimport sebagai {existing['race_id']}.")
+
+    race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+    now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+
+    meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    meta_ws.append_row([
+        race_id,
+        guild_id,
+        round_no,
+        circuit,
+        fastest_lap_driver,
+        fastest_lap_time,
+        pole_driver,
+        pole_time,
+        driver_of_the_day,
+        source_filename,
+        import_hash,
+        now,
+    ])
+
+    result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
+    rows = []
+    for result in results:
+        rows.append([
+            race_id,
+            guild_id,
+            round_no,
+            circuit,
+            result.get("pos", ""),
+            result.get("driver_number", ""),
+            result.get("driver", ""),
+            result.get("team", ""),
+            result.get("grid", ""),
+            result.get("time", ""),
+            result.get("gap", ""),
+            result.get("status", ""),
+            result.get("tyres", ""),
+        ])
+    if rows:
+        result_ws.append_rows(rows)
+
+    return race_id
+
+
+def get_race(race_id: str) -> dict[str, Any] | None:
+    ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    for row in ws.get_all_values()[1:]:
+        if row and row[0] == race_id:
+            return {
+                "race_id": row[0],
+                "guild_id": row[1],
+                "round": row[2],
+                "circuit": row[3],
+                "fastest_lap_driver": row[4],
+                "fastest_lap_time": row[5],
+                "pole_driver": row[6],
+                "pole_time": row[7],
+                "driver_of_the_day": row[8],
+                "source_filename": row[9],
+                "import_hash": row[10],
+                "imported_at": row[11],
+            }
+    return None
+
+
+def get_race_results(race_id: str) -> list[dict[str, str]]:
+    ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
+    result = []
+    for row in ws.get_all_values()[1:]:
+        if not row or row[0] != race_id:
+            continue
+        result.append({
+            "race_id": row[0],
+            "guild_id": row[1],
+            "round": row[2],
+            "circuit": row[3],
+            "pos": row[4],
+            "driver_number": row[5],
+            "driver": row[6],
+            "team": row[7],
+            "grid": row[8],
+            "time": row[9],
+            "gap": row[10],
+            "status": row[11],
+            "tyres": row[12],
+        })
+    return result
