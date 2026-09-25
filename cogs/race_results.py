@@ -535,7 +535,7 @@ class RaceImportView(discord.ui.View):
 
 
 
-class RaceResults(commands.GroupCog, name="race-result"):
+class RaceResults(commands.GroupCog, name="race"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
@@ -640,14 +640,14 @@ class RaceResults(commands.GroupCog, name="race-result"):
             f"• Metadata session dihapus",
             ephemeral=True,
         )
-    @app_commands.command(name="import-qualification", description="Import hasil qualification dari screenshot.")
+    @app_commands.command(name="qual", description="Import hasil qualification dari screenshot.")
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot qualification")
     @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
     async def import_qualification(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99], screenshot: discord.Attachment):
         await self._import_session(interaction, division, round_no, screenshot, "QUALIFICATION")
 
-    @app_commands.command(name="import-sprint", description="Import hasil sprint dari screenshot.")
+    @app_commands.command(name="sprint", description="Import hasil sprint dari screenshot.")
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot sprint")
     @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
