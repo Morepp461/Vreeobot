@@ -191,6 +191,10 @@ def _parse_header(image: np.ndarray) -> tuple[str, str, str, str, str, str]:
     pole_driver = re.sub(r"^.*?Pole:\s*", "", pole_text, flags=re.I | re.S).strip()
     dotd = re.sub(r"^.*?Driver of the Day[:\-]?\s*", "", dotd_text, flags=re.I | re.S).strip()
 
+    # Header OCR can capture a tiny flag artifact before a driver name.
+    fast_driver, _ = _clean_driver_name(fast_driver)
+    pole_driver, _ = _clean_driver_name(pole_driver)
+
     fast_time_crop = image[int(image.shape[0] * 0.092):int(image.shape[0] * 0.118), int(image.shape[1] * 0.13):int(image.shape[1] * 0.34)]
     pole_time_crop = image[int(image.shape[0] * 0.092):int(image.shape[0] * 0.118), int(image.shape[1] * 0.34):int(image.shape[1] * 0.53)]
     fast_time = _normalize_time(_ocr(fast_time_crop, psm=7, whitelist="0123456789:.", scale=7))
