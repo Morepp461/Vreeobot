@@ -51,6 +51,11 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
     rows=[[sid,guild_id,round_no,circuit,session_type,division,r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),r.get("tyres","")] for r in results]
     if rows: _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).append_rows(rows)
     _invalidate_session_cache(guild_id, sid)
+    try:
+        from race_analytics_data import invalidate_analytics_cache
+        invalidate_analytics_cache(guild_id)
+    except Exception:
+        pass
     return sid
 
 def get_sessions(guild_id,session_type=None):
@@ -101,4 +106,9 @@ def delete_session(session_id,guild_id):
     for idx in range(len(rows),1,-1):
         if rows[idx-1] and rows[idx-1][0]==session_id: mw.delete_rows(idx); meta+=1
     _invalidate_session_cache(guild_id, session_id)
+    try:
+        from race_analytics_data import invalidate_analytics_cache
+        invalidate_analytics_cache(guild_id)
+    except Exception:
+        pass
     return {"session_id":session_id,"session_type":session["session_type"],"round":session["round"],"results_deleted":deleted,"meta_deleted":meta}
