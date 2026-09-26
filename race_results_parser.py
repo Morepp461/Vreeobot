@@ -1196,31 +1196,6 @@ def parse_race_image(
         gap_candidates_by_row.append(parsed_gap_candidates)
 
         normalized_gap = _normalize_gap(raw_gap)
-            if normalized_gap and "Laps" not in normalized_gap:
-                match = re.search(r"(\d+(?:\.\d{3})?)", normalized_gap)
-                if match:
-                    parsed_gap_candidates.append((float(match.group(1)), 3))
-            gap_candidates_by_row.append(parsed_gap_candidates)
-
-        # If gap token OCR is missing, do one narrow crop retry.
-        if not raw_gap and "gap" in anchors:
-            gap_crop = image[
-                max(0, int(center_y - 42)):min(h, int(center_y + 42)),
-                max(0, int(anchors["gap"] - 130)):min(w, int(
-                    anchors.get("stops", anchors["gap"] + 160) - 35
-                )),
-            ]
-            gap_candidates = _read_gap_candidates(gap_crop)
-            if gap_candidates:
-                raw_gap = gap_candidates[0]
-                parsed_gap_candidates = []
-                for value in gap_candidates:
-                    match = re.search(r"(\d+(?:\.\d{3})?)", value)
-                    if match and "Laps" not in value:
-                        parsed_gap_candidates.append((float(match.group(1)), 2))
-                gap_candidates_by_row[row_index] = parsed_gap_candidates
-
-        normalized_gap = _normalize_gap(raw_gap)
         normalized_time = _normalize_time(raw_time)
 
         # FGC's leader row uses a visual placeholder in Gap; normalize that
