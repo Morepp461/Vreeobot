@@ -80,13 +80,13 @@ class Market(commands.GroupCog, name="market"):
 
     @app_commands.command(name="top", description="Leaderboard Market Value tertinggi")
     @app_commands.describe(
-        jumlah="Berapa banyak yang ditampilin (default 25, max 25)",
+        jumlah="Opsional: batasi jumlah hasil (kosongkan buat semua)",
         role="Filter role, contoh: Driver / Principal (kosongkan buat semua)",
     )
     async def top(
         self,
         interaction: discord.Interaction,
-        jumlah: app_commands.Range[int, 1, 25] = 25,
+        jumlah: app_commands.Range[int, 1, 100] | None = None,
         role: str | None = None,
     ):
         await interaction.response.defer(thinking=True)
