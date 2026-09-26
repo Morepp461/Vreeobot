@@ -45,6 +45,8 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         has_image = any((a.content_type or "").startswith("image/") for a in message.attachments)
         if not content and not has_image:
             return None, None
+        if content and len(content) < 100 and not has_image:
+            return None, None
         import re
         sentences = [
             s.strip(" -•")
