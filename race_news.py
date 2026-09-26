@@ -7,7 +7,12 @@ from math import ceil
 
 import discord
 
-from paddock_data import get_paddock_config, get_article_count_today, get_daily_article_limit
+from paddock_data import (
+    get_paddock_config,
+    get_article_count_today,
+    get_daily_article_limit,
+    get_last_published_article,
+)
 from race_analytics_data import (
     get_all_races,
     get_all_results,
