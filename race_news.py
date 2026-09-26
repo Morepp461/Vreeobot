@@ -307,6 +307,10 @@ async def _news_worker(bot, guild_id: str):
         _NEWS_WORKERS.pop(guild_id, None)
 
 
+def get_news_queue_length(guild_id: str) -> int:
+    return len(_NEWS_QUEUES.get(guild_id, []))
+
+
 def _start_news_worker(bot, guild_id: str):
     worker = _NEWS_WORKERS.get(guild_id)
     if worker is None or worker.done():
