@@ -14,12 +14,13 @@ from race_results_parser import ParsedRace, _canonicalize, _normalize_time, pars
 
 
 def _sync_market_race_scores(guild_id: str) -> None:
-    from race_analytics_data import get_analytics_snapshot, market_value_scores
+    from race_analytics_data import get_analytics_snapshot, market_value_scores, market_value_adjustments
 
     races, results = get_analytics_snapshot(guild_id)
     season = sheets.get_development_config().get("season", 1)
     performance, achievement = market_value_scores(results, races, season)
-    sheets.sync_market_race_scores(performance, achievement)
+    adjustments = market_value_adjustments(results, races, season)
+    sheets.sync_market_race_scores(performance, achievement, adjustments)
 
 
 
