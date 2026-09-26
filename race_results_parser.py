@@ -469,47 +469,51 @@ def _select_table_boundaries(
     expected_rows: int | None,
     image_height: int,
 ) -> list[int]:
-    """Select the actual result-table boundaries from detected horizontal lines."""
+    """Select result-table boundaries from row geometry; roster count is validation only."""
     if not lines:
         return []
-    if not expected_rows or expected_rows < 1:
-        return lines
 
-    target = expected_rows + 1
-    if len(lines) == target:
-        return lines
+    cleaned = sorted(set(int(y) for y in lines if 0 < int(y) < image_height))
+    if len(cleaned) <= 2:
+        return cleaned
 
-    if len(lines) > target:
-        best_window = None
-        best_score = float("inf")
-        for start in range(0, len(lines) - target + 1):
-            window = lines[start:start + target]
-            diffs = np.diff(window)
-            if len(diffs) == 0 or np.any(diffs <= 0):
-                continue
-            median = float(np.median(diffs))
-            if median <= 0:
-                continue
-            # Prefer a regular row cadence. This naturally excludes a larger
-            # header/border gap before the real first result row.
-            deviation = float(np.mean(np.abs(diffs - median)))
-            relative = deviation / median
-            score = relative + (0.001 * start)
-            if score < best_score:
-                best_score = score
-                best_window = window
-        if best_window is not None:
-            return best_window
+    # FGC has a very regular row cadence. Remove an isolated border/noise line
+    # at either edge when it breaks that cadence; never synthesize rows.
+    diffs = np.diff(cleaned)
+    positive = diffs[diffs > 0]
+    if len(positive):
+        median = float(np.median(positive))
+        if median > 0:
+            while len(cleaned) > 2 and cleaned[1] - cleaned[0] > median * 1.45:
+                cleaned = cleaned[1:]
+            while len(cleaned) > 2 and cleaned[-1] - cleaned[-2] > median * 1.45:
+                cleaned = cleaned[:-1]
 
-    # If the bottom separator is not detected, add exactly one boundary.
-    if len(lines) == expected_rows:
-        step = int(np.median(np.diff(lines))) if len(lines) > 1 else max(45, image_height // 30)
-        final_boundary = min(image_height - 5, lines[-1] + step)
-        if final_boundary > lines[-1]:
-            return lines + [final_boundary]
+    # If there are more boundaries than the expected FGC table, choose the
+    # most regular contiguous window. This filters an extra separator but
+    # never fabricates a missing boundary.
+    if expected_rows and expected_rows > 0:
+        target = expected_rows + 1
+        if len(cleaned) > target:
+            best_window = None
+            best_score = float('inf')
+            for start_idx in range(0, len(cleaned) - target + 1):
+                window = cleaned[start_idx:start_idx + target]
+                window_diffs = np.diff(window)
+                if len(window_diffs) != expected_rows or np.any(window_diffs <= 0):
+                    continue
+                cadence = float(np.median(window_diffs))
+                if cadence <= 0:
+                    continue
+                deviation = float(np.mean(np.abs(window_diffs - cadence))) / cadence
+                score = deviation + start_idx * 0.0005
+                if score < best_score:
+                    best_score = score
+                    best_window = window
+            if best_window is not None:
+                return best_window
 
-    return lines[:target]
-
+    return cleaned
 
 def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | None:
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -693,7 +697,10 @@ def parse_race_image(
 
     h, w = image.shape[:2]
     rows: list[dict[str, str]] = []
-    expected_rows = len([d for d in (known_drivers or []) if str(d).strip()])
+    roster_drivers = [str(d).strip() for d in (known_drivers or []) if str(d).strip()]
+    # FGC result tables in Vreeo are fixed at 12 classified drivers per division.
+    # Roster data validates identity; it must not manufacture an extra OCR row.
+    expected_rows = min(12, len(dict.fromkeys(roster_drivers))) if roster_drivers else 12
     boundaries = _select_table_boundaries(lines, expected_rows, h)
     row_step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else None
     session_type = str(session_type or "RACE").upper()
@@ -814,14 +821,16 @@ def parse_race_image(
 
         tyre_range = columns.get("stops")
         if tyre_range:
-            # Stops is the tyre-marker column in FGC. Include the full marker
-            # gutter rather than relying on a theme/color-specific coordinate.
-            tyre_range = (max(0, tyre_range[0] - 20), min(w, tyre_range[1]))
+            # The first marker can sit left of the OCR "Stops" label. Extend
+            # toward the Gap boundary rather than using a screenshot theme/color.
+            gap_right = columns.get("gap", (0, tyre_range[0]))[1]
+            left = max(0, min(tyre_range[0] - 20, gap_right + 6))
+            tyre_range = (left, min(w, tyre_range[1]))
         elif "gap" in columns:
             # Header OCR can miss "Stops"; the marker column is still the
             # rightmost table column after Gap.
             tyre_range = (min(w, columns["gap"][1] + 12), w)
-        tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT"} else ""
+        tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT", "QUALIFICATION"} else ""
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
@@ -833,7 +842,7 @@ def parse_race_image(
             row_warnings.append(f"Baris {index + 1}: team tidak terbaca.")
         if status == "FINISHED" and not time:
             row_warnings.append(f"Baris {index + 1}: waktu finish tidak terbaca.")
-        if session_type in {"RACE", "SPRINT"} and not tyres:
+        if session_type in {"RACE", "SPRINT", "QUALIFICATION"} and not tyres:
             row_warnings.append(f"Baris {index + 1}: tyre tidak terbaca.")
 
         rows.append({
@@ -883,6 +892,20 @@ def parse_race_image(
         warnings.append("Ada driver yang belum berhasil dicocokkan ke roster — gunakan Edit Driver.")
     if len(set(name.casefold() for name in drivers)) != len(drivers):
         warnings.append("Ada nama driver duplikat hasil OCR — periksa dengan Edit Driver.")
+
+    if roster_drivers:
+        roster_keys = {name.casefold() for name in roster_drivers}
+        parsed_keys = {name.casefold() for name in drivers}
+        if len(rows) != len(roster_keys):
+            warnings.append(
+                f"Jumlah baris hasil tidak cocok roster: terbaca {len(rows)}, seharusnya {len(roster_keys)} driver."
+            )
+        missing = sorted(roster_keys - parsed_keys)
+        extra = sorted(parsed_keys - roster_keys)
+        if missing:
+            warnings.append("Driver roster yang belum terbaca: " + ", ".join(missing[:8]) + ".")
+        if extra:
+            warnings.append("Driver di luar roster event: " + ", ".join(extra[:8]) + ".")
 
     return ParsedRace(
         circuit=circuit,
