@@ -601,9 +601,8 @@ def market_value_scores(
     """Return Market Value Performance and integer Achievement scores.
 
     Performance remains the driver's current Championship total. Achievement
-    keeps the approved +5/+3/+1 podium and +1 DOTD scoring, but older race
-    achievements lose 5% weight per completed race so inactivity can reduce
-    their current contribution without deleting the historical achievement.
+    uses the approved integer +5/+3/+1 podium and +1 DOTD scoring with no
+    fractional decay in the stored score.
     """
     standings = championship_standings(results, races, season)
     performance = {
