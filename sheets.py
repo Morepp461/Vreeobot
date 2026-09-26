@@ -821,18 +821,21 @@ def sync_driver_overall_to_market(nickname: str, overall: float | None) -> bool:
     """Sync Driver Sheet L5 (Overall Skill) into Market Value column F."""
     if overall is None:
         return False
-    ws = get_market_sheet()
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    target = nickname.strip().casefold()
-    for idx, row in enumerate(records[6:], start=7):
-        if not row or not row[0]:
-            continue
-        if str(row[0]).strip().casefold() != target:
-            continue
-        if len(row) < 6:
-            ws.resize(cols=max(ws.col_count, 6))
-        ws.update_cell(idx, 6, overall)
-        return True
+    try:
+        ws = get_market_sheet()
+        records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+        target = nickname.strip().casefold()
+        for idx, row in enumerate(records[6:], start=7):
+            if not row or not row[0]:
+                continue
+            if str(row[0]).strip().casefold() != target:
+                continue
+            if len(row) < 6:
+                ws.resize(cols=max(ws.col_count, 6))
+            ws.update_cell(idx, 6, overall)
+            return True
+    except Exception:
+        return False
     return False
 
 
