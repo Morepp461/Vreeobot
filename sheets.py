@@ -91,6 +91,31 @@ _development_write_lock = threading.Lock()
 _READ_CACHE: dict[str, tuple[float, object]] = {}
 _READ_CACHE_TTL = 15.0
 
+# Market Value is read by multiple commands and also refreshed from the
+# development workbook. Keep the expensive refresh short-lived and serialized
+# so concurrent Discord commands do not fan out into dozens of Sheets reads.
+_MARKET_SYNC_LOCK = threading.Lock()
+_MARKET_SYNC_AT = 0.0
+_MARKET_SYNC_TTL = 60.0
+_MARKET_RECORD_CACHE: tuple[float, list[list]] | None = None
+_MARKET_RECORD_TTL = 20.0
+
+
+def _invalidate_market_cache() -> None:
+    global _MARKET_RECORD_CACHE
+    _MARKET_RECORD_CACHE = None
+
+
+def _market_records() -> list[list]:
+    global _MARKET_RECORD_CACHE
+    now = time.monotonic()
+    if _MARKET_RECORD_CACHE and now - _MARKET_RECORD_CACHE[0] < _MARKET_RECORD_TTL:
+        return _MARKET_RECORD_CACHE[1]
+    ws = get_market_sheet()
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    _MARKET_RECORD_CACHE = (now, records)
+    return records
+
 def _cache_get(key: str):
     item = _READ_CACHE.get(key)
     if not item:
@@ -483,34 +508,50 @@ def _num_or_none(row, i):
 
 
 def sync_market_overall_values() -> None:
-    """Refresh Driver Overall Skill in Market Value from each Driver Sheet L5."""
-    market_ws = get_market_sheet()
-    records = market_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    dev_sh = get_development_spreadsheet()
-    driver_sheets = {ws.title.strip().casefold(): ws for ws in dev_sh.worksheets()}
+    """Refresh Driver Overall Skill without hammering Sheets on every command."""
+    global _MARKET_SYNC_AT
+    now = time.monotonic()
+    if now - _MARKET_SYNC_AT < _MARKET_SYNC_TTL:
+        return
+    if not _MARKET_SYNC_LOCK.acquire(blocking=False):
+        # Another command is already doing the refresh. Its result is good
+        # enough for this read; never queue a second 25-sheet fan-out.
+        return
+    try:
+        now = time.monotonic()
+        if now - _MARKET_SYNC_AT < _MARKET_SYNC_TTL:
+            return
+        market_ws = get_market_sheet()
+        records = market_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+        dev_sh = get_development_spreadsheet()
+        driver_sheets = {ws.title.strip().casefold(): ws for ws in dev_sh.worksheets()}
 
-    updates = []
-    for idx, row in enumerate(records[6:], start=7):
-        if not row or not row[0]:
-            continue
-        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
-            break
-        role = str(row[1]).strip().casefold() if len(row) > 1 else ""
-        if role != "driver":
-            continue
-        ws = driver_sheets.get(str(row[0]).strip().casefold())
-        if not ws:
-            continue
-        try:
-            value = ws.acell("L5", value_render_option="UNFORMATTED_VALUE").value
-            overall = float(value) if value not in ("", None) else None
-            if overall is not None:
-                updates.append((idx, overall))
-        except Exception:
-            continue
+        updates = []
+        for idx, row in enumerate(records[6:], start=7):
+            if not row or not row[0]:
+                continue
+            if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+                break
+            role = str(row[1]).strip().casefold() if len(row) > 1 else ""
+            if role != "driver":
+                continue
+            ws = driver_sheets.get(str(row[0]).strip().casefold())
+            if not ws:
+                continue
+            try:
+                value = ws.acell("L5", value_render_option="UNFORMATTED_VALUE").value
+                overall = float(value) if value not in ("", None) else None
+                if overall is not None:
+                    updates.append((idx, overall))
+            except Exception:
+                continue
 
-    for idx, overall in updates:
-        market_ws.update_cell(idx, 6, overall)
+        for idx, overall in updates:
+            market_ws.update_cell(idx, 6, overall)
+        _MARKET_SYNC_AT = time.monotonic()
+        _invalidate_market_cache()
+    finally:
+        _MARKET_SYNC_LOCK.release()
 
 
 MARKET_DECLINE_FLOOR = 10000.0
@@ -632,15 +673,18 @@ def sync_market_race_scores(
     updates.extend(formula_updates)
     if updates:
         ws.batch_update(updates)
+    _invalidate_market_cache()
 
 
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
-    sync_market_overall_values()
-    ws = get_market_sheet()
-    # UNFORMATTED_VALUE: ambil angka asli dari Sheets, bukan string hasil format tampilan
-    # (biar "58.125" yang formatnya titik-ribuan gak ke-parse jadi 58,125 desimal).
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    try:
+        sync_market_overall_values()
+    except Exception:
+        # A temporary Sheets quota failure must not turn an otherwise readable
+        # Market Value sheet into "no data".
+        pass
+    records = _market_records()
     target = nickname.strip().lower()
 
     def cell(row, i):
@@ -676,9 +720,11 @@ def get_market_data(nickname: str) -> dict | None:
 
 def get_market_top(limit: int = 10, role: str | None = None) -> list[dict]:
     """List driver/principal diurutin dari Market Value tertinggi. Bisa difilter per role."""
-    sync_market_overall_values()
-    ws = get_market_sheet()
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    try:
+        sync_market_overall_values()
+    except Exception:
+        pass
+    records = _market_records()
     rows = []
     role_target = role.strip().lower() if role else None
     for row in records[6:]:
@@ -704,8 +750,7 @@ def get_market_top(limit: int = 10, role: str | None = None) -> list[dict]:
 
 def get_market_rules() -> list[tuple[str, str]]:
     """Baca section 'SCORING RULES' di spreadsheet (label di kolom A, penjelasan di kolom B)."""
-    ws = get_market_sheet()
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    records = _market_records()
     rules: list[tuple[str, str]] = []
     in_section = False
     for row in records:
@@ -725,8 +770,7 @@ def get_market_rules() -> list[tuple[str, str]]:
 
 def get_market_overview() -> list[tuple[str, object]]:
     """Baca section 'MARKET VALUE OVERVIEW' di spreadsheet (Metric | Value)."""
-    ws = get_market_sheet()
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    records = _market_records()
     overview: list[tuple[str, object]] = []
     in_section = False
     for row in records:
