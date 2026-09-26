@@ -485,6 +485,36 @@ def sync_market_overall_values() -> None:
         market_ws.update_cell(idx, 6, overall)
 
 
+def sync_market_race_scores(
+    performance: dict[str, float],
+    achievement: dict[str, float],
+) -> None:
+    """Write cumulative race-derived scores into Market Value E/G for drivers."""
+    ws = get_market_sheet()
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    updates = []
+    for idx, row in enumerate(records[6:], start=7):
+        if not row or not row[0]:
+            continue
+        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+            break
+        role = str(row[1]).strip().casefold() if len(row) > 1 else ""
+        if role != "driver":
+            continue
+        key = str(row[0]).strip().casefold()
+        if key not in performance and key not in achievement:
+            continue
+        current = list(row[4:7])
+        while len(current) < 3:
+            current.append("")
+        current[0] = performance.get(key, 0.0)
+        current[2] = achievement.get(key, 0.0)
+        updates.append((idx, current))
+
+    for idx, values in updates:
+        ws.update(f"E{idx}:G{idx}", [values])
+
+
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
     sync_market_overall_values()
