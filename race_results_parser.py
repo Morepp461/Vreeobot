@@ -503,7 +503,8 @@ def _select_table_boundaries(
         return cleaned
 
     # FGC has a very regular row cadence. Remove an isolated border/noise line
-    # at either edge when it breaks that cadence; never synthesize rows.
+    # at either edge when it breaks that cadence; only recover a missing table
+    # edge from the observed cadence, never a driver/result value.
     diffs = np.diff(cleaned)
     positive = diffs[diffs > 0]
     if len(positive):
