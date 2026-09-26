@@ -611,9 +611,9 @@ class RaceResults(commands.GroupCog, name="race"):
         )
 
     async def _import_session(self, interaction, division, round_no, screenshot, session_type):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Memproses screenshot...", ephemeral=True)
         if not (screenshot.content_type or "").lower().startswith("image/"):
-            await interaction.followup.send("❌ File harus berupa gambar.", ephemeral=True)
+            await interaction.edit_original_response(content="❌ File harus berupa gambar.")
             return
         try:
             image_bytes = await screenshot.read()
@@ -629,23 +629,23 @@ class RaceResults(commands.GroupCog, name="race"):
             )
         except Exception as exc:
             print(f"{session_type} parser error: {exc}")
-            await interaction.followup.send("❌ Screenshot tidak bisa diproses. Pastikan format tabel session sesuai.", ephemeral=True)
+            await interaction.edit_original_response(content="❌ Screenshot tidak bisa diproses. Pastikan format tabel session sesuai.")
             return
         guild_id = str(interaction.guild_id)
         import_hash = make_import_hash(image_bytes)
         duplicate = await asyncio.to_thread(find_session_by_hash, import_hash)
         if duplicate:
-            await interaction.followup.send(f"⚠️ Screenshot ini sudah pernah diimport sebagai **{duplicate['session_id']}**.", ephemeral=True)
+            await interaction.edit_original_response(content=f"⚠️ Screenshot ini sudah pernah diimport sebagai **{duplicate['session_id']}**.")
             return
         calendar = await asyncio.to_thread(sheets.get_calendar, guild_id)
         selected_round = str(round_no)
         match = next((item for item in calendar if str(item["round"]) == selected_round), None)
         if not match:
-            await interaction.followup.send(f"❌ Round {selected_round} tidak ada di Calendar.", ephemeral=True)
+            await interaction.edit_original_response(content=f"❌ Round {selected_round} tidak ada di Calendar.")
             return
         parsed.circuit = match["circuit"]
         view = RaceImportView(interaction.user.id, guild_id, screenshot.filename, import_hash, parsed, selected_round, known_drivers, division.value, session_type=session_type)
-        message = await interaction.followup.send(embed=_preview_embed(parsed, selected_round, division.value, view), view=view, ephemeral=True, wait=True)
+        message = await interaction.edit_original_response(content=None, embed=_preview_embed(parsed, selected_round, division.value, view), view=view)
         view.message = message
 
     @app_commands.command(name="reset-session", description="Reset qualification atau sprint yang sudah diimport.")
@@ -710,11 +710,11 @@ class RaceResults(commands.GroupCog, name="race"):
         round_no: app_commands.Range[int, 1, 99],
         screenshot: discord.Attachment,
     ):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Memproses screenshot...", ephemeral=True)
 
         content_type = (screenshot.content_type or "").lower()
         if not content_type.startswith("image/"):
-            await interaction.followup.send("❌ File harus berupa gambar.", ephemeral=True)
+            await interaction.edit_original_response(content="❌ File harus berupa gambar.")
             return
 
         try:
@@ -731,11 +731,7 @@ class RaceResults(commands.GroupCog, name="race"):
             )
         except Exception as exc:
             print(f"Race parser error: {exc}")
-            await interaction.followup.send(
-                "❌ Screenshot tidak bisa diproses. Pastikan formatnya sama dengan "
-                "hasil race yang dipakai Vreeobot.",
-                ephemeral=True,
-            )
+            await interaction.edit_original_response(content="❌ Screenshot tidak bisa diproses. Pastikan formatnya sama dengan hasil race yang dipakai Vreeobot.")
             return
 
         guild_id = str(interaction.guild_id)
@@ -745,20 +741,14 @@ class RaceResults(commands.GroupCog, name="race"):
             import_hash,
         )
         if duplicate:
-            await interaction.followup.send(
-                f"⚠️ Screenshot ini sudah pernah diimport sebagai **{duplicate['race_id']}**.",
-                ephemeral=True,
-            )
+            await interaction.edit_original_response(content=f"⚠️ Screenshot ini sudah pernah diimport sebagai **{duplicate['race_id']}**.")
             return
 
         selected_round = str(round_no)
         calendar = await asyncio.to_thread(sheets.get_calendar, guild_id)
         calendar_match = next((item for item in calendar if str(item["round"]) == selected_round), None)
         if not calendar_match:
-            await interaction.followup.send(
-                f"❌ Round {selected_round} tidak ada di Calendar. Set dulu round tersebut di `/calendar setup`.",
-                ephemeral=True,
-            )
+            await interaction.edit_original_response(content=f"❌ Round {selected_round} tidak ada di Calendar. Set dulu round tersebut di `/calendar setup`.")
             return
         # Calendar is the source of truth for circuit; never trust OCR for the event circuit.
         parsed.circuit = calendar_match["circuit"]
@@ -773,12 +763,7 @@ class RaceResults(commands.GroupCog, name="race"):
             division.value,
         )
 
-        message = await interaction.followup.send(
-            embed=_preview_embed(parsed, selected_round, division.value, view),
-            view=view,
-            ephemeral=True,
-            wait=True,
-        )
+        message = await interaction.edit_original_response(content=None, embed=_preview_embed(parsed, selected_round, division.value, view), view=view)
         view.message = message
 
 
