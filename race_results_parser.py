@@ -289,328 +289,516 @@ def _canonicalize(raw: str, choices: Iterable[str] | None, threshold: float = 0.
     return best_name if best_score >= threshold else ""
 
 
-def _detect_table_columns(
-    image: np.ndarray,
-    first_line_y: int,
-    row_step: int | None = None,
-    require_grid: bool = True,
-) -> dict[str, tuple[int, int]] | None:
-    """Detect row OCR crops from the table's own header anchors."""
-    h, w = image.shape[:2]
-    # Search a generous band above the table. Screenshot crops can place the
-    # header farther from the first row separator than the old fixed band.
-    cadence = row_step or max(45, h // 30)
-    header_height = max(120, min(int(h * 0.38), int(cadence * 5.0)))
-    top = max(0, first_line_y - header_height)
-    header = image[top:max(top + 20, first_line_y - 2), :]
 
-    variants = [header]
-    gray = cv2.cvtColor(header, cv2.COLOR_BGR2GRAY)
-    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    variants.extend([binary, cv2.bitwise_not(binary)])
+class ScreenshotParseError(ValueError):
+    """Structured parser failure so logs identify the exact OCR stage."""
 
-    aliases = {
-        "pos": ("pos", "position"),
-        "name": ("name", "driver"),
-        "team": ("team", "taam"),
-        "grid": ("grid", "getd"),
-        "time": ("time", "titre", "lap"),
-        "gap": ("gap", "delta", "interval", "difference", "diff"),
-        "stops": ("stops", "stop", "tyres", "tyre", "tires", "tire"),
-    }
-    found: dict[str, float] = {}
+    def __init__(self, stage: str, reason: str):
+        self.stage = stage
+        self.reason = reason
+        super().__init__(f"{stage}: {reason}")
 
-    # PSM 6 is important here because the result header is a single horizontal
-    # row. PSM 11 is retained as a fallback for layouts where the header wraps.
-    for variant in variants:
-        for psm in (6, 11):
-            data = pytesseract.image_to_data(
-                cv2.resize(variant, None, fx=6, fy=6, interpolation=cv2.INTER_CUBIC),
-                config=f"--psm {psm}",
-                output_type=pytesseract.Output.DICT,
-            )
-            for i, raw in enumerate(data.get("text", [])):
-                token = re.sub(r"[^a-z]", "", raw.casefold())
-                if not token:
-                    continue
-                try:
-                    conf = float(data["conf"][i])
-                except (TypeError, ValueError):
-                    conf = -1
-                if conf < 10:
-                    continue
-                x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
-                for key, names in aliases.items():
-                    if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.62):
-                        absolute_y = top + (float(data["top"][i]) + float(data["height"][i]) / 2) / 6
-                        distance = abs(first_line_y - absolute_y)
-                        prev_distance = found.get("__" + key)
-                        if key not in found or prev_distance is None or distance < prev_distance:
-                            found[key] = x
-                            found["__" + key] = distance
-                        break
 
-    found = {key: value for key, value in found.items() if not key.startswith("__")}
-    required = ("pos", "name", "time", "gap") + (("grid",) if require_grid else ())
+@dataclass(frozen=True)
+class _OCRToken:
+    text: str
+    confidence: float
+    x: float
+    y: float
+    width: float
+    height: float
 
-    # Last structural fallback: OCR the entire area above the table. This is
-    # still screenshot-derived; it only relaxes where the header is located.
-    if not all(key in found for key in required):
-        full_header = image[:max(1, first_line_y - 2), :]
-        data = pytesseract.image_to_data(
-            cv2.resize(full_header, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC),
-            config="--psm 11",
-            output_type=pytesseract.Output.DICT,
-        )
-        fallback: dict[str, tuple[float, float]] = {}
-        for i, raw in enumerate(data.get("text", [])):
-            token = re.sub(r"[^a-z]", "", raw.casefold())
-            if not token:
-                continue
-            try:
-                conf = float(data["conf"][i])
-            except (TypeError, ValueError):
-                conf = -1
-            if conf < 8:
-                continue
-            x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 5
-            y = (float(data["top"][i]) + float(data["height"][i]) / 2) / 5
-            distance = abs(first_line_y - y)
-            for key, names in aliases.items():
-                if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.58):
-                    previous = fallback.get(key)
-                    if previous is None or distance < previous[0]:
-                        fallback[key] = (distance, x)
-        for key, (_, x) in fallback.items():
-            found.setdefault(key, x)
+    @property
+    def right(self) -> float:
+        return self.x + self.width
 
-    if not all(key in found for key in required):
-        return None
 
-    bounds: dict[str, tuple[int, int]] = {}
-
-    # Pos is a real screenshot column, not a synthetic row index. Keep its crop
-    # strictly between the Pos anchor and the Name anchor so OCR reads the
-    # displayed classification number/label from the image.
-    pos_gap = max(12.0, found["name"] - found["pos"])
-    bounds["pos"] = (
-        max(0, int(found["pos"] - 0.30 * pos_gap)),
-        min(w, int(found["pos"] + 0.34 * pos_gap)),
+def _ocr_tokens(image: np.ndarray) -> list[_OCRToken]:
+    """OCR the screenshot once and keep spatial information for row parsing."""
+    if image.size == 0:
+        return []
+    data = pytesseract.image_to_data(
+        image,
+        config="--psm 11",
+        output_type=pytesseract.Output.DICT,
     )
-
-    # Header labels are anchors. Row text is offset slightly from the labels:
-    # driver names start to the right of "Name", team text starts just left of
-    # "Team", etc. Derive those offsets from neighboring header spacing.
-    def span(key: str, previous: str, next_key: str, left_ratio: float, right_ratio: float) -> tuple[int, int]:
-        x = found[key]
-        prev_x = found[previous]
-        next_x = found[next_key]
-        left = x - left_ratio * (x - prev_x) if previous else x + left_ratio * (next_x - x)
-        right = next_x - right_ratio * (next_x - x)
-        return max(0, int(left)), min(w, int(right))
-
-    next_anchor = "grid" if "grid" in found else "time"
-    if "team" in found:
-        bounds["name"] = (
-            max(0, int(found["name"] + 0.17 * (found["team"] - found["name"]))),
-            min(w, int(found["team"] - 0.10 * (found[next_anchor] - found["team"]))),
-        )
-        bounds["team"] = (
-            max(0, int(found["team"] - 0.10 * (found[next_anchor] - found["team"]))),
-            min(w, int(found[next_anchor] - 0.10 * (found["time"] - found[next_anchor]))),
-        )
-    else:
-        bounds["name"] = (
-            max(0, int(found["name"] + 0.10 * (found[next_anchor] - found["name"]))),
-            min(w, int(found["name"] + 0.45 * (found[next_anchor] - found["name"]))),
-        )
-
-    if "grid" in found:
-        bounds["grid"] = (
-            max(0, int(found["grid"] - 0.15 * (found["time"] - found["grid"]))),
-            min(w, int(found["time"] - 0.20 * (found["time"] - found["grid"]))),
-        )
-    bounds["time"] = (
-        max(0, int(found["time"] - 0.25 * (found["gap"] - found["time"]))),
-        min(w, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
-    )
-    if "stops" in found:
-        bounds["gap"] = (
-            max(0, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
-            min(w, int(found["stops"] - 0.10 * (found["stops"] - found["gap"]))),
-        )
-        bounds["stops"] = (
-            max(0, int(found["stops"] - 0.10 * (found["stops"] - found["gap"]))),
-            w,
-        )
-    else:
-        bounds["gap"] = (
-            max(0, int(found["gap"] - 0.10 * (found["gap"] - found["time"]))),
-            w,
-        )
-
-    # Driver number sits between Pos and Name. It is auxiliary; the driver name
-    # crop deliberately starts after this area so the number cannot contaminate it.
-    if "pos" in found:
-        bounds["driver_number"] = (
-            max(0, int(found["name"] - 0.55 * (found["name"] - found["pos"]))),
-            int(found["name"] - 0.05 * (found["name"] - found["pos"])),
-        )
-
-    return bounds
-
-
-
-
-def _detect_row_lines(image: np.ndarray) -> list[int]:
-    """Detect horizontal table boundaries without relying on separator colour."""
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    h, w = gray.shape
-
-    candidates_all: list[int] = []
-    # Real screenshots can have faint/anti-aliased separators. Use several
-    # edge thresholds and shorter horizontal kernels; the old 20%-width kernel
-    # routinely missed the table when the screenshot was cropped/compressed.
-    for percentile in (86, 90, 94):
-        gradient = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-        magnitude = np.abs(gradient)
-        threshold = max(10.0, float(np.percentile(magnitude, percentile)))
-        edges = (magnitude >= threshold).astype(np.uint8) * 255
-        for width_ratio in (0.08, 0.14, 0.20):
-            kernel_width = max(12, int(w * width_ratio))
-            horizontal = cv2.morphologyEx(
-                edges,
-                cv2.MORPH_OPEN,
-                cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1)),
+    tokens: list[_OCRToken] = []
+    for i, raw in enumerate(data.get("text", [])):
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        try:
+            confidence = float(data["conf"][i])
+        except (TypeError, ValueError, IndexError):
+            confidence = -1
+        if confidence < 8:
+            continue
+        try:
+            tokens.append(
+                _OCRToken(
+                    text=text,
+                    confidence=confidence,
+                    x=float(data["left"][i]),
+                    y=float(data["top"][i]),
+                    width=float(data["width"][i]),
+                    height=float(data["height"][i]),
+                )
             )
-            row_counts = np.count_nonzero(horizontal, axis=1)
-            candidates = np.where(row_counts >= max(8, int(w * 0.06)))[0]
-            candidates_all.extend(int(y) for y in candidates)
+        except (TypeError, ValueError, IndexError):
+            continue
+    return tokens
 
-    if not candidates_all:
+
+def _token_norm(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+
+_HEADER_ALIASES = {
+    "pos": {"pos", "position"},
+    "name": {"name", "driver"},
+    "team": {"team"},
+    "grid": {"grid"},
+    "time": {"time", "laptime", "lap"},
+    "gap": {"gap", "delta", "interval", "difference", "diff"},
+    "stops": {"stops", "stop", "tyres", "tyre", "tires", "tire"},
+}
+
+
+def _find_header_anchors(
+    tokens: list[_OCRToken],
+    image_height: int,
+) -> tuple[dict[str, float], float | None]:
+    """Find whatever result columns the screenshot actually exposes."""
+    candidates: list[tuple[str, _OCRToken]] = []
+    for token in tokens:
+        if token.y > image_height * 0.45:
+            continue
+        normalized = _token_norm(token.text)
+        for field, aliases in _HEADER_ALIASES.items():
+            if normalized in aliases:
+                candidates.append((field, token))
+                break
+
+    if not candidates:
+        return {}, None
+
+    # Header labels are a horizontal group. Pick the y-band with the most
+    # distinct result-column labels; this avoids Fastest/Pole/DoTD metadata.
+    candidates.sort(key=lambda item: item[1].y + item[1].height / 2)
+    bands: list[list[tuple[str, _OCRToken]]] = []
+    band_tolerance = 45.0
+    for item in candidates:
+        center_y = item[1].y + item[1].height / 2
+        if not bands:
+            bands.append([item])
+            continue
+        previous_y = np.median([
+            t.y + t.height / 2 for _, t in bands[-1]
+        ])
+        if abs(center_y - previous_y) <= band_tolerance:
+            bands[-1].append(item)
+        else:
+            bands.append([item])
+
+    def score_band(band: list[tuple[str, _OCRToken]]) -> tuple[int, float, float]:
+        unique = len({field for field, _ in band})
+        median_y = float(np.median([t.y + t.height / 2 for _, t in band]))
+        return unique, -median_y, -float(np.mean([t.confidence for _, t in band]))
+
+    band = max(bands, key=score_band)
+    anchors: dict[str, tuple[float, float]] = {}
+    for field, token in band:
+        center_x = token.x + token.width / 2
+        center_y = token.y + token.height / 2
+        current = anchors.get(field)
+        if current is None or token.confidence > current[1]:
+            anchors[field] = (center_x, token.confidence)
+
+    result = {field: value[0] for field, value in anchors.items()}
+    header_y = float(np.median([
+        token.y + token.height / 2 for field, token in band
+    ]))
+    return result, header_y
+
+
+def _known_phrase_matches(
+    tokens: list[_OCRToken],
+    choices: Iterable[str],
+    x_min: float = 0.0,
+    x_max: float | None = None,
+    threshold: float = 0.70,
+) -> list[tuple[float, str, float]]:
+    """Match known names against adjacent OCR tokens and return score/name/y."""
+    choices = [str(choice).strip() for choice in choices if str(choice).strip()]
+    if not choices or not tokens:
         return []
 
-    candidates_all.sort()
-    groups: list[list[int]] = []
-    for y in candidates_all:
-        if not groups or y > groups[-1][-1] + 2:
-            groups.append([y])
+    ordered = [
+        token for token in sorted(tokens, key=lambda item: (item.y + item.height / 2, item.x))
+        if token.x >= x_min and (x_max is None or token.right <= x_max)
+    ]
+    matches: list[tuple[float, str, float]] = []
+
+    # Rows are visually horizontal; allow a small vertical drift between words.
+    for index, token in enumerate(ordered):
+        row_tokens = [
+            candidate for candidate in ordered
+            if abs(
+                (candidate.y + candidate.height / 2)
+                - (token.y + token.height / 2)
+            ) <= 38
+        ]
+        row_tokens.sort(key=lambda item: item.x)
+        try:
+            start = next(i for i, candidate in enumerate(row_tokens) if candidate is token)
+        except StopIteration:
+            continue
+        for width in range(1, min(4, len(row_tokens) - start) + 1):
+            phrase_tokens = row_tokens[start:start + width]
+            phrase = " ".join(item.text for item in phrase_tokens)
+            normalized = _token_norm(phrase)
+            if not normalized:
+                continue
+            for choice in choices:
+                choice_norm = _token_norm(choice)
+                score = difflib.SequenceMatcher(None, normalized, choice_norm).ratio()
+                # A strong exact token inside a longer name is useful when OCR
+                # damages one word, but never accept a very short random token.
+                if score >= threshold:
+                    y = float(np.mean([
+                        item.y + item.height / 2 for item in phrase_tokens
+                    ]))
+                    matches.append((score, choice, y))
+    return matches
+
+
+def _merge_row_centers(centers: list[tuple[float, str, float]]) -> list[tuple[float, str, float]]:
+    """Merge duplicate OCR matches belonging to the same visual row."""
+    if not centers:
+        return []
+    centers = sorted(centers, key=lambda item: item[2])
+    merged: list[tuple[float, str, float]] = []
+    for score, name, y in centers:
+        if not merged or abs(y - merged[-1][2]) > 55:
+            merged.append((score, name, y))
+            continue
+        if score > merged[-1][0]:
+            merged[-1] = (score, name, y)
         else:
-            groups[-1].append(y)
-
-    raw_lines = []
-    for group in groups:
-        # A line detected by several variants gets a larger group; the median
-        # is more stable than the old arithmetic mean on anti-aliased edges.
-        raw_lines.append(int(np.median(group)))
-    raw_lines = [y for y in raw_lines if y > h * 0.10]
-
-    merged: list[int] = []
-    for y in raw_lines:
-        if not merged or y - merged[-1] > max(5, int(h * 0.004)):
-            merged.append(y)
-        else:
-            merged[-1] = int(round((merged[-1] + y) / 2))
-
-    if len(merged) < 2:
-        return merged
-
-    # Keep only lines participating in the regular table cadence. Text/graphical
-    # noise tends to be isolated and does not repeat at the row interval.
-    diffs = np.diff(merged)
-    positive = diffs[diffs > 0]
-    if len(positive) >= 2:
-        cadence = float(np.median(positive))
-        if cadence > 0:
-            filtered = [merged[0]]
-            for y in merged[1:]:
-                gap = y - filtered[-1]
-                if 0.45 * cadence <= gap <= 1.8 * cadence:
-                    filtered.append(y)
-                elif gap > 1.8 * cadence:
-                    # Preserve the new line; _select_table_boundaries will
-                    # decide whether an edge/extra line should be removed.
-                    filtered.append(y)
-            merged = filtered
-
+            # Keep the row center stable even when two OCR phrases matched it.
+            old_score, old_name, old_y = merged[-1]
+            merged[-1] = (old_score, old_name, (old_y + y) / 2)
     return merged
 
 
-
-def _select_table_boundaries(
-    lines: list[int],
-    expected_rows: int | None,
+def _cluster_result_rows(
+    tokens: list[_OCRToken],
+    header_y: float | None,
+    known_drivers: list[str],
+    anchors: dict[str, float],
     image_height: int,
-) -> list[int]:
-    """Select result-table boundaries from row geometry; roster count is validation only."""
-    if not lines:
+) -> list[tuple[float, list[_OCRToken], str]]:
+    """Build result rows from OCR text y-clusters, never table lines/counts."""
+    data_tokens = [
+        token for token in tokens
+        if header_y is None
+        or token.y + token.height / 2 > header_y + 45
+    ]
+    if not data_tokens:
         return []
 
-    cleaned = sorted(set(int(y) for y in lines if 0 < int(y) < image_height))
-    if len(cleaned) <= 2:
-        return cleaned
+    # First use roster identity as a high-value row anchor. This is validation
+    # data only: it does not create rows or decide how many rows must exist.
+    driver_matches = _known_phrase_matches(
+        data_tokens,
+        known_drivers,
+        x_min=anchors.get("name", 0) + 35 if "name" in anchors else 0,
+        x_max=anchors.get("team", image_height * 2),
+        threshold=0.70,
+    )
+    driver_rows = _merge_row_centers(driver_matches)
 
-    # FGC has a very regular row cadence. Remove an isolated border/noise line
-    # at either edge when it breaks that cadence; only recover a missing table
-    # edge from the observed cadence, never a driver/result value.
-    diffs = np.diff(cleaned)
-    positive = diffs[diffs > 0]
-    if len(positive):
-        median = float(np.median(positive))
-        if median > 0:
-            while len(cleaned) > 2 and cleaned[1] - cleaned[0] > median * 1.45:
-                cleaned = cleaned[1:]
-            while len(cleaned) > 2 and cleaned[-1] - cleaned[-2] > median * 1.45:
-                cleaned = cleaned[:-1]
+    # Fallback is still screenshot-only: cluster OCR boxes by y and retain
+    # clusters that look like result rows (position/time/name/team evidence).
+    heights = [token.height for token in data_tokens if token.height > 0]
+    row_gap = max(28.0, min(62.0, float(np.median(heights) * 2.2))) if heights else 40.0
+    ordered = sorted(data_tokens, key=lambda item: item.y + item.height / 2)
+    clusters: list[list[_OCRToken]] = []
+    for token in ordered:
+        center_y = token.y + token.height / 2
+        if not clusters:
+            clusters.append([token])
+            continue
+        previous_y = np.median([
+            item.y + item.height / 2 for item in clusters[-1]
+        ])
+        if abs(center_y - previous_y) <= row_gap:
+            clusters[-1].append(token)
+        else:
+            clusters.append([token])
 
-    if expected_rows and expected_rows > 0:
-        target = expected_rows + 1
+    def looks_like_result(cluster: list[_OCRToken]) -> bool:
+        text = " ".join(item.text for item in cluster)
+        if re.search(r"\d{1,2}:\d{2}", text):
+            return True
+        if re.search(r"\bDNF\b|\bLaps?\b", text, re.I):
+            return True
+        if "pos" in anchors:
+            pos_limit = (anchors.get("pos", 0) + anchors.get("name", 0)) / 2
+            if any(
+                item.x < pos_limit + 25
+                and re.fullmatch(r"(?:\d{1,2}|DNF)", re.sub(r"[^0-9A-Za-z]", "", item.text), re.I)
+                for item in cluster
+            ):
+                return True
+        if "name" in anchors and "team" in anchors:
+            if any(
+                anchors["name"] + 35 <= item.x <= anchors["team"] - 35
+                for item in cluster
+            ):
+                return True
+        return False
 
-        # First prefer an actually observed contiguous window.
-        if len(cleaned) >= target:
-            best_window = None
-            best_score = float('inf')
-            for start_idx in range(0, len(cleaned) - target + 1):
-                window = cleaned[start_idx:start_idx + target]
-                window_diffs = np.diff(window)
-                if len(window_diffs) != expected_rows or np.any(window_diffs <= 0):
-                    continue
-                cadence = float(np.median(window_diffs))
-                if cadence <= 0:
-                    continue
-                deviation = float(np.mean(np.abs(window_diffs - cadence))) / cadence
-                score = deviation + start_idx * 0.0005
-                if score < best_score:
-                    best_score = score
-                    best_window = window
-            if best_window is not None:
-                return best_window
+    cluster_rows: list[tuple[float, list[_OCRToken]]] = []
+    for cluster in clusters:
+        if not looks_like_result(cluster):
+            continue
+        center_y = float(np.median([
+            item.y + item.height / 2 for item in cluster
+        ]))
+        cluster_rows.append((center_y, cluster))
 
-        # If exactly one table border is missed, recover that border from the
-        # repeated row cadence. This is geometry only: no driver/result value
-        # is invented. Prefer adding the missing edge rather than shifting all
-        # OCR rows by one.
-        if len(cleaned) == target - 1 and len(cleaned) >= 3:
-            cadence = float(np.median(np.diff(cleaned)))
-            if cadence > 0:
-                top_candidate = int(round(cleaned[0] - cadence))
-                bottom_candidate = int(round(cleaned[-1] + cadence))
-                top_ok = top_candidate > image_height * 0.10
-                bottom_ok = bottom_candidate < image_height * 0.98
-                if top_ok and not bottom_ok:
-                    return [top_candidate] + cleaned
-                if bottom_ok and not top_ok:
-                    return cleaned + [bottom_candidate]
-                if top_ok and bottom_ok:
-                    # The table normally occupies the lower portion after its
-                    # header, so use the side with the smaller edge margin.
-                    top_margin = cleaned[0] - top_candidate
-                    bottom_margin = image_height - cleaned[-1]
-                    if top_margin >= bottom_margin:
-                        return [top_candidate] + cleaned
-                    return cleaned + [bottom_candidate]
+    # If driver anchors exist, use them to select/label the screenshot rows.
+    # Missing driver OCR does not manufacture a row; the generic cluster remains
+    # available so the row can be repaired from its other visible fields.
+    result: list[tuple[float, list[_OCRToken], str]] = []
+    for center_y, cluster in cluster_rows:
+        label = ""
+        nearest = [
+            item for item in driver_rows
+            if abs(item[2] - center_y) <= max(row_gap, 55)
+        ]
+        if nearest:
+            nearest.sort(key=lambda item: (abs(item[2] - center_y), -item[0]))
+            label = nearest[0][1]
+        result.append((center_y, cluster, label))
 
-    return cleaned
+    # Driver OCR can occasionally be the only clean signal for a row whose
+    # position/time OCR failed. Add such rows, still using only screenshot OCR.
+    existing_y = [row[0] for row in result]
+    for score, name, y in driver_rows:
+        if not any(abs(y - current) <= 55 for current in existing_y):
+            cluster = [
+                token for token in data_tokens
+                if abs((token.y + token.height / 2) - y) <= row_gap
+            ]
+            result.append((y, cluster, name))
+
+    result.sort(key=lambda item: item[0])
+    return result
+
+
+def _row_tokens_text(
+    row_tokens: list[_OCRToken],
+    left: float,
+    right: float,
+) -> list[_OCRToken]:
+    return sorted(
+        [
+            token for token in row_tokens
+            if token.x + token.width >= left and token.x <= right
+        ],
+        key=lambda item: item.x,
+    )
+
+
+def _tokens_to_text(tokens: list[_OCRToken]) -> str:
+    return " ".join(token.text for token in tokens).strip()
+
+
+def _extract_position(row_tokens: list[_OCRToken], anchors: dict[str, float]) -> str:
+    if "pos" not in anchors or "name" not in anchors:
+        return ""
+    right = (anchors["pos"] + anchors["name"]) / 2
+    candidates = []
+    for token in row_tokens:
+        if token.x > right + 30:
+            continue
+        cleaned = re.sub(r"[^0-9A-Za-z]", "", token.text).upper()
+        if re.fullmatch(r"\d{1,2}", cleaned) or cleaned == "DNF":
+            candidates.append((token.confidence, cleaned))
+    return max(candidates, default=("", ""), key=lambda item: item[0])[1] if candidates else ""
+
+
+def _extract_driver_number(row_tokens: list[_OCRToken], anchors: dict[str, float]) -> str:
+    if "pos" not in anchors or "name" not in anchors:
+        return ""
+    left = (anchors["pos"] + anchors["name"]) / 2
+    right = anchors["name"] + 115
+    candidates = []
+    for token in row_tokens:
+        if not (left <= token.x <= right):
+            continue
+        cleaned = re.sub(r"[^0-9]", "", token.text)
+        if re.fullmatch(r"\d{1,3}", cleaned):
+            candidates.append((token.confidence, cleaned))
+    return max(candidates, default=("", ""), key=lambda item: item[0])[1] if candidates else ""
+
+
+def _extract_driver(
+    row_tokens: list[_OCRToken],
+    anchors: dict[str, float],
+    known_drivers: list[str],
+) -> str:
+    if known_drivers:
+        left = anchors.get("name", 0) + 35
+        right = anchors.get("team", 10**9) - 35
+        matches = _known_phrase_matches(
+            row_tokens,
+            known_drivers,
+            x_min=left,
+            x_max=right,
+            threshold=0.70,
+        )
+        if matches:
+            matches.sort(key=lambda item: (item[0], len(_token_norm(item[1]))), reverse=True)
+            return matches[0][1]
+
+    if "name" not in anchors:
+        return ""
+    left = anchors["name"] + 35
+    right = anchors.get("team", left + 700) - 35
+    return _tokens_to_text(_row_tokens_text(row_tokens, left, right))
+
+
+def _extract_team(
+    row_tokens: list[_OCRToken],
+    anchors: dict[str, float],
+    known_teams: list[str],
+) -> str:
+    if "team" not in anchors:
+        return ""
+    next_anchor = min(
+        [x for key, x in anchors.items() if key in {"grid", "time", "gap", "stops"} and x > anchors["team"]]
+        or [10**9]
+    )
+    left = max(0.0, anchors["team"] - 45)
+    right = next_anchor - 35
+    if known_teams:
+        matches = _known_phrase_matches(
+            row_tokens,
+            known_teams,
+            x_min=left,
+            x_max=right,
+            threshold=0.68,
+        )
+        if matches:
+            matches.sort(key=lambda item: (item[0], len(_token_norm(item[1]))), reverse=True)
+            return matches[0][1]
+    return _tokens_to_text(_row_tokens_text(row_tokens, left, right))
+
+
+def _extract_grid(row_tokens: list[_OCRToken], anchors: dict[str, float]) -> str:
+    if "grid" not in anchors:
+        return ""
+    candidates = []
+    for token in row_tokens:
+        if abs(token.x - anchors["grid"]) > 115:
+            continue
+        cleaned = re.sub(r"[^0-9]", "", token.text)
+        if re.fullmatch(r"\d{1,2}", cleaned):
+            candidates.append((token.confidence, cleaned))
+    return max(candidates, default=("", ""), key=lambda item: item[0])[1] if candidates else ""
+
+
+def _extract_time_gap(
+    row_tokens: list[_OCRToken],
+    anchors: dict[str, float],
+) -> tuple[str, str]:
+    time_tokens: list[_OCRToken] = []
+    gap_tokens: list[_OCRToken] = []
+    if "time" in anchors:
+        time_left = anchors["time"] - 150
+        time_right = (
+            (anchors["gap"] + anchors["time"]) / 2
+            if "gap" in anchors
+            else anchors["time"] + 180
+        )
+        time_tokens = _row_tokens_text(row_tokens, time_left, time_right)
+    if "gap" in anchors:
+        gap_left = (
+            (anchors["time"] + anchors["gap"]) / 2
+            if "time" in anchors
+            else anchors["gap"] - 160
+        )
+        gap_right = (
+            (anchors["stops"] + anchors["gap"]) / 2
+            if "stops" in anchors
+            else anchors["gap"] + 170
+        )
+        gap_tokens = _row_tokens_text(row_tokens, gap_left, gap_right)
+
+    raw_time = _tokens_to_text(time_tokens)
+    raw_gap = _tokens_to_text(gap_tokens)
+    return raw_time, raw_gap
+
+
+def _infer_anchors_from_rows(
+    row_clusters: list[tuple[float, list[_OCRToken], str]],
+    known_teams: list[str],
+    image_width: int,
+) -> dict[str, float]:
+    """Fallback column inference from repeated OCR x positions, not table geometry."""
+    anchors: dict[str, float] = {}
+    driver_x: list[float] = []
+    team_x: list[float] = []
+    time_x: list[float] = []
+    gap_x: list[float] = []
+    pos_x: list[float] = []
+
+    for _, row, _ in row_clusters:
+        for token in row:
+            normalized = _token_norm(token.text)
+            if re.search(r"\d{1,2}:\d{2}", token.text):
+                time_x.append(token.x + token.width / 2)
+            if re.search(r"^\+?\d+[.,]\d{3}$", token.text):
+                gap_x.append(token.x + token.width / 2)
+            if re.fullmatch(r"\d{1,2}", re.sub(r"[^0-9]", "", token.text)):
+                x = token.x + token.width / 2
+                if x < image_width * 0.15:
+                    pos_x.append(x)
+            if known_teams and any(
+                difflib.SequenceMatcher(None, normalized, _token_norm(team)).ratio() >= 0.78
+                for team in known_teams
+            ):
+                team_x.append(token.x + token.width / 2)
+
+    if pos_x:
+        anchors["pos"] = float(np.median(pos_x))
+    if driver_x:
+        anchors["name"] = float(np.median(driver_x))
+    else:
+        # Driver names are normally the strongest multi-token text block
+        # between the position/number area and the team area.
+        candidate_x = [
+            token.x + token.width / 2
+            for _, row, label in row_clusters
+            for token in row
+            if token.x > image_width * 0.12 and token.x < image_width * 0.38
+            and not re.search(r"\d", token.text)
+        ]
+        if candidate_x:
+            anchors["name"] = float(np.median(candidate_x))
+    if team_x:
+        anchors["team"] = float(np.median(team_x))
+    if time_x:
+        anchors["time"] = float(np.median(time_x))
+    if gap_x:
+        anchors["gap"] = float(np.median(gap_x))
+    if "gap" in anchors:
+        anchors["stops"] = min(float(image_width * 0.93), anchors["gap"] + image_width * 0.10)
+    return anchors
+
 
 def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | None:
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -626,7 +814,7 @@ def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | N
     value = pixels[:, 2]
     counts = {
         "R": int(np.sum(((hue < 10) | (hue > 170)) & (saturation > 100) & (value > 100))),
-        # Medium yellow is frequently less saturated after screenshot compression.\n        "Y": int(np.sum((hue >= 10) & (hue < 48) & (saturation > 45) & (value > 100))),
+        "Y": int(np.sum((hue >= 10) & (hue < 48) & (saturation > 45) & (value > 100))),
         "G": int(np.sum((hue >= 40) & (hue < 90) & (saturation > 80) & (value > 80))),
         "B": int(np.sum((hue >= 90) & (hue < 140) & (saturation > 80) & (value > 80))),
         "W": int(np.sum((saturation < 70) & (value > 160))),
@@ -635,8 +823,13 @@ def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | N
     return TYRE_NAMES[code] if strength >= 5 else None
 
 
-def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int] | None = None) -> list[str]:
-    """Detect tyre markers from per-compound connected components."""
+def _classify_tyres(
+    image: np.ndarray,
+    y1: int,
+    y2: int,
+    x_range: tuple[int, int] | None = None,
+) -> list[str]:
+    """Read the colored tyre markers in the screenshot; they are not pit stops."""
     x1, x2 = x_range or (int(image.shape[1] * 0.86), int(image.shape[1] * 0.99))
     crop = image[y1:y2, max(0, x1):min(image.shape[1], x2)]
     if crop.size == 0:
@@ -652,21 +845,21 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
         "W": ((sat < 85) & (val > 165)),
     }
 
-    detections = []
-    for code, raw in masks.items():
-        mask = raw.astype(np.uint8) * 255
+    detections: list[tuple[float, float, str, int]] = []
+    for code, raw_mask in masks.items():
+        mask = raw_mask.astype(np.uint8) * 255
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
         count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
         for label in range(1, count):
             area = int(stats[label, cv2.CC_STAT_AREA])
-            cw = int(stats[label, cv2.CC_STAT_WIDTH])
-            ch = int(stats[label, cv2.CC_STAT_HEIGHT])
-            if area < 30 or cw < 8 or ch < 8:
+            width = int(stats[label, cv2.CC_STAT_WIDTH])
+            height = int(stats[label, cv2.CC_STAT_HEIGHT])
+            if area < 30 or width < 8 or height < 8:
                 continue
-            if cw > max(32, crop.shape[1] // 3) or ch > max(32, crop.shape[0] - 1):
+            if width > max(32, crop.shape[1] // 3) or height > max(32, crop.shape[0] - 1):
                 continue
-            aspect = cw / max(ch, 1)
-            if aspect < 0.65 or aspect > 1.5:
+            aspect = width / max(height, 1)
+            if aspect < 0.55 or aspect > 1.8:
                 continue
             cx, cy = centroids[label]
             detections.append((float(cx), float(cy), code, area))
@@ -675,19 +868,26 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
         return []
 
     priority = {"Y": 5, "R": 4, "G": 3, "B": 2, "W": 1}
-    merged = []
-    for cx, cy, code, area in sorted(detections, key=lambda d: (d[0], -d[3])):
-        found = None
-        for i, (mx, my, mc, ma) in enumerate(merged):
-            if abs(cx - mx) <= max(4, crop.shape[1] * 0.018) and abs(cy - my) <= max(5, crop.shape[0] * 0.45):
-                found = i
+    merged: list[tuple[float, float, str, int]] = []
+    for detection in sorted(detections, key=lambda item: (item[0], -item[3])):
+        cx, cy, code, area = detection
+        match_index = None
+        for index, (mx, my, _, _) in enumerate(merged):
+            if (
+                abs(cx - mx) <= max(5, crop.shape[1] * 0.018)
+                and abs(cy - my) <= max(6, crop.shape[0] * 0.45)
+            ):
+                match_index = index
                 break
-        if found is None:
-            merged.append((cx, cy, code, area))
-        elif priority.get(code, 0) > priority.get(merged[found][2], 0):
-            merged[found] = (cx, cy, code, area)
+        if match_index is None:
+            merged.append(detection)
+        elif priority.get(code, 0) > priority.get(merged[match_index][2], 0):
+            merged[match_index] = detection
 
-    return [TYRE_NAMES[code] for _, _, code, _ in sorted(merged, key=lambda d: d[0])]
+    return [
+        TYRE_NAMES[code]
+        for _, _, code, _ in sorted(merged, key=lambda item: item[0])
+    ]
 
 
 
