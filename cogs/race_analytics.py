@@ -53,6 +53,7 @@ def _field_lines(items: list[str], empty: str = "—") -> str:
 class RaceAnalytics(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._load_lock = asyncio.Lock()
 
     group = app_commands.Group(
         name="race-analytics",
@@ -60,7 +61,39 @@ class RaceAnalytics(commands.Cog):
     )
 
     async def _load(self, guild_id: str):
-        return await asyncio.to_thread(get_analytics_snapshot, guild_id)
+        # Never leave a Discord interaction in "Thinking..." indefinitely when
+        # Google Sheets is slow or temporarily unavailable.
+        async with self._load_lock:
+            try:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(get_analytics_snapshot, guild_id),
+                    timeout=12.0,
+                )
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError(
+                    "Race Analytics timeout saat membaca Google Sheets "
+                    "(>12 detik)."
+                ) from exc
+
+    async def cog_app_command_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ):
+        original = getattr(error, "original", error)
+        print(
+            f"Race Analytics command error: {type(original).__name__}: {original}"
+        )
+        message = (
+            "❌ Race Analytics timeout membaca Google Sheets. "
+            "Command dihentikan supaya tidak stuck di Thinking."
+            if isinstance(original, RuntimeError) and "timeout" in str(original).lower()
+            else "❌ Race Analytics gagal diproses. Detail error sudah dicatat di log bot."
+        )
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
 
     @group.command(name="driver", description="Driver Career/Profile/Form/Achievement Card.")
     @app_commands.describe(driver="Nama driver persis seperti di Race Result.")
