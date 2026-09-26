@@ -978,193 +978,269 @@ def _parse_header(
 
 
 
+
 def parse_race_image(
     image_bytes: bytes,
     known_drivers: Iterable[str] | None = None,
     known_teams: Iterable[str] | None = None,
     session_type: str = "RACE",
 ) -> ParsedRace:
+    """Parse result screenshots from OCR content + spatial relationships only."""
     image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
-        raise ValueError("Gambar tidak bisa dibaca.")
+        raise ScreenshotParseError("decode", "gambar tidak bisa dibaca.")
 
-    lines = _detect_row_lines(image)
-    if len(lines) < 2:
-        raise ValueError("Format screenshot tidak dikenali: garis tabel hasil race tidak ditemukan.")
+    session_type = str(session_type or "RACE").upper()
+    if session_type not in {"RACE", "SPRINT", "QUALIFICATION"}:
+        raise ScreenshotParseError("session", f"session type tidak didukung: {session_type}")
+
+    drivers = sorted(
+        {str(value).strip() for value in (known_drivers or []) if str(value).strip()},
+        key=str.casefold,
+    )
+    teams = sorted(
+        {str(value).strip() for value in (known_teams or []) if str(value).strip()},
+        key=str.casefold,
+    )
+
+    try:
+        tokens = _ocr_tokens(image)
+    except Exception as exc:
+        raise ScreenshotParseError("ocr", f"image_to_data gagal: {type(exc).__name__}: {exc}") from exc
+    if not tokens:
+        raise ScreenshotParseError("ocr", "tidak ada token OCR yang terbaca.")
 
     h, w = image.shape[:2]
-    rows: list[dict[str, str]] = []
-    roster_drivers = [str(d).strip() for d in (known_drivers or []) if str(d).strip()]
-    # The screenshot is the source of truth for how many result rows exist.
-    # Roster data validates driver identity only; it must never truncate or
-    # manufacture rows (Premio is commonly 12, while Zwei can have 13).
-    boundaries = _select_table_boundaries(lines, None, h)
-    row_step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else None
-    session_type = str(session_type or "RACE").upper()
-    columns = _detect_table_columns(
-        image,
-        boundaries[0],
-        row_step,
-        require_grid=False,
-    ) if boundaries else None
-    if columns is None:
-        raise ValueError("Header tabel hasil tidak berhasil dibaca dari gambar; posisi kolom tidak lagi diambil dari hardcode.")
+    anchors, header_y = _find_header_anchors(tokens, h)
+
+    try:
+        row_clusters = _cluster_result_rows(
+            tokens,
+            header_y,
+            drivers,
+            anchors,
+            h,
+        )
+    except Exception as exc:
+        raise ScreenshotParseError(
+            "rows",
+            f"gagal membentuk row dari token OCR: {type(exc).__name__}: {exc}",
+        ) from exc
+
+    # Header OCR is helpful but never a hard dependency. If the screenshot's
+    # header is damaged, infer missing x anchors from the repeated result rows.
+    if row_clusters:
+        inferred = _infer_anchors_from_rows(row_clusters, teams, w)
+        for key, value in inferred.items():
+            anchors.setdefault(key, value)
+
+    if not row_clusters:
+        raise ScreenshotParseError(
+            "rows",
+            "tidak ditemukan row hasil dari OCR; tidak ada data yang diisi dari roster.",
+        )
+
+    # A result screenshot must expose at least the position/name/team area or
+    # enough OCR evidence to infer it. Never fall back to fixed table coordinates.
+    if "name" not in anchors and not drivers:
+        raise ScreenshotParseError(
+            "columns",
+            "kolom Name tidak terbaca dan roster driver tidak tersedia untuk identity matching.",
+        )
+
     row_warnings: list[str] = []
+    rows: list[dict[str, str]] = []
     time_candidates_by_row: list[list[tuple[str, int]]] = []
     gap_candidates_by_row: list[list[tuple[float, int]]] = []
 
-    for index in range(len(boundaries) - 1):
-        y1 = boundaries[index] + 2
-        y2 = boundaries[index + 1] - 2
-        if y2 - y1 < 20:
-            continue
+    for row_index, (center_y, row_tokens, matched_driver) in enumerate(row_clusters):
+        row_tokens = sorted(row_tokens, key=lambda item: item.x)
 
-        number_crop = image[y1:y2, columns["driver_number"][0]:columns["driver_number"][1]] if "driver_number" in columns else np.empty((0, 0, 3), dtype=np.uint8)
-        pos_crop = image[y1:y2, columns["pos"][0]:columns["pos"][1]] if "pos" in columns else np.empty((0, 0, 3), dtype=np.uint8)
-        name_crop = image[y1:y2, columns["name"][0]:columns["name"][1]]
-        team_crop = image[y1:y2, columns["team"][0]:columns["team"][1]] if "team" in columns else np.empty((0, 0, 3), dtype=np.uint8)
-        grid_crop = image[y1:y2, columns["grid"][0]:columns["grid"][1]] if "grid" in columns else np.empty((0, 0, 3), dtype=np.uint8)
-        time_crop = image[y1:y2, columns["time"][0]:columns["time"][1]]
-        gap_crop = image[y1:y2, columns["gap"][0]:columns["gap"][1]]
+        raw_pos = _extract_position(row_tokens, anchors)
+        raw_number = _extract_driver_number(row_tokens, anchors)
 
-        driver_number = _ocr(number_crop, psm=10, whitelist="0123456789", scale=4) if number_crop.size else ""
-        if not re.fullmatch(r"\d{1,3}", driver_number):
-            driver_number = ""
+        driver = matched_driver or _extract_driver(row_tokens, anchors, drivers)
+        if not driver and "name" in anchors and "team" in anchors:
+            name_crop = image[
+                max(0, int(center_y - 42)):min(h, int(center_y + 42)),
+                max(0, int(anchors["name"] + 30)):min(w, int(anchors["team"] - 35)),
+            ]
+            if name_crop.size:
+                for psm in (7, 13):
+                    raw_name = _ocr(name_crop, psm=psm, scale=4, adaptive=(psm == 13))
+                    driver = _canonicalize(raw_name, drivers, threshold=0.70)
+                    if driver:
+                        break
 
-        raw_pos = _ocr(pos_crop, psm=10, whitelist="0123456789DNF", scale=4) if pos_crop.size else ""
-        raw_pos = re.sub(r"[^0-9A-Za-z]", "", raw_pos).upper()
-        displayed_pos = raw_pos if re.fullmatch(r"\d{1,2}", raw_pos) else ""
-        displayed_status = "DNF" if raw_pos == "DNF" else ""
+        team = _extract_team(row_tokens, anchors, teams)
+        if not team and "team" in anchors:
+            next_anchor = min(
+                [x for key, x in anchors.items() if key in {"grid", "time", "gap", "stops"} and x > anchors["team"]]
+                or [w]
+            )
+            team_crop = image[
+                max(0, int(center_y - 42)):min(h, int(center_y + 42)),
+                max(0, int(anchors["team"] - 45)):min(w, int(next_anchor - 30)),
+            ]
+            if team_crop.size:
+                for psm in (7, 6):
+                    raw_team = _ocr(team_crop, psm=psm, scale=4, adaptive=(psm == 7))
+                    team = _canonicalize(raw_team, teams, threshold=0.68) if teams else re.sub(
+                        r"\s+", " ", raw_team
+                    ).strip()
+                    if team:
+                        break
 
-        raw_name = _ocr(name_crop, psm=7, scale=5)
-        driver = _canonicalize(raw_name, known_drivers, threshold=0.86)
-        if not driver and name_crop.size:
-            # Italic/anti-aliased text can disappear in the normal grayscale OCR.
-            # Retry with adaptive thresholding before raising a parser warning.
-            for psm in (7, 13):
-                retry = _ocr(name_crop, psm=psm, scale=5, adaptive=True)
-                driver = _canonicalize(retry, known_drivers, threshold=0.86)
-                if driver:
-                    break
-        if not driver:
-            # Never pass unverified OCR text through as a driver when an event roster exists.
-            # Driver identity is the primary key for importing results.
-            driver = ""
+        grid = _extract_grid(row_tokens, anchors)
+        raw_time, raw_gap = _extract_time_gap(row_tokens, anchors)
 
-        raw_team = _ocr(team_crop, psm=6, scale=4) if team_crop.size else ""
-        team = _canonicalize(raw_team, known_teams)
-        if not team and team_crop.size:
-            for psm in (7, 13):
-                retry = _ocr(team_crop, psm=psm, scale=4, adaptive=True)
-                team = _canonicalize(retry, known_teams)
-                if team:
-                    break
-        if not team:
-            team = "" if known_teams else re.sub(r"\s+", " ", raw_team).strip()
-        grid = _ocr(grid_crop, psm=6, whitelist="0123456789", scale=5) if grid_crop.size else ""
-        if not re.fullmatch(r"\d{1,2}", grid):
-            grid = ""
-
-        time_candidates = _read_time_candidates(time_crop)
-        time_candidates_by_row.append(time_candidates)
-        raw_time = time_candidates[0][0] if time_candidates else ""
-
-        gap_candidates = _read_gap_candidates(gap_crop)
-        parsed_gap_candidates: list[tuple[float, int]] = []
-        for gap_value in gap_candidates:
-            match = re.search(r"(\d+(?:\.\d{3})?)", gap_value)
-            if match:
-                parsed_gap_candidates.append((float(match.group(1)), 2))
-        gap_candidates_by_row.append(parsed_gap_candidates)
-        raw_gap = gap_candidates[0] if gap_candidates else ""
-
-        # Row-level fallback: if a narrow column crop misses text because of
-        # anti-aliasing/italic rendering, OCR the complete row and recover the
-        # known team/time from the same visual row. This is a fallback only.
-        # Full-row OCR is materially better for the FGC time/gap pair because
-        # the columns are narrow and the font is anti-aliased.
-        full_row = _ocr(image[y1:y2, :], psm=6, scale=4)
-        if not team:
-            team = _canonicalize(full_row, known_teams, threshold=0.72)
-        time_match = re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3,4}\b", full_row)
-        if time_match:
-            normalized_full_time = _normalize_time(time_match.group(0))
-            if normalized_full_time:
-                time_candidates_by_row[index].insert(0, (normalized_full_time, 8))
-                raw_time = normalized_full_time
-
-        if time_match:
-            after_time = full_row[time_match.end():]
-            gap_match = re.search(r"(?:\+\s*)?(\d+)[.,](\d{3})(?:\s*Laps?)?", after_time, re.I)
-            if gap_match:
-                full_gap = float(f"{gap_match.group(1)}.{gap_match.group(2)}")
-                gap_candidates_by_row[index].insert(0, (full_gap, 8))
-                raw_gap = f"+{full_gap:.3f}"
-
-        # FGC displays the leader's delta as a placeholder rather than a
-        # numeric value. Normalize that to zero so the Gap column is never blank.
-        if not raw_gap and index == 0:
-            raw_gap = "+0.000"
-        elif index == 0 and re.search(r"\+\s*[-_:]+", raw_gap):
-            raw_gap = "+0.000"
-
-        # Position/status must come from the screenshot. The previous parser
-        # invented finishing positions from OCR row order, which breaks as soon
-        # as the game table contains DNF/classification gaps.
-        is_dnf = bool(
-            displayed_status
-            or re.search(r"\bDNF\b|Laps", raw_time, re.I)
-            or re.search(r"\bDNF\b", raw_gap, re.I)
-        )
-        if is_dnf:
-            status = "DNF"
-            pos = displayed_pos or "DNF"
-            time = _normalize_gap(raw_time)
-            gap = _normalize_gap(raw_gap)
+        # Token OCR is the primary path. Crop OCR is only a targeted recovery
+        # when a field is visibly present but token OCR failed.
+        if "time" in anchors and not _normalize_time(raw_time):
+            time_crop = image[
+                max(0, int(center_y - 42)):min(h, int(center_y + 42)),
+                max(0, int(anchors["time"] - 160)):min(w, int(
+                    anchors.get("gap", anchors["time"] + 180) - 70
+                )),
+            ]
+            time_candidates = _read_time_candidates(time_crop)
         else:
-            status = "FINISHED"
-            pos = displayed_pos
-            time = _normalize_time(raw_time)
-            gap = _normalize_gap(raw_gap)
+            normalized = _normalize_time(raw_time)
+            time_candidates = [(normalized, 3)] if normalized else []
+        if not time_candidates:
+            # Full-row OCR catches split/duplicated digits such as
+            # "1:352:25,386" that Tesseract sometimes emits in narrow columns.
+            full_row = _ocr(
+                image[
+                    max(0, int(center_y - 42)):min(h, int(center_y + 42)),
+                    :,
+                ],
+                psm=6,
+                scale=3,
+            )
+            time_match = re.search(
+                r"\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3,4}",
+                full_row,
+            )
+            if time_match:
+                normalized = _normalize_time(time_match.group(0))
+                if normalized:
+                    time_candidates = [(normalized, 8)]
+                    raw_time = normalized
+                after_time = full_row[time_match.end():]
+                gap_match = re.search(
+                    r"(?:\+\s*)?(\d+)[.,](\d{3})(?:\s*Laps?)?",
+                    after_time,
+                    re.I,
+                )
+                if gap_match:
+                    gap_value = float(f"{gap_match.group(1)}.{gap_match.group(2)}")
+                    raw_gap = f"+{gap_value:.3f}"
+                    gap_candidates_by_row.append([(gap_value, 8)])
+                else:
+                    gap_candidates_by_row.append([])
+            else:
+                gap_candidates_by_row.append([])
+        else:
+            raw_time = time_candidates[0][0]
 
-        tyre_range = columns.get("stops")
-        if tyre_range:
-            # FGC's first tyre marker sits roughly 20-40 px left of the
-            # structural Stops anchor. Use a fixed geometry gutter around that
-            # anchor; never infer the division/theme from its color.
-            tyre_range = (max(0, tyre_range[0] - 60), min(w, tyre_range[1]))
-        elif "gap" in columns:
-            # Header OCR can miss "Stops"; the marker column is still the
-            # rightmost table column after Gap.
-            tyre_range = (min(w, columns["gap"][1] + 12), w)
-        tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT", "QUALIFICATION"} else ""
+        if not gap_candidates_by_row or len(gap_candidates_by_row) < row_index + 1:
+            parsed_gap_candidates: list[tuple[float, int]] = []
+            normalized_gap = _normalize_gap(raw_gap)
+            if normalized_gap and "Laps" not in normalized_gap:
+                match = re.search(r"(\d+(?:\.\d{3})?)", normalized_gap)
+                if match:
+                    parsed_gap_candidates.append((float(match.group(1)), 3))
+            gap_candidates_by_row.append(parsed_gap_candidates)
+
+        # If gap token OCR is missing, do one narrow crop retry.
+        if not raw_gap and "gap" in anchors:
+            gap_crop = image[
+                max(0, int(center_y - 42)):min(h, int(center_y + 42)),
+                max(0, int(anchors["gap"] - 130)):min(w, int(
+                    anchors.get("stops", anchors["gap"] + 160) - 35
+                )),
+            ]
+            gap_candidates = _read_gap_candidates(gap_crop)
+            if gap_candidates:
+                raw_gap = gap_candidates[0]
+                parsed_gap_candidates = []
+                for value in gap_candidates:
+                    match = re.search(r"(\d+(?:\.\d{3})?)", value)
+                    if match and "Laps" not in value:
+                        parsed_gap_candidates.append((float(match.group(1)), 2))
+                gap_candidates_by_row[row_index] = parsed_gap_candidates
+
+        normalized_gap = _normalize_gap(raw_gap)
+        normalized_time = _normalize_time(raw_time)
+
+        # FGC's leader row uses a visual placeholder in Gap; normalize that
+        # placeholder to zero. This is derived from the screenshot's first row,
+        # not from a synthetic row position.
+        if not normalized_gap and row_index == 0:
+            normalized_gap = "+0.000"
+        elif row_index == 0 and re.fullmatch(r"\+\s*[-_:]+", str(raw_gap).strip()):
+            normalized_gap = "+0.000"
+
+        status = "DNF" if (
+            str(raw_pos).upper() == "DNF"
+            or re.search(r"\bDNF\b|\bLaps?\b", f"{raw_time} {raw_gap}", re.I)
+        ) else "FINISHED"
+
+        if status == "DNF":
+            pos = raw_pos if raw_pos else "DNF"
+            final_time = _normalize_gap(raw_time) if raw_time else ""
+            final_gap = _normalize_gap(raw_gap) if raw_gap else ""
+        else:
+            pos = raw_pos
+            final_time = normalized_time
+            final_gap = normalized_gap
+
+        tyres = ""
+        if session_type in {"RACE", "SPRINT", "QUALIFICATION"}:
+            if "stops" in anchors:
+                tyre_range = (
+                    max(0, int(anchors["stops"] - 75)),
+                    w,
+                )
+            elif "gap" in anchors:
+                tyre_range = (
+                    min(w, int(anchors["gap"] + 35)),
+                    w,
+                )
+            else:
+                tyre_range = (int(w * 0.84), w)
+            tyre_values = _classify_tyres(
+                image,
+                max(0, int(center_y - 48)),
+                min(h, int(center_y + 48)),
+                tyre_range,
+            )
+            tyres = ", ".join(tyre_values)
 
         if not pos:
-            row_warnings.append(f"Baris {index + 1}: posisi hasil tidak terbaca.")
+            row_warnings.append(f"Baris {row_index + 1}: posisi hasil tidak terbaca.")
         if not driver:
-            row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
-        elif known_drivers and driver not in known_drivers:
-            row_warnings.append(
-                f"Baris {index + 1}: nama driver tidak cocok dengan roster event — gunakan Edit Driver."
-            )
+            row_warnings.append(f"Baris {row_index + 1}: nama driver tidak terbaca.")
         if not team:
-            row_warnings.append(f"Baris {index + 1}: team tidak terbaca.")
-        if status == "FINISHED" and not time:
-            row_warnings.append(f"Baris {index + 1}: waktu finish tidak terbaca.")
+            row_warnings.append(f"Baris {row_index + 1}: team tidak terbaca.")
+        if status == "FINISHED" and not final_time:
+            row_warnings.append(f"Baris {row_index + 1}: waktu finish tidak terbaca.")
         if session_type in {"RACE", "SPRINT", "QUALIFICATION"} and not tyres:
-            row_warnings.append(f"Baris {index + 1}: tyre tidak terbaca.")
+            row_warnings.append(f"Baris {row_index + 1}: tyre tidak terbaca.")
 
         rows.append({
             "pos": pos,
-            "driver_number": driver_number,
+            "driver_number": raw_number,
             "driver": driver,
             "team": team,
             "grid": grid,
-            "time": time,
-            "gap": gap,
+            "time": final_time,
+            "gap": final_gap,
             "status": status,
             "tyres": tyres,
         })
+        time_candidates_by_row.append(time_candidates)
 
     if session_type in {"RACE", "SPRINT"}:
         _cohere_result_times(rows, time_candidates_by_row)
@@ -1172,19 +1248,17 @@ def parse_race_image(
 
     if session_type == "RACE":
         circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
-            image, known_drivers, boundaries[0] if boundaries else None
+            image,
+            drivers,
+            header_y and int(header_y),
         )
     else:
         circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = "", "", "", "", "", ""
 
-    if session_type == "QUALIFICATION":
-        for row in rows:
-            if row.get("pos", "").isdigit() and not row.get("grid"):
-                row["grid"] = row["pos"]
-
     warnings: list[str] = []
     if not rows:
         warnings.append("Tidak ada baris hasil yang berhasil dibaca dari gambar.")
+
     if session_type == "RACE":
         if not circuit:
             warnings.append("Nama race/circuit tidak terbaca.")
@@ -1194,20 +1268,22 @@ def parse_race_image(
             warnings.append("Pole tidak terbaca lengkap.")
         if not dotd:
             warnings.append("Driver of the Day tidak terbaca.")
+
     warnings.extend(row_warnings)
 
-    drivers = [row["driver"] for row in rows if row["driver"]]
-    if len(drivers) != len(rows):
+    parsed_drivers = [row["driver"] for row in rows if row["driver"]]
+    if len(parsed_drivers) != len(rows):
         warnings.append("Ada driver yang belum berhasil dicocokkan ke roster — gunakan Edit Driver.")
-    if len(set(name.casefold() for name in drivers)) != len(drivers):
+    if len(set(name.casefold() for name in parsed_drivers)) != len(parsed_drivers):
         warnings.append("Ada nama driver duplikat hasil OCR — periksa dengan Edit Driver.")
 
-    if roster_drivers:
-        roster_keys = {name.casefold() for name in roster_drivers}
-        parsed_keys = {name.casefold() for name in drivers}
+    if drivers:
+        roster_keys = {name.casefold() for name in drivers}
+        parsed_keys = {name.casefold() for name in parsed_drivers}
         if len(rows) != len(roster_keys):
             warnings.append(
-                f"Jumlah baris hasil tidak cocok roster: terbaca {len(rows)}, seharusnya {len(roster_keys)} driver."
+                f"Jumlah row screenshot {len(rows)} berbeda dari roster {len(roster_keys)}; "
+                "parser tetap mengikuti jumlah row yang terlihat di screenshot."
             )
         missing = sorted(roster_keys - parsed_keys)
         extra = sorted(parsed_keys - roster_keys)
