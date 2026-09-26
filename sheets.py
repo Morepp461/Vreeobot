@@ -664,12 +664,6 @@ def sync_market_race_scores(
 
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
-    try:
-        sync_market_overall_values()
-    except Exception:
-        # A temporary Sheets quota failure must not turn an otherwise readable
-        # Market Value sheet into "no data".
-        pass
     records = _market_records()
     target = nickname.strip().lower()
 
@@ -705,11 +699,10 @@ def get_market_data(nickname: str) -> dict | None:
 
 
 def get_market_top(limit: int = 25, role: str | None = None) -> list[dict]:
-    """List driver/principal diurutin dari Market Value tertinggi. Refresh Overall Skill terlebih dahulu."""
-    try:
-        sync_market_overall_values()
-    except Exception:
-        pass
+    """List driver/principal diurutin dari Market Value tertinggi.
+    Read-only: Overall Skill is refreshed by Development/race write flows,
+    never as a prerequisite for every leaderboard read.
+    """
     records = _market_records()
     rows = []
     role_target = role.strip().lower() if role else None
