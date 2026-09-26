@@ -640,7 +640,7 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
             stories.append(("market_value_change", _article(
                 f"{x['name']} Naik di Market Value",
                 f"Setelah R{round_no}, Market Value {x['name']} bertambah ¢p {x['change']:,.0f}.",
-                [f"Previous: **¢p {x['previous_mv']:,.0f}**.", f"Now: **¢p {x['market_value']:,.0f**.", f"Delta: **¢p {x['change']:+,.0f}**."],
+                [f"Previous: **¢p {x['previous_mv']:,.0f}**.", f"Now: **¢p {x['market_value']:,.0f}**.", f"Delta: **¢p {x['change']:+,.0f}**."],
                 [f"Driver: {x['name']}", f"Change: +¢p {x['change']:,.0f}"],
                 "MARKET VALUE CHANGE",
             )))
