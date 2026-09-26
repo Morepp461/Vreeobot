@@ -18,8 +18,10 @@ from race_analytics_data import (
     get_all_results,
     get_analytics_snapshot,
     head_to_head,
+    rivalry_profile,
     race_record_events,
     season_records_after_race,
+    championship_standings,
 )
 from race_sessions_data import get_sessions, get_session_results
 
@@ -215,7 +217,7 @@ _DAILY_NEWS_WINDOW_MINUTES = 24 * 60
 
 def _news_cooldown_minutes(planned_total: int) -> int:
     """Spread the planned daily queue across the day, never faster than 10m."""
-    planned = max(1, min(int(planned_total), 40))
+    planned = max(1, min(int(planned_total), 50))
     return max(_MIN_NEWS_COOLDOWN_MINUTES, ceil(_DAILY_NEWS_WINDOW_MINUTES / planned))
 
 
@@ -317,17 +319,60 @@ def _start_news_worker(bot, guild_id: str):
         _NEWS_WORKERS[guild_id] = asyncio.create_task(_news_worker(bot, guild_id))
 
 
+async def _publish_immediate_story(bot, guild_id, source_id, story_type, article):
+    """Publish a confirmed race/session result immediately.
+
+    This intentionally bypasses queue + cooldown, but still respects the
+    daily article quota and duplicate log.
+    """
+    if _published(guild_id, source_id, story_type):
+        return False
+    current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+    daily_limit = await asyncio.to_thread(get_daily_article_limit)
+    if current_count >= daily_limit:
+        return False
+    cfg = await asyncio.to_thread(get_paddock_config, guild_id)
+    outputs = [item["channel_id"] for item in cfg["output_channels"]]
+    if not outputs:
+        return False
+    embed = _embed(article)
+    sent = False
+    for channel_id in outputs:
+        channel = bot.get_channel(int(channel_id))
+        if channel is None:
+            continue
+        try:
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            sent = True
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            print(f"Immediate news output error in channel {channel_id}: {exc}")
+    if sent:
+        await asyncio.to_thread(_mark, guild_id, source_id, story_type)
+    return sent
+
+
 async def publish_session_news(bot, guild_id, session_id):
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
     if not cfg["output_channels"]:
         return {"published": 0, "queued": 0, "skipped": 0}
 
     stories = await asyncio.to_thread(build_session_news, guild_id, session_id)
-    added = await asyncio.to_thread(_queue_news, guild_id, session_id, stories)
+    if not stories:
+        return {"published": 0, "queued": 0, "skipped": 0}
+
+    # Confirmed Qualification/Sprint result is the priority update:
+    # publish its main report immediately, independent of queue/cooldown.
+    published = 1 if await _publish_immediate_story(
+        bot, guild_id, session_id, stories[0][0], stories[0][1]
+    ) else 0
+    queued_stories = stories[1:]
+    added = await asyncio.to_thread(_queue_news, guild_id, session_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
-    skipped = max(0, len(stories) - added)
-    return {"published": 0, "queued": added, "skipped": skipped}
+    skipped = max(0, len(queued_stories) - added)
+    return {"published": published, "queued": added, "skipped": skipped}
+
+
 
 
 def delete_session_news(guild_id, session_id):
@@ -408,6 +453,308 @@ def _race_article(race, rows):
     ]
     return _article(headline, lead, body, facts, "RACE REPORT")
 
+
+
+def _market_rows():
+    """Read only public Market Value fields; never touches Development cells."""
+    import sheets
+    try:
+        ws = sheets.get_market_sheet()
+        records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    except Exception:
+        return []
+    rows = []
+    for row in records[6:]:
+        if not row or not row[0]:
+            continue
+        name = str(row[0]).strip()
+        if name.upper() == sheets.MARKET_DATA_END_MARKER:
+            break
+        if len(row) < 14 or str(row[1]).strip().casefold() != "driver":
+            continue
+        try:
+            mv = float(row[11]) if row[11] not in ("", None) else None
+            previous = float(row[12]) if row[12] not in ("", None) else None
+            change = float(row[13]) if row[13] not in ("", None) else None
+        except (TypeError, ValueError):
+            continue
+        rows.append({"name": name, "market_value": mv, "previous_mv": previous, "change": change})
+    return rows
+
+
+def _championship_snapshot(results, races):
+    try:
+        import sheets
+        season = sheets.get_development_config().get("season", 1)
+    except Exception:
+        season = 1
+    return championship_standings(results, races, season)
+
+
+def _standings_before(results, races, race_id):
+    ordered = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+    target_idx = next((i for i, item in enumerate(ordered) if str(item.get("race_id")) == str(race_id)), -1)
+    if target_idx <= 0:
+        return {"drivers": [], "teams": [], "scoring": {}}
+    before_races = ordered[:target_idx]
+    before_ids = {str(r.get("race_id")) for r in before_races}
+    before_results = [r for r in results if str(r.get("race_id")) in before_ids]
+    return _championship_snapshot(before_results, before_races)
+
+
+def _news_analytics_stories(guild_id, race, rows, results, races):
+    """Generate evidence-backed, non-template secondary news angles."""
+    stories = []
+    round_no = race.get("round", "?")
+    circuit = race.get("circuit", "Race Weekend")
+
+    # 8/9 — Grid gain/loss.
+    movements = []
+    for row in rows:
+        grid, pos = _int(row.get("grid")), _int(row.get("pos"))
+        if grid is not None and pos is not None:
+            movements.append((grid - pos, str(row.get("driver", "")).strip(), grid, pos))
+    gains = sorted([x for x in movements if x[0] > 0], reverse=True)
+    losses = sorted([x for x in movements if x[0] < 0])
+    if gains and gains[0][0] >= 3:
+        gain, name, grid, pos = gains[0]
+        stories.append(("grid_gain", _article(
+            f"{name} Lompat {gain} Posisi di {circuit}",
+            f"Dari P{grid} ke P{pos}, {name} mencatat lonjakan grid terbesar pada R{round_no}.",
+            [f"Start **P{grid}** → finis **P{pos}**.", f"Net gain: **+{gain} posisi**.", "Angka diambil langsung dari Grid dan Posisi final."],
+            [f"Driver: {name}", f"Gain: +{gain}", f"Grid: P{grid}", f"Finish: P{pos}"],
+            "GRID GAIN",
+        )))
+    if losses and losses[0][0] <= -3:
+        loss, name, grid, pos = losses[0]
+        stories.append(("grid_loss", _article(
+            f"{name} Terpental {abs(loss)} Posisi dari Grid",
+            f"{name} berakhir di P{pos} setelah start P{grid}; ini penurunan terbesar di R{round_no}.",
+            [f"Perubahan: **P{grid} → P{pos}**.", f"Net loss: **{loss} posisi**.", "Tidak ada interpretasi subjektif di balik angka ini."],
+            [f"Driver: {name}", f"Loss: {loss}", f"Grid: P{grid}", f"Finish: P{pos}"],
+            "GRID LOSS",
+        )))
+
+    ordered_races = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+    target_idx = next((i for i, item in enumerate(ordered_races) if str(item.get("race_id")) == str(race.get("race_id"))), -1)
+    if target_idx >= 0:
+        current_races = ordered_races[:target_idx + 1]
+        current_ids = {str(r.get("race_id")) for r in current_races}
+        current_results = [r for r in results if str(r.get("race_id")) in current_ids]
+    else:
+        current_races, current_results = races, results
+    current = _championship_snapshot(current_results, current_races)
+    before = _standings_before(results, races, str(race.get("race_id", "")))
+    current_drivers = current["drivers"]
+    before_drivers = before["drivers"]
+    before_rank = {x["name"].casefold(): i + 1 for i, x in enumerate(before_drivers)}
+    current_rank = {x["name"].casefold(): i + 1 for i, x in enumerate(current_drivers)}
+
+    # 13 — Podium frequency, only after a fresh podium.
+    latest_podium_names = {
+        str(row.get("driver", "")).strip().casefold()
+        for row in rows
+        if (_int(row.get("pos")) or 99) <= 3 and str(row.get("driver", "")).strip()
+    }
+    freq_candidates = []
+    for item in current_drivers:
+        if item["name"].casefold() not in latest_podium_names:
+            continue
+        starts = int(item.get("starts", 0))
+        podiums = int(item.get("podiums", 0))
+        if starts >= 4:
+            freq_candidates.append((podiums / starts, podiums, starts, item["name"]))
+    if freq_candidates:
+        freq, podiums, starts, name = max(freq_candidates, key=lambda x: (x[0], x[1], -x[2], x[3].casefold()))
+        stories.append(("podium_frequency", _article(
+            f"{name} Menjaga Podium Rate {freq * 100:.1f}%",
+            f"Podium di R{round_no} membuat catatan {name} menjadi {podiums} podium dari {starts} start.",
+            [f"Podium frequency: **{freq * 100:.1f}%**.", f"Catatan kumulatif: **{podiums}/{starts}** race di tiga besar.", "Persentase dihitung dari race result tersimpan."],
+            [f"Driver: {name}", f"Podiums: {podiums}", f"Starts: {starts}", f"Rate: {freq * 100:.1f}%"],
+            "PODIUM FREQUENCY",
+        )))
+
+    # 24 — Championship position progress.
+    movers = []
+    for name, rank in current_rank.items():
+        old = before_rank.get(name)
+        if old is not None and old - rank >= 2:
+            movers.append((old - rank, name, old, rank))
+    if movers:
+        gain, name, old, new = max(movers, key=lambda x: (x[0], -x[3], x[1].casefold()))
+        stories.append(("position_progress", _article(
+            f"{name} Naik {gain} Tingkat di Klasemen",
+            f"R{round_no} menggeser {name} dari P{old} ke P{new} Championship.",
+            [f"Sebelum race: **P{old}**.", f"Sesudah race: **P{new}**.", f"Perubahan: **+{gain} posisi**."],
+            [f"Driver: {name}", f"Before: P{old}", f"After: P{new}", f"Gain: +{gain}"],
+            "POSITION PROGRESS",
+        )))
+
+    # 25/26/27 — Points gap, championship swing, closest battle.
+    if len(current_drivers) >= 2:
+        leader, runner = current_drivers[0], current_drivers[1]
+        current_gap = float(leader["points"]) - float(runner["points"])
+        before_gap = None
+        if len(before_drivers) >= 2:
+            before_gap = float(before_drivers[0]["points"]) - float(before_drivers[1]["points"])
+        if before_gap is not None and abs(current_gap - before_gap) >= 5:
+            direction = "menyempit" if current_gap < before_gap else "melebar"
+            stories.append(("championship_swing", _article(
+                f"Gap Championship {direction.title()} {abs(current_gap - before_gap):g} Poin",
+                f"Jarak {leader['name']}–{runner['name']} berubah dari {before_gap:g} menjadi {current_gap:g} poin setelah R{round_no}.",
+                [f"Sebelum: **{before_gap:g} poin**.", f"Sekarang: **{current_gap:g} poin**.", f"Delta gap: **{current_gap - before_gap:+g} poin**."],
+                [f"Leader: {leader['name']}", f"P2: {runner['name']}", f"Gap: {current_gap:g}"],
+                "CHAMPIONSHIP SWING",
+            )))
+
+        adjacent = []
+        for idx in range(len(current_drivers) - 1):
+            left, right = current_drivers[idx], current_drivers[idx + 1]
+            gap = float(left["points"]) - float(right["points"])
+            adjacent.append((gap, idx + 1, left["name"], right["name"]))
+        if adjacent:
+            gap, rank, a, b = min(adjacent, key=lambda x: (x[0], x[1], x[2].casefold()))
+            if gap <= 5:
+                stories.append(("closest_championship_battle", _article(
+                    f"{a} dan {b} Dipisahkan {gap:g} Poin",
+                    f"Duel terdekat di klasemen kini terjadi di P{rank}–P{rank + 1} setelah R{round_no}.",
+                    [f"{a}: **{current_drivers[rank - 1]['points']:g} poin**.", f"{b}: **{current_drivers[rank]['points']:g} poin**.", f"Margin: **{gap:g} poin**."],
+                    [f"Positions: P{rank} & P{rank + 1}", f"Gap: {gap:g}", f"Pair: {a} vs {b}"],
+                    "CLOSEST CHAMPIONSHIP BATTLE",
+                )))
+
+    # 28 — Recent average finish improvement.
+    ordered_races = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+    race_ids = [str(r.get("race_id")) for r in ordered_races]
+    if len(race_ids) >= 6:
+        recent_ids, prior_ids = set(race_ids[-3:]), set(race_ids[-6:-3])
+        recent_rows = [r for r in results if str(r.get("race_id")) in recent_ids]
+        prior_rows = [r for r in results if str(r.get("race_id")) in prior_ids]
+        improvements = []
+        for name in {str(r.get("driver", "")).strip() for r in recent_rows if str(r.get("driver", "")).strip()}:
+            recent_pos = [_int(r.get("pos")) for r in recent_rows if _key(r.get("driver", "")) == _key(name) and _int(r.get("pos")) is not None]
+            prior_pos = [_int(r.get("pos")) for r in prior_rows if _key(r.get("driver", "")) == _key(name) and _int(r.get("pos")) is not None]
+            if len(recent_pos) >= 2 and len(prior_pos) >= 2:
+                recent_avg, prior_avg = sum(recent_pos) / len(recent_pos), sum(prior_pos) / len(prior_pos)
+                improvements.append((prior_avg - recent_avg, name, prior_avg, recent_avg))
+        improvements = [x for x in improvements if x[0] >= 2]
+        if improvements:
+            delta, name, prior_avg, recent_avg = max(improvements, key=lambda x: (x[0], x[1].casefold()))
+            stories.append(("most_improved", _article(
+                f"{name} Sedang Menanjak",
+                f"Rata-rata finisnya membaik dari P{prior_avg:.1f} ke P{recent_avg:.1f} pada dua blok tiga race terakhir.",
+                [f"Blok sebelumnya: **P{prior_avg:.1f}**.", f"Tiga race terbaru: **P{recent_avg:.1f}**.", f"Perbaikan: **{delta:.1f} posisi/race**."],
+                [f"Driver: {name}", f"Previous avg: {prior_avg:.1f}", f"Recent avg: {recent_avg:.1f}"],
+                "MOST IMPROVED",
+            )))
+
+    # 29 — Team consistency.
+    team_series = {}
+    for team in {str(r.get("team", "")).strip() for r in results if str(r.get("team", "")).strip()}:
+        positions = [_int(r.get("pos")) for r in results if _key(r.get("team", "")) == _key(team) and _int(r.get("pos")) is not None]
+        if len(positions) >= 6:
+            mean = sum(positions) / len(positions)
+            spread = (sum((p - mean) ** 2 for p in positions) / len(positions)) ** 0.5
+            team_series[team] = (spread, mean, len(positions))
+    if team_series:
+        team, (spread, mean, starts) = min(team_series.items(), key=lambda item: (item[1][0], item[1][1], item[0].casefold()))
+        stories.append(("team_consistency", _article(
+            f"{team} Paling Stabil di Finishing Order",
+            f"{team} memiliki sebaran posisi finis paling rapat di antara tim dengan minimal enam result.",
+            [f"Standard deviation posisi: **{spread:.2f}**.", f"Rata-rata finis: **P{mean:.2f}**.", f"Sample: **{starts} result**."],
+            [f"Team: {team}", f"Spread: {spread:.2f}", f"Avg finish: P{mean:.2f}"],
+            "TEAM CONSISTENCY",
+        )))
+
+    # 31/32/33/35/36 — Market Value.
+    market = _market_rows()
+    changed = [x for x in market if x["change"] is not None and x["change"] != 0 and x["market_value"] is not None and x["previous_mv"] is not None]
+    if changed:
+        biggest = max(changed, key=lambda x: (abs(x["change"]), x["name"].casefold()))
+        direction = "naik" if biggest["change"] > 0 else "turun"
+        stories.append(("market_biggest_mover", _article(
+            f"{biggest['name']} Jadi Market Mover Terbesar",
+            f"Market Value {biggest['name']} {direction} ¢p {abs(biggest['change']):,.0f} setelah pembaruan race.",
+            [f"Previous MV: **¢p {biggest['previous_mv']:,.0f}**.", f"Current MV: **¢p {biggest['market_value']:,.0f}**.", f"Perubahan: **¢p {biggest['change']:+,.0f}**."],
+            [f"Driver: {biggest['name']}", f"Change: ¢p {biggest['change']:+,.0f}", f"MV: ¢p {biggest['market_value']:,.0f}"],
+            "BIGGEST MARKET MOVER",
+        )))
+        rising = sorted([x for x in changed if x["change"] > 0], key=lambda x: x["change"], reverse=True)
+        falling = sorted([x for x in changed if x["change"] < 0], key=lambda x: x["change"])
+        if rising:
+            x = rising[0]
+            stories.append(("market_value_change", _article(
+                f"{x['name']} Naik di Market Value",
+                f"Setelah R{round_no}, Market Value {x['name']} bertambah ¢p {x['change']:,.0f}.",
+                [f"Previous: **¢p {x['previous_mv']:,.0f}**.", f"Now: **¢p {x['market_value']:,.0f}**.", f"Delta: **¢p {x['change']:+,.0f}**."],
+                [f"Driver: {x['name']}", f"Change: +¢p {x['change']:,.0f}"],
+                "MARKET VALUE CHANGE",
+            )))
+        if falling:
+            x = falling[0]
+            stories.append(("market_value_drop", _article(
+                f"{x['name']} Kehilangan ¢p {abs(x['change']):,.0f}",
+                f"Market Value {x['name']} turun menjadi ¢p {x['market_value']:,.0f} setelah update terbaru.",
+                [f"Previous: **¢p {x['previous_mv']:,.0f}**.", f"Current: **¢p {x['market_value']:,.0f}**.", f"Delta: **¢p {x['change']:+,.0f}**."],
+                [f"Driver: {x['name']}", f"Drop: ¢p {abs(x['change']):,.0f}"],
+                "MARKET VALUE DROP ALERT",
+            )))
+        x = max(changed, key=lambda item: abs(item["change"]))
+        trend = "RISING" if x["change"] > 0 else "FALLING"
+        stories.append(("market_value_trend", _article(
+            f"Trend MV: {x['name']} {trend}",
+            f"Pergerakan terbaru menempatkan Market Value {x['name']} dalam tren {trend.lower()}.",
+            [f"Previous → Current: **¢p {x['previous_mv']:,.0f} → ¢p {x['market_value']:,.0f}**.", f"Perubahan terakhir: **¢p {x['change']:+,.0f}**.", "Trend ini mendeskripsikan perubahan aktual, bukan prediksi."],
+            [f"Driver: {x['name']}", f"Trend: {trend}", f"Delta: ¢p {x['change']:+,.0f}"],
+            "MARKET VALUE TREND",
+        )))
+        milestones = []
+        for x in changed:
+            if x["previous_mv"] is None:
+                continue
+            old_bucket, new_bucket = int(x["previous_mv"] // 10000), int(x["market_value"] // 10000)
+            if old_bucket != new_bucket:
+                boundary = (new_bucket if x["change"] > 0 else old_bucket) * 10000
+                milestones.append((x, boundary))
+        if milestones:
+            x, boundary = max(milestones, key=lambda item: abs(item[0]["change"]))
+            verb = "Menembus" if x["change"] > 0 else "Melewati ke bawah"
+            stories.append(("market_value_milestone", _article(
+                f"{x['name']} {verb} ¢p {boundary:,.0f}",
+                f"Market Value {x['name']} melewati batas ¢p {boundary:,.0f} pada update R{round_no}.",
+                [f"Previous: **¢p {x['previous_mv']:,.0f}**.", f"Current: **¢p {x['market_value']:,.0f}**.", f"Delta: **¢p {x['change']:+,.0f}**."],
+                [f"Driver: {x['name']}", f"Milestone: ¢p {boundary:,.0f}"],
+                "MARKET VALUE MILESTONE",
+            )))
+
+    # 44 — Record Cabinet, distinct from individual record alerts.
+    record_events = race_record_events(results, races, str(race.get("race_id", "")))
+    by_driver = {}
+    for event in record_events:
+        by_driver.setdefault(event["name"].casefold(), []).append(event)
+    for events in by_driver.values():
+        if len(events) >= 2:
+            name = events[0]["name"]
+            categories = [event["label"].split(":")[0] for event in events]
+            stories.append(("record_cabinet", _article(
+                f"{name} Tambah {len(categories)} Isi ke Record Cabinet",
+                f"R{round_no} membuat {name} menambah beberapa kategori record sekaligus.",
+                [f"Record baru: **{' • '.join(categories)}**.", "Cabinet hanya menghitung record yang benar-benar terpecahkan pada race terbaru."],
+                [f"Driver: {name}", f"New records: {len(categories)}"],
+                "RECORD CABINET",
+            )))
+            break
+
+    return stories
 
 
 def build_race_news(guild_id, race_id):
@@ -499,18 +846,40 @@ def build_race_news(guild_id, race_id):
             if best is None or score < best[0]:
                 best = (score, h2h, total)
 
+
     if best:
         _, h2h, total = best
-        stories.append(("rivalry", _article(
-            f"{h2h['a']} vs {h2h['b']}: H2H Terbaru",
-            f"R{race['round']} menambah satu pertemuan pada duel {h2h['a']} vs {h2h['b']}.",
-            [
-                f"Setelah **{total}** pertemuan lengkap, {h2h['a']} unggul **{h2h['a_wins']}** kali dan {h2h['b']} unggul **{h2h['b_wins']}** kali.",
-                f"Imbang: **{h2h['ties']}**.",
-            ],
-            [f"Meetings: {total}", f"{h2h['a']}: {h2h['a_wins']}", f"{h2h['b']}: {h2h['b_wins']}", f"Ties: {h2h['ties']}"],
-            "RIVALRY",
-        )))
+        try:
+            import sheets
+            season = sheets.get_development_config().get("season", 1)
+            profile = rivalry_profile(results, races, guild_id, h2h["a"], h2h["b"], season)
+            recent = profile["last5_race"]
+            stories.append(("rivalry_profile", _article(
+                f"Rivalry Profile: {profile['a']} vs {profile['b']}",
+                f"R{race['round']} membawa duel ini ke {profile['meetings']} pertemuan race.",
+                [
+                    f"Race H2H: **{profile['race']['a_wins']}–{profile['race']['b_wins']}**, imbang {profile['race']['ties']}.",
+                    f"5 race terakhir: **{profile['a']} {recent[profile['a']]}–{recent[profile['b']]} {profile['b']}**.",
+                    f"Championship: **{profile['championship'][profile['a']]}–{profile['championship'][profile['b']]} poin**.",
+                    f"Race streak: **{profile['race_streak']['driver'] or 'tidak ada'} ({profile['race_streak']['length']})**.",
+                ],
+                [f"Drivers: {profile['a']} vs {profile['b']}", f"Meetings: {profile['meetings']}", f"Close races: {profile['close_races']}", f"Activity: {profile['activity']}"],
+                "RIVALRY PROFILE",
+            )))
+        except Exception:
+            stories.append(("rivalry", _article(
+                f"{h2h['a']} vs {h2h['b']}: H2H Terbaru",
+                f"R{race['round']} menambah satu pertemuan pada duel {h2h['a']} vs {h2h['b']}.",
+                [
+                    f"Setelah **{total}** pertemuan lengkap, {h2h['a']} unggul **{h2h['a_wins']}** kali dan {h2h['b']} unggul **{h2h['b_wins']}** kali.",
+                    f"Imbang: **{h2h['ties']}**.",
+                ],
+                [f"Meetings: {total}", f"{h2h['a']}: {h2h['a_wins']}", f"{h2h['b']}: {h2h['b_wins']}", f"Ties: {h2h['ties']}"],
+                "RIVALRY",
+            )))
+
+
+    stories.extend(_news_analytics_stories(guild_id, race, rows, results, races))
 
     return stories
 
@@ -536,8 +905,17 @@ async def publish_race_news(bot, guild_id, race_id):
         return {"published": 0, "queued": 0, "skipped": 0}
 
     stories = await asyncio.to_thread(build_race_news, guild_id, race_id)
-    added = await asyncio.to_thread(_queue_news, guild_id, race_id, stories)
+    if not stories:
+        return {"published": 0, "queued": 0, "skipped": 0}
+
+    # Confirmed Race result is the priority update:
+    # publish the main race report immediately, independent of queue/cooldown.
+    published = 1 if await _publish_immediate_story(
+        bot, guild_id, race_id, stories[0][0], stories[0][1]
+    ) else 0
+    queued_stories = stories[1:]
+    added = await asyncio.to_thread(_queue_news, guild_id, race_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
-    skipped = max(0, len(stories) - added)
-    return {"published": 0, "queued": added, "skipped": skipped}
+    skipped = max(0, len(queued_stories) - added)
+    return {"published": published, "queued": added, "skipped": max(0, len(queued_stories) - added)}
