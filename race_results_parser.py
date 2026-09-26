@@ -241,6 +241,31 @@ def _read_gap_candidates(image: np.ndarray) -> list[str]:
                 values.append(normalized)
     return values
 
+def _derive_gaps_from_finish_times(rows: list[dict[str, str]]) -> None:
+    """Derive FGC race gaps from final times when both values are available."""
+    def to_ms(value: str) -> int | None:
+        match = re.fullmatch(r"(\d+):(\d{2}):(\d{2})\.(\d{3})", value.strip())
+        if not match:
+            return None
+        return (
+            int(match.group(1)) * 3_600_000
+            + int(match.group(2)) * 60_000
+            + int(match.group(3)) * 1_000
+            + int(match.group(4))
+        )
+
+    finished = [(index, to_ms(row.get("time", ""))) for index, row in enumerate(rows)]
+    winner_ms = next((value for _, value in finished if value is not None), None)
+    if winner_ms is None:
+        return
+
+    for index, value in finished:
+        if value is None:
+            continue
+        gap_ms = max(0, value - winner_ms)
+        seconds = gap_ms / 1000
+        rows[index]["gap"] = f"+{seconds:.3f}"
+
 def _normalize_gap(value: str) -> str:
     value = value.strip().replace(",", ".")
     m = re.search(r"\+\s*(\d+(?:\.\d{3})?)\s*Laps?", value, re.I)
@@ -824,6 +849,7 @@ def parse_race_image(
 
     if session_type in {"RACE", "SPRINT"}:
         _cohere_result_times(rows, time_candidates_by_row)
+        _derive_gaps_from_finish_times(rows)
 
     if session_type == "RACE":
         circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
