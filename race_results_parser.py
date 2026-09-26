@@ -114,7 +114,7 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
     for candidates in candidates_by_row:
         seen: set[tuple[int, int]] = set()
         for value, weight in candidates:
-            match = re.fullmatch(r"(\\d):(\\d{2}):(\\d{2})\\.(\\d{3})", value)
+            match = re.fullmatch(r"(\d):(\d{2}):(\d{2})\.(\d{3})", value)
             if not match:
                 continue
             prefix = (int(match.group(1)), int(match.group(2)))
@@ -138,7 +138,7 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
             row["time"] = chosen
             continue
         for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True):
-            match = re.fullmatch(r"\\d:\\d{2}:(\\d{2})\\.(\\d{3})", value)
+            match = re.fullmatch(r"\d:\d{2}:(\d{2})\.(\d{3})", value)
             if match:
                 row["time"] = f"{prefix_text}{match.group(1)}.{match.group(2)}"
                 break
