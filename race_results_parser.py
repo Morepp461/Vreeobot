@@ -297,7 +297,10 @@ def _detect_table_columns(
 ) -> dict[str, tuple[int, int]] | None:
     """Detect row OCR crops from the table's own header anchors."""
     h, w = image.shape[:2]
-    header_height = max(55, min(240, int((row_step or max(45, h // 30)) * 1.8)))
+    # Search a generous band above the table. Screenshot crops can place the
+    # header farther from the first row separator than the old fixed band.
+    cadence = row_step or max(45, h // 30)
+    header_height = max(120, min(int(h * 0.38), int(cadence * 5.0)))
     top = max(0, first_line_y - header_height)
     header = image[top:max(top + 20, first_line_y - 2), :]
 
@@ -338,12 +341,16 @@ def _detect_table_columns(
                     continue
                 x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 6
                 for key, names in aliases.items():
-                    if key in found:
-                        continue
-                    if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.68):
-                        found[key] = x
+                    if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.62):
+                        absolute_y = top + (float(data["top"][i]) + float(data["height"][i]) / 2) / 6
+                        distance = abs(first_line_y - absolute_y)
+                        prev_distance = found.get("__" + key)
+                        if key not in found or prev_distance is None or distance < prev_distance:
+                            found[key] = x
+                            found["__" + key] = distance
                         break
 
+    found = {key: value for key, value in found.items() if not key.startswith("__")}
     required = ("pos", "name", "time", "gap") + (("grid",) if require_grid else ())
     if not all(key in found for key in required):
         return None
