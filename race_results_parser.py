@@ -539,25 +539,40 @@ def _cluster_result_rows(
 
     def looks_like_result(cluster: list[_OCRToken]) -> bool:
         text = " ".join(item.text for item in cluster)
-        if re.search(r"\d{1,2}:\d{2}", text):
-            return True
-        if re.search(r"\bDNF\b|\bLaps?\b", text, re.I):
-            return True
-        if "pos" in anchors:
-            pos_limit = (anchors.get("pos", 0) + anchors.get("name", 0)) / 2
-            if any(
+        has_time = bool(re.search(r"\d{1,2}:\d{2}", text))
+        has_laps = bool(re.search(r"\bDNF\b|\bLaps?\b", text, re.I))
+        has_position = False
+        if "pos" in anchors and "name" in anchors:
+            pos_limit = (anchors["pos"] + anchors["name"]) / 2
+            has_position = any(
                 item.x < pos_limit + 25
-                and re.fullmatch(r"(?:\d{1,2}|DNF)", re.sub(r"[^0-9A-Za-z]", "", item.text), re.I)
+                and re.fullmatch(
+                    r"(?:\d{1,2}|DNF)",
+                    re.sub(r"[^0-9A-Za-z]", "", item.text),
+                    re.I,
+                )
                 for item in cluster
-            ):
-                return True
-        if "name" in anchors and "team" in anchors:
-            if any(
+            )
+        has_name_area = bool(
+            "name" in anchors
+            and "team" in anchors
+            and any(
                 anchors["name"] + 35 <= item.x <= anchors["team"] - 35
+                and not re.fullmatch(r"\d+", item.text)
                 for item in cluster
-            ):
-                return True
-        return False
+            )
+        )
+        has_team_area = bool(
+            "team" in anchors
+            and any(item.x >= anchors["team"] - 35 for item in cluster)
+        )
+        # Header metadata can contain a time but does not contain result-row
+        # position/name/team evidence. Never treat a lone time as a result row.
+        return (
+            has_position
+            or (has_name_area and (has_time or has_team_area or has_laps))
+            or (has_team_area and (has_time or has_laps))
+        )
 
     cluster_rows: list[tuple[float, list[_OCRToken]]] = []
     for cluster in clusters:
@@ -1093,23 +1108,38 @@ def parse_race_image(
 
         grid = _extract_grid(row_tokens, anchors)
         raw_time, raw_gap = _extract_time_gap(row_tokens, anchors)
+        time_candidates: list[tuple[str, int]] = []
+        parsed_gap_candidates: list[tuple[float, int]] = []
 
-        # Token OCR is the primary path. Crop OCR is only a targeted recovery
-        # when a field is visibly present but token OCR failed.
-        if "time" in anchors and not _normalize_time(raw_time):
+        normalized_from_tokens = _normalize_time(raw_time)
+        if normalized_from_tokens:
+            time_candidates = [(normalized_from_tokens, 3)]
+
+        # Token OCR is primary. Crop OCR is only a targeted recovery for a
+        # visibly present time that token OCR failed to normalize.
+        if not time_candidates and "time" in anchors:
             time_crop = image[
                 max(0, int(center_y - 42)):min(h, int(center_y + 42)),
-                max(0, int(anchors["time"] - 160)):min(w, int(
-                    anchors.get("gap", anchors["time"] + 180) - 70
-                )),
+                max(0, int(anchors["time"] - 160)):min(
+                    w,
+                    int(anchors.get("gap", anchors["time"] + 180) - 70),
+                ),
             ]
-            time_candidates = _read_time_candidates(time_crop)
-        else:
-            normalized = _normalize_time(raw_time)
-            time_candidates = [(normalized, 3)] if normalized else []
-        if not time_candidates:
-            # Full-row OCR catches split/duplicated digits such as
-            # "1:352:25,386" that Tesseract sometimes emits in narrow columns.
+            time_candidates = [
+                (value, 4) for value in _read_time_candidates(time_crop)
+            ]
+            if time_candidates:
+                raw_time = time_candidates[0][0]
+
+        normalized_gap_from_tokens = _normalize_gap(raw_gap)
+        if normalized_gap_from_tokens and "Laps" not in normalized_gap_from_tokens:
+            match = re.search(r"(\d+(?:\.\d{3})?)", normalized_gap_from_tokens)
+            if match:
+                parsed_gap_candidates.append((float(match.group(1)), 3))
+
+        # One full-row OCR retry catches split/duplicated time digits and the
+        # DNF "+21 Laps" form without assuming a fixed row layout.
+        if not time_candidates or not normalized_gap_from_tokens:
             full_row = _ocr(
                 image[
                     max(0, int(center_y - 42)):min(h, int(center_y + 42)),
@@ -1122,31 +1152,50 @@ def parse_race_image(
                 r"\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3,4}",
                 full_row,
             )
-            if time_match:
+            if time_match and not time_candidates:
                 normalized = _normalize_time(time_match.group(0))
                 if normalized:
                     time_candidates = [(normalized, 8)]
                     raw_time = normalized
-                after_time = full_row[time_match.end():]
-                gap_match = re.search(
-                    r"(?:\+\s*)?(\d+)[.,](\d{3})(?:\s*Laps?)?",
-                    after_time,
-                    re.I,
-                )
-                if gap_match:
-                    gap_value = float(f"{gap_match.group(1)}.{gap_match.group(2)}")
-                    raw_gap = f"+{gap_value:.3f}"
-                    gap_candidates_by_row.append([(gap_value, 8)])
-                else:
-                    gap_candidates_by_row.append([])
-            else:
-                gap_candidates_by_row.append([])
-        else:
-            raw_time = time_candidates[0][0]
 
-        if not gap_candidates_by_row or len(gap_candidates_by_row) < row_index + 1:
-            parsed_gap_candidates: list[tuple[float, int]] = []
-            normalized_gap = _normalize_gap(raw_gap)
+            after_time = full_row[time_match.end():] if time_match else full_row
+            gap_match = re.search(
+                r"(?:\+\s*)?(\d+)[.,](\d{3})(?:\s*Laps?)?",
+                after_time,
+                re.I,
+            )
+            if gap_match and not parsed_gap_candidates:
+                gap_value = float(f"{gap_match.group(1)}.{gap_match.group(2)}")
+                raw_gap = f"+{gap_value:.3f}"
+                parsed_gap_candidates.append((gap_value, 8))
+
+            if re.search(r"\+\s*\d+\s*Laps?", full_row, re.I):
+                laps_match = re.search(r"\+\s*(\d+)\s*Laps?", full_row, re.I)
+                if laps_match:
+                    raw_gap = f"+{laps_match.group(1)} Laps"
+
+        # If gap token OCR is missing, do one narrow crop retry.
+        if not raw_gap and "gap" in anchors:
+            gap_crop = image[
+                max(0, int(center_y - 42)):min(h, int(center_y + 42)),
+                max(0, int(anchors["gap"] - 130)):min(
+                    w,
+                    int(anchors.get("stops", anchors["gap"] + 160) - 35),
+                ),
+            ]
+            gap_candidates = _read_gap_candidates(gap_crop)
+            if gap_candidates:
+                raw_gap = gap_candidates[0]
+                parsed_gap_candidates = []
+                for value in gap_candidates:
+                    match = re.search(r"(\d+(?:\.\d{3})?)", value)
+                    if match and "Laps" not in value:
+                        parsed_gap_candidates.append((float(match.group(1)), 2))
+
+        time_candidates_by_row.append(time_candidates)
+        gap_candidates_by_row.append(parsed_gap_candidates)
+
+        normalized_gap = _normalize_gap(raw_gap)
             if normalized_gap and "Laps" not in normalized_gap:
                 match = re.search(r"(\d+(?:\.\d{3})?)", normalized_gap)
                 if match:
