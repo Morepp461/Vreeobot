@@ -290,7 +290,11 @@ def get_autoreact_sheet():
 
 
 def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
-    """Return {guild_id: {channel_id: [emoji, ...]}} buat semua server sekaligus."""
+    """Return all auto-react config with a short shared read cache."""
+    key = "autoreact_config_all"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
     ws = get_autoreact_sheet()
     records = ws.get_all_values()
     result: dict[str, dict[str, list[str]]] = {}
@@ -299,10 +303,11 @@ def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
             continue
         guild_id, channel_id, emojis_str = row[0], row[1], row[2]
         result.setdefault(guild_id, {})[channel_id] = emojis_str.split("|")
-    return result
+    return _cache_set(key, result)
 
 
 def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
+    _cache_invalidate("autoreact_config_all")
     ws = get_autoreact_sheet()
     records = ws.get_all_values()
     emojis_str = "|".join(emojis)
@@ -314,6 +319,7 @@ def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
 
 
 def remove_autoreact_channel(guild_id: str, channel_id: str):
+    _cache_invalidate("autoreact_config_all")
     ws = get_autoreact_sheet()
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
@@ -404,7 +410,11 @@ def get_highlight_sheet():
 
 
 def get_all_highlight_watch() -> dict[str, dict[str, int]]:
-    """Return {guild_id: {channel_id: threshold}} buat semua server sekaligus."""
+    """Return all highlight watches with a short shared read cache."""
+    key = "highlight_watch_all"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
     ws = get_highlight_sheet()
     records = ws.get_all_values()
     result: dict[str, dict[str, int]] = {}
@@ -416,10 +426,11 @@ def get_all_highlight_watch() -> dict[str, dict[str, int]]:
             result.setdefault(guild_id, {})[channel_id] = int(threshold)
         except ValueError:
             continue
-    return result
+    return _cache_set(key, result)
 
 
 def upsert_highlight_watch(guild_id: str, channel_id: str, threshold: int):
+    _cache_invalidate("highlight_watch_all")
     ws = get_highlight_sheet()
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
@@ -430,6 +441,7 @@ def upsert_highlight_watch(guild_id: str, channel_id: str, threshold: int):
 
 
 def remove_highlight_watch(guild_id: str, channel_id: str):
+    _cache_invalidate("highlight_watch_all")
     ws = get_highlight_sheet()
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
