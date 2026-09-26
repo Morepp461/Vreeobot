@@ -594,99 +594,42 @@ def sync_market_race_scores(
     achievement: dict[str, float],
     adjustments: dict[str, float] | None = None,
 ) -> None:
-    """Sync race scores with a bounded private MV decline using batched Sheets IO."""
-    ws = get_market_sheet()
-    adjustments = adjustments or {}
+    """Sync race-derived Market Value inputs.
 
-    # Two reads only: one formula snapshot and one evaluated-value snapshot.
-    # The old implementation performed a cell read/write cycle for every driver.
-    formula_records = ws.get_all_values(value_render_option="FORMULA")
+    The Market Value sheet is authoritative for all calculated columns.
+    The bot is only allowed to write Performance (E), Overall Skill (F),
+    and Achievement (G). Market Value Score, Market Value, Previous MV,
+    adjustments, and formulas must never be written by the bot.
+    """
+    ws = get_market_sheet()
     value_records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    base_value = _parse_mv(_num_or_none(value_records[2], 4)) if len(value_records) > 2 else None
-    base_value = base_value or 75000.0
 
     updates: list[dict] = []
-    formula_updates: list[dict] = []
-    header_needs_update = len(value_records) >= 6 and (
-        len(value_records[5]) < MARKET_ADJUSTMENT_COL
-        or str(value_records[5][MARKET_ADJUSTMENT_COL - 1]).strip() != "MV Adjustment"
-    )
-
     for idx, row in enumerate(value_records[6:], start=7):
         if not row or not row[0]:
             continue
         if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
             break
-        if str(row[1]).strip().casefold() != "driver":
+        if len(row) < 2 or str(row[1]).strip().casefold() != "driver":
             continue
 
         key = str(row[0]).strip().casefold()
-        old_mv = _parse_mv(_num_or_none(row, 11))
-        # Previous MV is a historical snapshot, written in the same batch as
-        # race-derived inputs.
-        if old_mv is not None:
-            updates.append({"range": f"M{idx}", "values": [[old_mv]]})
+        current = list(row[4:7])
+        while len(current) < 3:
+            current.append("")
 
-        row_values = list(row[4:7])
-        while len(row_values) < 3:
-            row_values.append("")
-        row_values[0] = performance.get(key, 0.0)
-        row_values[2] = achievement.get(key, 0.0)
-        updates.append({"range": f"E{idx}:G{idx}", "values": [row_values]})
+        # Only these three cells are bot-owned inputs.
+        current[0] = performance.get(key, 0.0)   # E: Performance
+        current[2] = achievement.get(key, 0.0)   # G: Achievement
 
-        formula_row = formula_records[idx - 1] if idx - 1 < len(formula_records) else []
-        k_formula = str(formula_row[10]).strip() if len(formula_row) > 10 else ""
-        if k_formula.startswith("=") and "O" + str(idx) not in k_formula:
-            base_formula = k_formula[1:]
-            formula_updates.append({
-                "range": f"K{idx}",
-                "values": [[f'=IF(({base_formula})="","",({base_formula})+O{idx})']],
-            })
-
-        # Reconstruct the published six-factor score from evaluated E:J values
-        # after substituting the new Performance/Achievement values. This avoids
-        # a third Sheets read just to let K recalculate.
-        skill = _num_or_none(row, 5)      # F: Overall Skill
-        activity = _num_or_none(row, 7)   # H: Activity
-        license_score = _num_or_none(row, 8)  # I: License Score
-        contract_score = _num_or_none(row, 9) # J: Contract Score
-        if skill is None or activity is None or license_score is None or contract_score is None:
-            continue
-        new_performance = float(row_values[0])
-        new_achievement = float(row_values[2])
-        base_score = round(
-            license_score * 0.10
-            + contract_score * 0.10
-            + new_performance * 0.25
-            + skill * 0.25
-            + new_achievement * 0.15
-            + activity * 0.15,
-            2,
-        )
-        # K may already contain the previous private adjustment; remove it so
-        # the new adjustment is always relative to the clean six-factor score.
-        requested = float(adjustments.get(key, 0.0))
-        target_score = base_score + requested
-        target_mv = base_value * target_score / 100.0
-        allowed_floor = MARKET_DECLINE_FLOOR
-        if old_mv is not None:
-            allowed_floor = max(MARKET_DECLINE_FLOOR, old_mv * (1.0 - MARKET_MAX_DECLINE_RATE))
-        if target_mv < allowed_floor:
-            target_score = allowed_floor / base_value * 100.0
-        target_score = max(target_score, MARKET_DECLINE_FLOOR / base_value * 100.0)
-        final_adjustment = target_score - base_score
         updates.append({
-            "range": f"O{idx}",
-            "values": [[round(final_adjustment, 4)]],
+            "range": f"E{idx}:G{idx}",
+            "values": [current],
         })
 
-    if header_needs_update:
-        updates.insert(0, {"range": f"O6", "values": [["MV Adjustment"]]})
-    updates.extend(formula_updates)
     if updates:
         ws.batch_update(updates)
     _invalidate_market_cache()
-
 
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
@@ -731,11 +674,7 @@ def get_market_data(nickname: str) -> dict | None:
 
 
 def get_market_top(limit: int = 10, role: str | None = None) -> list[dict]:
-    """List driver/principal diurutin dari Market Value tertinggi. Bisa difilter per role."""
-    try:
-        sync_market_overall_values()
-    except Exception:
-        pass
+    """List driver/principal diurutin dari Market Value tertinggi. Read-only."""
     records = _market_records()
     rows = []
     role_target = role.strip().lower() if role else None
