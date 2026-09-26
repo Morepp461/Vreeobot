@@ -836,6 +836,8 @@ def build_race_news(guild_id, race_id):
             )))
 
 
+    stories.extend(_news_analytics_stories(guild_id, race, rows, results, races))
+
     return stories
 
 
