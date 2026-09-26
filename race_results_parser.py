@@ -294,6 +294,53 @@ def _detect_row_lines(image: np.ndarray) -> list[int]:
 
 
 
+def _select_table_boundaries(
+    lines: list[int],
+    expected_rows: int | None,
+    image_height: int,
+) -> list[int]:
+    """Select the actual result-table boundaries from detected horizontal lines."""
+    if not lines:
+        return []
+    if not expected_rows or expected_rows < 1:
+        return lines
+
+    target = expected_rows + 1
+    if len(lines) == target:
+        return lines
+
+    if len(lines) > target:
+        best_window = None
+        best_score = float("inf")
+        for start in range(0, len(lines) - target + 1):
+            window = lines[start:start + target]
+            diffs = np.diff(window)
+            if len(diffs) == 0 or np.any(diffs <= 0):
+                continue
+            median = float(np.median(diffs))
+            if median <= 0:
+                continue
+            # Prefer a regular row cadence. This naturally excludes a larger
+            # header/border gap before the real first result row.
+            deviation = float(np.mean(np.abs(diffs - median)))
+            relative = deviation / median
+            score = relative + (0.001 * start)
+            if score < best_score:
+                best_score = score
+                best_window = window
+        if best_window is not None:
+            return best_window
+
+    # If the bottom separator is not detected, add exactly one boundary.
+    if len(lines) == expected_rows:
+        step = int(np.median(np.diff(lines))) if len(lines) > 1 else max(45, image_height // 30)
+        final_boundary = min(image_height - 5, lines[-1] + step)
+        if final_boundary > lines[-1]:
+            return lines + [final_boundary]
+
+    return lines[:target]
+
+
 def _classify_marker(image: np.ndarray, center_x: int, center_y: int) -> str | None:
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     yy, xx = np.ogrid[:image.shape[0], :image.shape[1]]
@@ -473,13 +520,8 @@ def parse_race_image(
 
     h, w = image.shape[:2]
     rows: list[dict[str, str]] = []
-    boundaries = list(lines)
-    if boundaries:
-        step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else int(h * 0.034)
-        final_boundary = min(h - 5, boundaries[-1] + step)
-        if final_boundary > boundaries[-1]:
-            boundaries.append(final_boundary)
-
+    expected_rows = len([d for d in (known_drivers or []) if str(d).strip()])
+    boundaries = _select_table_boundaries(lines, expected_rows, h)
     row_step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else None
     session_type = str(session_type or "RACE").upper()
     columns = _detect_table_columns(
@@ -551,6 +593,22 @@ def parse_race_image(
             whitelist="0123456789:,.+-Laps",
             scale=4,
         )
+
+        # Row-level fallback: if a narrow column crop misses text because of
+        # anti-aliasing/italic rendering, OCR the complete row and recover the
+        # known team/time from the same visual row. This is a fallback only.
+        if (not raw_time or not raw_gap or not team) and known_teams:
+            full_row = _ocr(image[y1:y2, :], psm=6, scale=4)
+            if not team:
+                team = _canonicalize(full_row, known_teams, threshold=0.72)
+            if not raw_time:
+                time_match = re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}\b", full_row)
+                if time_match:
+                    raw_time = time_match.group(0)
+            if not raw_gap:
+                gap_match = re.search(r"\+\s*\d+[.,]\d{3}(?:\s*Laps?)?", full_row, re.I)
+                if gap_match:
+                    raw_gap = gap_match.group(0)
 
         is_dnf = bool(re.search(r"\bDNF\b|Laps", raw_time, re.I) or re.search(r"\bDNF\b", raw_gap, re.I))
         if is_dnf:
