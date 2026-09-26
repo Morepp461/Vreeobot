@@ -737,10 +737,15 @@ def _repair_displayed_positions(
     # positions bracket exactly one/more missing row positions, fill the gap.
     observed: list[tuple[int, int]] = []
     for index, candidates in enumerate(numeric):
-        if not candidates:
-            continue
-        value, _ = max(candidates, key=lambda item: item[1])
-        observed.append((index, value))
+        # Keep every reasonably confident OCR candidate as an anchor. A single
+        # glyph can be misread with slightly higher confidence (e.g. 12→2),
+        # while the correct multi-digit candidate is still present.
+        seen_values: set[int] = set()
+        for value, confidence in candidates:
+            if confidence < 3 or value in seen_values:
+                continue
+            seen_values.add(value)
+            observed.append((index, value))
 
     for left_index, left_value in observed:
         for right_index, right_value in observed:
