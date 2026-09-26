@@ -673,8 +673,9 @@ def market_value_adjustments(
         ]
         rows.sort(key=lambda r: _int(r.get("round")) if _int(r.get("round")) is not None else 9999)
         dnf_rows = [r for r in rows[-3:] if not is_finished(r)]
-        if dnf_rows:
-            adjustments[name_key] -= min(2.25, 0.75 * len(dnf_rows))
+        # One isolated DNF is the grace-period case; repeated DNF starts the penalty.
+        if len(dnf_rows) >= 2:
+            adjustments[name_key] -= min(1.5, 0.75 * (len(dnf_rows) - 1))
 
         if len(rows) >= 6:
             previous = [_int(r.get("pos")) for r in rows[-6:-3]]
