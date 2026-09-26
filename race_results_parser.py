@@ -218,6 +218,40 @@ def _format_time_ms(total_ms: int) -> str:
     seconds, milliseconds = divmod(remainder, 1_000)
     return f"{hours}:{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
+
+def _read_gap_candidates(image: np.ndarray) -> list[str]:
+    """Read displayed FGC gaps through multiple OCR passes."""
+    if image.size == 0:
+        return []
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    variants = [
+        gray,
+        cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1],
+        cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1],
+        cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY, 31, 5
+        ),
+    ]
+    candidates: list[str] = []
+    for processed in variants:
+        enlarged = cv2.resize(
+            processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC
+        )
+        for psm in (7, 6):
+            text = pytesseract.image_to_string(
+                enlarged,
+                config=(
+                    f"--psm {psm} "
+                    "-c tessedit_char_whitelist=0123456789:,.+-Laps"
+                ),
+            ).strip()
+            normalized = _normalize_gap(text)
+            if normalized and normalized not in candidates:
+                candidates.append(normalized)
+    return candidates
+
+
 def _normalize_gap(value: str) -> str:
     value = value.strip().replace(",", ".")
     m = re.search(r"\+\s*(\d+(?:\.\d{3})?)\s*Laps?", value, re.I)
