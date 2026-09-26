@@ -563,21 +563,42 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     if pos == 1:
                         teams[team.casefold()]["sprint_wins"] += 1
 
-    # Pole is already authoritative in RaceMeta and avoids a second full
-    # Qualification-session scan for every championship request.
+    # Pole and fastest-lap bonuses are authoritative in RaceMeta.
+    # Qualification sessions are already linked through pole_driver, while
+    # fastest-lap bonus is applied directly from the imported race metadata.
     for race in races:
         pole_driver = str(race.get("pole_driver", "")).strip()
-        if not pole_driver:
-            continue
-        d = ensure(pole_driver, "")
-        d["points"] += int(scoring.get("pole_bonus", 2))
-        for row in results:
-            if str(row.get("race_id", "")) == str(race.get("race_id", "")) and _key(row.get("driver", "")) == _key(pole_driver):
-                team = str(row.get("team", "")).strip()
-                if team:
-                    teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
-                    teams[team.casefold()]["points"] += int(scoring.get("pole_bonus", 2))
-                break
+        fastest_driver = str(race.get("fastest_lap_driver", "")).strip()
+        pole_bonus = int(scoring.get("pole_bonus", 2))
+        fastest_bonus = int(scoring.get("fastest_lap_bonus", 0))
+
+        if pole_driver and pole_bonus:
+            d = ensure(pole_driver, "")
+            d["points"] += pole_bonus
+            for row in results:
+                if (
+                    str(row.get("race_id", "")) == str(race.get("race_id", ""))
+                    and _key(row.get("driver", "")) == _key(pole_driver)
+                ):
+                    team = str(row.get("team", "")).strip()
+                    if team:
+                        teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
+                        teams[team.casefold()]["points"] += pole_bonus
+                    break
+
+        if fastest_driver and fastest_bonus:
+            d = ensure(fastest_driver, "")
+            d["points"] += fastest_bonus
+            for row in results:
+                if (
+                    str(row.get("race_id", "")) == str(race.get("race_id", ""))
+                    and _key(row.get("driver", "")) == _key(fastest_driver)
+                ):
+                    team = str(row.get("team", "")).strip()
+                    if team:
+                        teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
+                        teams[team.casefold()]["points"] += fastest_bonus
+                    break
 
 
     def sort_key(item):
