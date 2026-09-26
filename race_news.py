@@ -288,7 +288,11 @@ async def _news_worker(bot, guild_id: str):
             for channel_id in outputs:
                 channel = bot.get_channel(int(channel_id))
                 if channel is None:
-                    continue
+                    try:
+                        channel = await bot.fetch_channel(int(channel_id))
+                    except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                        print(f"News channel lookup error in channel {channel_id}: {exc}")
+                        continue
                 try:
                     await channel.send(
                         embed=embed,
@@ -352,7 +356,11 @@ async def _publish_immediate_story(
     for channel_id in outputs:
         channel = bot.get_channel(int(channel_id))
         if channel is None:
-            continue
+            try:
+                channel = await bot.fetch_channel(int(channel_id))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                print(f"Immediate news channel lookup error in channel {channel_id}: {exc}")
+                continue
         try:
             await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
             sent = True
