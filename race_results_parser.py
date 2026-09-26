@@ -821,11 +821,10 @@ def parse_race_image(
 
         tyre_range = columns.get("stops")
         if tyre_range:
-            # The first marker can sit left of the OCR "Stops" label. Extend
-            # toward the Gap boundary rather than using a screenshot theme/color.
-            gap_right = columns.get("gap", (0, tyre_range[0]))[1]
-            left = max(0, min(tyre_range[0] - 20, gap_right + 6))
-            tyre_range = (left, min(w, tyre_range[1]))
+            # FGC's first tyre marker sits roughly 20-40 px left of the
+            # structural Stops anchor. Use a fixed geometry gutter around that
+            # anchor; never infer the division/theme from its color.
+            tyre_range = (max(0, tyre_range[0] - 60), min(w, tyre_range[1]))
         elif "gap" in columns:
             # Header OCR can miss "Stops"; the marker column is still the
             # rightmost table column after Gap.
