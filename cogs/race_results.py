@@ -518,10 +518,11 @@ class RaceImportView(discord.ui.View):
             )
             return
 
-        try:
-            await asyncio.to_thread(_sync_market_race_scores, self.guild_id)
-        except Exception as exc:
-            print(f"Market Value race-score sync error: {exc}")
+        if self.session_type == "RACE":
+            try:
+                await asyncio.to_thread(_sync_market_race_scores, self.guild_id)
+            except Exception as exc:
+                print(f"Market Value race-score sync error: {exc}")
 
         try:
             if self.session_type == "RACE":
