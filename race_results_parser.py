@@ -148,10 +148,19 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
         return
 
     # Dynamic programming over the lower second/millisecond fields. FGC rows
-    # are sorted by finish time, so this lets a 3/4/5 OCR confusion be corrected
-    # from the surrounding rows without trusting one OCR pass.
+    # are sorted by finish time, so a large backward jump is treated as OCR
+    # noise rather than a real result ordering.
     states: list[tuple[int, int, int, list[tuple[int, int]]]] = []
-    for row_index, candidates in enumerate(candidates_by_row):
+    first_candidates = candidates_by_row[0] if candidates_by_row else []
+    for candidate_index, (value, weight) in enumerate(first_candidates):
+        candidate_parts = parts(value)
+        if candidate_parts is None:
+            continue
+        lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
+        states.append((candidate_index, lower_ms, weight, [(0, candidate_index)]))
+
+    for row_index in range(1, len(candidates_by_row)):
+        candidates = candidates_by_row[row_index]
         parsed = []
         for candidate_index, (value, weight) in enumerate(candidates):
             candidate_parts = parts(value)
@@ -159,32 +168,34 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
                 continue
             lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
             parsed.append((candidate_index, lower_ms, weight))
-        if not parsed:
+        if not parsed or not states:
             continue
 
         next_states: dict[int, tuple[int, int, list[tuple[int, int]]]] = {}
         for candidate_index, current_ms, weight in parsed:
-            best = (weight, current_ms, [(row_index, candidate_index)])
+            best = None
             for _, previous_ms, previous_score, previous_path in states:
-                if current_ms < previous_ms:
+                # A finish time cannot move backwards by more than OCR noise.
+                if current_ms + 50 < previous_ms:
                     continue
                 score = previous_score + weight
-                if score > best[0]:
-                    best = (score, current_ms, previous_path + [(row_index, candidate_index)])
-            existing = next_states.get(candidate_index)
-            if existing is None or best[0] > existing[0]:
+                candidate = (score, current_ms, previous_path + [(row_index, candidate_index)])
+                if best is None or candidate[0] > best[0]:
+                    best = candidate
+            if best is not None:
                 next_states[candidate_index] = best
-        states = [
-            (candidate_index, score, current_ms, path)
-            for candidate_index, (score, current_ms, path) in next_states.items()
-        ]
+
+        if next_states:
+            states = [
+                (candidate_index, score, current_ms, path)
+                for candidate_index, (score, current_ms, path) in next_states.items()
+            ]
 
     chosen_by_row: dict[int, int] = {}
     if states:
         best_state = max(states, key=lambda state: state[1])
         for row_index, candidate_index in best_state[3]:
             chosen_by_row[row_index] = candidate_index
-
 
     prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
     for row_index, (row, candidates) in enumerate(zip(rows, candidates_by_row)):
