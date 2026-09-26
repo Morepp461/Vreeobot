@@ -611,6 +611,7 @@ def sync_market_race_scores(
 
     updates: list[dict] = []
     adjustment_rows: list[int] = []
+    adjustment_updates: list[dict] = []
 
     for idx, row in enumerate(value_records[6:], start=7):
         if not row or not row[0]:
@@ -634,12 +635,17 @@ def sync_market_race_scores(
 
         if adjustment_column_owned:
             adjustment = float(adjustments.get(key, 0.0) or 0.0)
-            ws.update_cell(idx, MARKET_ADJUSTMENT_COL, adjustment)
+            adjustment_updates.append({
+                "range": f"O{idx}",
+                "values": [[adjustment]],
+            })
             if key in adjustments:
                 adjustment_rows.append(idx)
 
     if updates:
         ws.batch_update(updates)
+    if adjustment_updates:
+        ws.batch_update(adjustment_updates)
 
     if adjustment_column_owned:
         for row_no in adjustment_rows:
