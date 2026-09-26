@@ -448,14 +448,15 @@ def _championship_snapshot(results, races):
     return championship_standings(results, races, season)
 
 
-def _standings_before(results, races):
+def _standings_before(results, races, race_id):
     ordered = sorted(
         races,
         key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
     )
-    if len(ordered) <= 1:
+    target_idx = next((i for i, item in enumerate(ordered) if str(item.get("race_id")) == str(race_id)), -1)
+    if target_idx <= 0:
         return {"drivers": [], "teams": [], "scoring": {}}
-    before_races = ordered[:-1]
+    before_races = ordered[:target_idx]
     before_ids = {str(r.get("race_id")) for r in before_races}
     before_results = [r for r in results if str(r.get("race_id")) in before_ids]
     return _championship_snapshot(before_results, before_races)
@@ -494,8 +495,19 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
             "GRID LOSS",
         )))
 
-    current = _championship_snapshot(results, races)
-    before = _standings_before(results, races)
+    ordered_races = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+    target_idx = next((i for i, item in enumerate(ordered_races) if str(item.get("race_id")) == str(race.get("race_id"))), -1)
+    if target_idx >= 0:
+        current_races = ordered_races[:target_idx + 1]
+        current_ids = {str(r.get("race_id")) for r in current_races}
+        current_results = [r for r in results if str(r.get("race_id")) in current_ids]
+    else:
+        current_races, current_results = races, results
+    current = _championship_snapshot(current_results, current_races)
+    before = _standings_before(results, races, str(race.get("race_id", "")))
     current_drivers = current["drivers"]
     before_drivers = before["drivers"]
     before_rank = {x["name"].casefold(): i + 1 for i, x in enumerate(before_drivers)}
@@ -622,7 +634,7 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
 
     # 31/32/33/35/36 — Market Value.
     market = _market_rows()
-    changed = [x for x in market if x["change"] is not None and x["change"] != 0 and x["market_value"] is not None]
+    changed = [x for x in market if x["change"] is not None and x["change"] != 0 and x["market_value"] is not None and x["previous_mv"] is not None]
     if changed:
         biggest = max(changed, key=lambda x: (abs(x["change"]), x["name"].casefold()))
         direction = "naik" if biggest["change"] > 0 else "turun"
