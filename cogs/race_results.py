@@ -65,12 +65,27 @@ def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
             add(f"Baris {n}: team tidak terbaca", "team", n)
         if str(row.get("status", "FINISHED")).upper() == "FINISHED" and not str(row.get("time", "")).strip():
             add(f"Baris {n}: waktu finish tidak terbaca", "time", n)
-        if view.session_type in {"RACE", "SPRINT"} and not str(row.get("tyres", "")).strip():
+        if view.session_type in {"RACE", "SPRINT", "QUALIFICATION"} and not str(row.get("tyres", "")).strip():
             add(f"Baris {n}: tyre tidak terbaca", "tyres", n)
 
     drivers = [str(r.get("driver", "")).strip().casefold() for r in parsed.results if str(r.get("driver", "")).strip()]
     if len(set(drivers)) != len(drivers):
         add("Ada driver duplikat", "driver")
+
+    roster = {str(name).strip().casefold() for name in view.known_drivers if str(name).strip()}
+    if roster:
+        parsed_set = set(drivers)
+        if len(parsed.results) != len(roster):
+            add(
+                f"Jumlah hasil {len(parsed.results)} tidak sama dengan roster {len(roster)} driver",
+                "driver",
+            )
+        missing = sorted(roster - parsed_set)
+        extra = sorted(parsed_set - roster)
+        if missing:
+            add("Driver roster belum terbaca: " + ", ".join(missing[:8]), "driver")
+        if extra:
+            add("Driver di luar roster: " + ", ".join(extra[:8]), "driver")
     return items
 
 
@@ -463,6 +478,22 @@ class RaceImportView(discord.ui.View):
             await interaction.response.send_message("❌ Masih ada Parser Warning. Selesaikan semuanya dulu.", ephemeral=True)
             return
         invalid = []
+        expected = {str(name).strip().casefold() for name in self.known_drivers if str(name).strip()}
+        actual = {
+            str(row.get("driver", "")).strip().casefold()
+            for row in self.parsed.results
+            if str(row.get("driver", "")).strip()
+        }
+        if expected and len(self.parsed.results) != len(expected):
+            invalid.append(
+                f"Jumlah hasil {len(self.parsed.results)} tidak sama dengan roster {len(expected)} driver."
+            )
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        if missing:
+            invalid.append("Driver roster belum terbaca: " + ", ".join(missing[:8]) + ".")
+        if extra:
+            invalid.append("Driver di luar roster event: " + ", ".join(extra[:8]) + ".")
         seen: dict[str, int] = {}
         for index, row in enumerate(self.parsed.results, start=1):
             driver = row.get("driver", "").strip()
@@ -522,12 +553,16 @@ class RaceImportView(discord.ui.View):
             except Exception as exc:
                 print(f"Market Value race-score sync error: {exc}")
 
+        news_result = None
         try:
             if self.session_type == "RACE":
-                await publish_race_news(interaction.client, self.guild_id, record_id)
+                news_result = await publish_race_news(interaction.client, self.guild_id, record_id)
             else:
-                await publish_session_news(interaction.client, self.guild_id, record_id)
+                news_result = await publish_session_news(interaction.client, self.guild_id, record_id)
         except Exception as exc:
+            # Ledger save must stay successful even if the external Sheets quota
+            # temporarily blocks Paddock. Keep the error visible in logs and
+            # surface the news state in the confirmation response.
             print(f"{self.session_type} news publish error: {exc}")
 
         self.completed = True
@@ -535,9 +570,18 @@ class RaceImportView(discord.ui.View):
             child.disabled = True
         if self.message:
             await self.message.edit(view=self)
+        news_note = ""
+        if isinstance(news_result, dict):
+            news_note = (
+                f" Paddock: **{news_result.get('published', 0)} published"
+                f" • {news_result.get('queued', 0)} queued"
+                f" • {news_result.get('skipped', 0)} skipped**."
+            )
+        elif news_result is None:
+            news_note = " Paddock: **gagal diproses; ledger tetap aman.**"
         await interaction.edit_original_response(content=(
             f"✅ {self.session_type.title()} tersimpan sebagai **{record_id}**. "
-            f"{len(self.parsed.results)} driver/result masuk ke ledger."
+            f"{len(self.parsed.results)} driver/result masuk ke ledger.{news_note}"
         ))
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger)
