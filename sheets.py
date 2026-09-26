@@ -936,7 +936,7 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
     # previous roster exists it is safer than changing the division behind the
     # user's back; otherwise return an explicit empty roster.
     if division_key in {"premio", "zwei"}:
-        return _cache_set(cache_key, {"drivers": [], "teams": []})
+        return {"drivers": [], "teams": []}
     return _cache_set(cache_key, {"drivers": all_driver_names, "teams": team_names})
 
 
