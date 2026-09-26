@@ -319,22 +319,34 @@ def _start_news_worker(bot, guild_id: str):
         _NEWS_WORKERS[guild_id] = asyncio.create_task(_news_worker(bot, guild_id))
 
 
-async def _publish_immediate_story(bot, guild_id, source_id, story_type, article):
-    """Publish a confirmed race/session result immediately.
+async def _publish_immediate_story(
+    bot,
+    guild_id,
+    source_id,
+    story_type,
+    article,
+    *,
+    bypass_sheet_guards: bool = False,
+):
+    """Publish a confirmed result immediately.
 
-    This intentionally bypasses queue + cooldown, but still respects the
-    daily article quota and duplicate log.
+    Normal publication keeps duplicate/quota guards. The race-import fallback
+    may bypass those *read* guards when Sheets is temporarily returning 429;
+    the just-saved race is already uniquely identified by source_id.
     """
-    if _published(guild_id, source_id, story_type):
-        return False
-    current_count = await asyncio.to_thread(get_article_count_today, guild_id)
-    daily_limit = await asyncio.to_thread(get_daily_article_limit)
-    if current_count >= daily_limit:
-        return False
+    if not bypass_sheet_guards:
+        if _published(guild_id, source_id, story_type):
+            return False
+        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+        daily_limit = await asyncio.to_thread(get_daily_article_limit)
+        if current_count >= daily_limit:
+            return False
+
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
     outputs = [item["channel_id"] for item in cfg["output_channels"]]
     if not outputs:
         return False
+
     embed = _embed(article)
     sent = False
     for channel_id in outputs:
@@ -346,8 +358,14 @@ async def _publish_immediate_story(bot, guild_id, source_id, story_type, article
             sent = True
         except (discord.Forbidden, discord.HTTPException) as exc:
             print(f"Immediate news output error in channel {channel_id}: {exc}")
+
     if sent:
-        await asyncio.to_thread(_mark, guild_id, source_id, story_type)
+        try:
+            await asyncio.to_thread(_mark, guild_id, source_id, story_type)
+        except Exception as exc:
+            # Publishing the article is more important than recording the
+            # optional duplicate marker while Sheets is quota-limited.
+            print(f"News publish marker error for {source_id}/{story_type}: {exc}")
     return sent
 
 
@@ -899,12 +917,43 @@ def _embed(article: dict) -> discord.Embed:
     return embed
 
 
-async def publish_race_news(bot, guild_id, race_id):
+async def publish_race_news(
+    bot,
+    guild_id,
+    race_id,
+    *,
+    fallback_race: dict | None = None,
+    fallback_rows: list[dict] | None = None,
+):
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
     if not cfg["output_channels"]:
         return {"published": 0, "queued": 0, "skipped": 0}
 
-    stories = await asyncio.to_thread(build_race_news, guild_id, race_id)
+    try:
+        stories = await asyncio.to_thread(build_race_news, guild_id, race_id)
+    except Exception as exc:
+        # Analytics needs several Sheets reads. During a quota spike that can
+        # fail even though the race ledger has already been saved. The import
+        # path provides the exact screenshot-derived race data, so publish the
+        # primary race report from that data instead of losing the news item.
+        if fallback_race is None or fallback_rows is None:
+            raise
+        print(f"Race news analytics fallback for {race_id}: {exc}")
+        fallback_story = _race_article(fallback_race, fallback_rows)
+        published = 1 if await _publish_immediate_story(
+            bot,
+            guild_id,
+            race_id,
+            "race_result",
+            fallback_story,
+            bypass_sheet_guards=True,
+        ) else 0
+        return {
+            "published": published,
+            "queued": 0,
+            "skipped": 0 if published else 1,
+        }
+
     if not stories:
         return {"published": 0, "queued": 0, "skipped": 0}
 
@@ -918,4 +967,4 @@ async def publish_race_news(bot, guild_id, race_id):
     if added:
         _start_news_worker(bot, guild_id)
     skipped = max(0, len(queued_stories) - added)
-    return {"published": published, "queued": added, "skipped": max(0, len(queued_stories) - added)}
+    return {"published": published, "queued": added, "skipped": skipped}
