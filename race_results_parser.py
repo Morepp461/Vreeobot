@@ -245,27 +245,38 @@ def _detect_table_columns(
 
 
 def _detect_row_lines(image: np.ndarray) -> list[int]:
-    """Detect horizontal colored table separators across the supported themes."""
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    # FGC uses theme-colored separators: red for Premio and green for Zwei.
-    # Detect both instead of tying row detection to one division's color.
-    red = cv2.inRange(hsv, (0, 80, 60), (12, 255, 255))
-    green = cv2.inRange(hsv, (35, 70, 50), (95, 255, 255))
-    colored = cv2.bitwise_or(red, green)
-    width = image.shape[1]
-    row_counts = np.count_nonzero(colored, axis=1)
-    # A separator spans a meaningful fraction of the table width; this scales with
-    # any screenshot resolution and does not assume a fixed number of rows.
-    candidates = np.where(row_counts >= max(12, int(width * 0.25)))[0]
+    """Detect long horizontal table separators independent of theme color."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+
+    # Separator lines are long horizontal edges. Detect them from grayscale
+    # contrast instead of hue/saturation so FGC theme colors can change freely.
+    # A vertical Sobel response highlights the top/bottom edge of each separator.
+    gradient = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    magnitude = np.abs(gradient)
+    threshold = max(18.0, float(np.percentile(magnitude, 92)))
+    edges = (magnitude >= threshold).astype(np.uint8) * 255
+
+    # Keep only long horizontal structures. Text also creates edges, but it
+    # cannot normally sustain a horizontal run across a large fraction of the table.
+    kernel_width = max(25, int(w * 0.20))
+    horizontal = cv2.morphologyEx(
+        edges,
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1)),
+    )
+    row_counts = np.count_nonzero(horizontal, axis=1)
+    candidates = np.where(row_counts >= max(12, int(w * 0.15)))[0]
+
     groups: list[list[int]] = []
     for y in candidates:
         if not groups or y > groups[-1][-1] + 1:
             groups.append([int(y)])
         else:
             groups[-1].append(int(y))
-    lines = [int(round(sum(group) / len(group))) for group in groups if group]
-    return [y for y in lines if y > image.shape[0] * 0.12]
 
+    lines = [int(round(sum(group) / len(group))) for group in groups if group]
+    return [y for y in lines if y > h * 0.12]
 
 
 
