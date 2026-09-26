@@ -1155,6 +1155,48 @@ def _is_active_member(member: dict) -> bool:
     return member["status"].strip().lower() in {"active", ""}
 
 
+def get_member_development_access(discord_user_id: str) -> dict | None:
+    """Resolve the Development view allowed for one active member."""
+    member = get_member_by_discord_id(str(discord_user_id))
+    if not member or not _is_active_member(member):
+        return None
+
+    category = member.get("category", "").strip().casefold()
+    role = member.get("role", "").strip().casefold()
+
+    if category == "admin" or role == "admin":
+        return {
+            "member": member,
+            "scope": "admin",
+            "targets": get_admin_development_targets(),
+        }
+
+    if category == "driver" or role == "driver":
+        return {
+            "member": member,
+            "scope": "driver",
+            "development": read_driver_development(member["name"]),
+        }
+
+    team_roles = {
+        "team",
+        "team owner",
+        "principal",
+        "owner",
+    }
+    if category in team_roles or role in team_roles:
+        team = member.get("team", "").strip()
+        if not team:
+            return None
+        return {
+            "member": member,
+            "scope": "team",
+            "development": read_team_development(team),
+        }
+
+    return None
+
+
 def get_admin_development_targets() -> dict:
     """Return all Development targets available to Admin."""
     ws = get_members_sheet()
