@@ -567,7 +567,21 @@ class RaceImportView(discord.ui.View):
         news_result = None
         try:
             if self.session_type == "RACE":
-                news_result = await publish_race_news(interaction.client, self.guild_id, record_id)
+                fallback_race = {
+                    "race_id": record_id,
+                    "round": self.round_no,
+                    "circuit": self.parsed.circuit,
+                    "pole_driver": self.parsed.pole_driver,
+                    "fastest_lap_driver": self.parsed.fastest_lap_driver,
+                    "driver_of_the_day": self.parsed.driver_of_the_day,
+                }
+                news_result = await publish_race_news(
+                    interaction.client,
+                    self.guild_id,
+                    record_id,
+                    fallback_race=fallback_race,
+                    fallback_rows=self.parsed.results,
+                )
             else:
                 news_result = await publish_session_news(interaction.client, self.guild_id, record_id)
         except Exception as exc:
