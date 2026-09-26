@@ -666,7 +666,14 @@ def _extract_driver(
     known_drivers: list[str],
 ) -> str:
     if known_drivers:
-        left = anchors.get("name", 0) + 35
+        # Identity matching spans the visual name area from after Pos/number
+        # to before Team. This remains robust even if the Name header itself
+        # was missed and its x-anchor had to be inferred.
+        left = (
+            (anchors["pos"] + anchors["name"]) / 2
+            if "pos" in anchors and "name" in anchors
+            else anchors.get("pos", 0) + 80
+        )
         right = anchors.get("team", 10**9) - 35
         matches = _known_phrase_matches(
             row_tokens,
