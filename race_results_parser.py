@@ -91,11 +91,11 @@ def _read_time_candidates(image: np.ndarray) -> list[tuple[str, int]]:
         return []
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     variants = [
-        ("median", cv2.medianBlur(gray, 3), 4),
-        ("threshold", cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1], 3),
-        ("adaptive", cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5), 2),
-        ("median210", cv2.threshold(cv2.medianBlur(gray, 3), 210, 255, cv2.THRESH_BINARY)[1], 2),
-        ("gaussian170", cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1], 3),
+        ("median", cv2.medianBlur(gray, 3), 2),
+        ("threshold", cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1], 4),
+        ("adaptive", cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5), 4),
+        ("median210", cv2.threshold(cv2.medianBlur(gray, 3), 210, 255, cv2.THRESH_BINARY)[1], 3),
+        ("gaussian170", cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1], 4),
         ("gray", gray, 1),
     ]
     candidates: list[tuple[str, int]] = []
@@ -112,9 +112,16 @@ def _read_time_candidates(image: np.ndarray) -> list[tuple[str, int]]:
     return candidates
 
 def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[list[tuple[str, int]]]) -> None:
-    """Correct repeated OCR minute/hour confusion using the table as context."""
+    """Resolve OCR time noise using repeated table prefix and finish order."""
     if not rows:
         return
+
+    def parts(value: str) -> tuple[int, int, int] | None:
+        match = re.fullmatch(r"(\d):(\d{2}):(\d{2})\.(\d{3})", value)
+        if not match:
+            return None
+        return int(match.group(2)), int(match.group(3)), int(match.group(4))
+
     votes: dict[tuple[int, int], int] = {}
     for candidates in candidates_by_row:
         seen: set[tuple[int, int]] = set()
@@ -127,25 +134,82 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
                 continue
             seen.add(prefix)
             votes[prefix] = votes.get(prefix, 0) + weight
+
     if not votes:
         return
+
     prefix, _ = max(votes.items(), key=lambda item: item[1])
     supported_rows = sum(
-        1 for candidates in candidates_by_row
+        1
+        for candidates in candidates_by_row
         if any(value.startswith(f"{prefix[0]}:{prefix[1]:02d}:") for value, _ in candidates)
     )
     if supported_rows < max(3, int(len(rows) * 0.50)):
         return
-    prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
-    for row, candidates in zip(rows, candidates_by_row):
-        chosen = next((value for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True) if value.startswith(prefix_text)), None)
-        if chosen:
-            row["time"] = chosen
+
+    # Dynamic programming over the lower second/millisecond fields. FGC rows
+    # are sorted by finish time, so this lets a 3/4/5 OCR confusion be corrected
+    # from the surrounding rows without trusting one OCR pass.
+    states: dict[int, tuple[int, list[int]]] = {}
+    for row_index, candidates in enumerate(candidates_by_row):
+        parsed = [(idx, parts(value), weight) for idx, (value, weight) in enumerate(candidates)]
+        parsed = [(idx, p, weight) for idx, p, weight in parsed if p is not None]
+        if not parsed:
             continue
+
+        next_states: dict[int, tuple[int, list[int]]] = {}
+        for idx, current, weight in parsed:
+            current_ms = current[1] * 1000 + current[2]
+            best_score = weight
+            best_path: list[int] = [idx]
+            for prev_idx, (prev_score, prev_path) in states.items():
+                prev_candidates = candidates_by_row[row_index - 1] if row_index > 0 else []
+                if prev_idx >= len(prev_candidates):
+                    continue
+                prev_parts = parts(prev_candidates[prev_idx][0])
+                if prev_parts is None:
+                    continue
+                prev_ms = prev_parts[1] * 1000 + prev_parts[2]
+                if current_ms < prev_ms:
+                    continue
+                score = prev_score + weight
+                if score > best_score:
+                    best_score = score
+                    best_path = prev_path + [idx]
+            next_states[idx] = (best_score, best_path)
+        if next_states:
+            states = next_states
+
+    chosen_by_row: dict[int, int] = {}
+    if states:
+        _, path = max(states.values(), key=lambda item: item[0])
+        # The DP path can start after an OCR-missing row; align it to the rows
+        # represented by the path's candidate sequence.
+        row_cursor = len(path) - 1
+        for row_index in range(len(candidates_by_row) - 1, -1, -1):
+            if row_cursor < 0:
+                break
+            candidates = candidates_by_row[row_index]
+            if path[row_cursor] < len(candidates):
+                chosen_by_row[row_index] = path[row_cursor]
+                row_cursor -= 1
+
+    prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
+    for row_index, (row, candidates) in enumerate(zip(rows, candidates_by_row)):
+        chosen_index = chosen_by_row.get(row_index)
+        if chosen_index is not None and chosen_index < len(candidates):
+            value = candidates[chosen_index][0]
+            parsed = parts(value)
+            if parsed is not None:
+                row["time"] = f"{prefix_text}{parsed[1]:02d}.{parsed[2]:03d}"
+                continue
+
+        # Fallback: choose the strongest candidate and replace only its
+        # hour/minute prefix.
         for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True):
-            match = re.fullmatch(r"\d:\d{2}:(\d{2})\.(\d{3})", value)
-            if match:
-                row["time"] = f"{prefix_text}{match.group(1)}.{match.group(2)}"
+            parsed = parts(value)
+            if parsed is not None:
+                row["time"] = f"{prefix_text}{parsed[1]:02d}.{parsed[2]:03d}"
                 break
 
 
