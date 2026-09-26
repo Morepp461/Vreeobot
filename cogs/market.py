@@ -12,7 +12,7 @@ MEDALS = ["🥇", "🥈", "🥉"]
 
 
 def _format_mv(value: float) -> str:
-    return f"{value:,.0f} ¢p"
+    return f"¢p {value:,.0f}"
 
 
 def _fmt_num(v) -> str:
