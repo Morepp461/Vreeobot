@@ -302,7 +302,7 @@ def _detect_table_columns(
         "grid": ("grid", "getd"),
         "time": ("time", "titre", "lap"),
         "gap": ("gap", "delta"),
-        "stops": ("stops", "tyres", "tires"),
+        "stops": ("stops", "stop", "tyres", "tyre", "tires", "tire"),
     }
     found: dict[str, float] = {}
 
