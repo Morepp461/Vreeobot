@@ -214,7 +214,7 @@ def get_article_count_today(guild_id: str) -> int:
 
 
 def get_daily_article_limit() -> int:
-    return 20
+    return 40
 
 
 def get_last_published_article(guild_id: str) -> dict[str, str] | None:
