@@ -454,8 +454,40 @@ def _num_or_none(row, i):
     return row[i] if len(row) > i and row[i] != "" else None
 
 
+def sync_market_overall_values() -> None:
+    """Refresh Driver Overall Skill in Market Value from each Driver Sheet L5."""
+    market_ws = get_market_sheet()
+    records = market_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    dev_sh = get_development_spreadsheet()
+    driver_sheets = {ws.title.strip().casefold(): ws for ws in dev_sh.worksheets()}
+
+    updates = []
+    for idx, row in enumerate(records[6:], start=7):
+        if not row or not row[0]:
+            continue
+        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+            break
+        role = str(row[1]).strip().casefold() if len(row) > 1 else ""
+        if role != "driver":
+            continue
+        ws = driver_sheets.get(str(row[0]).strip().casefold())
+        if not ws:
+            continue
+        try:
+            value = ws.acell("L5", value_render_option="UNFORMATTED_VALUE").value
+            overall = float(value) if value not in ("", None) else None
+            if overall is not None:
+                updates.append((idx, overall))
+        except Exception:
+            continue
+
+    for idx, overall in updates:
+        market_ws.update_cell(idx, 6, overall)
+
+
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
+    sync_market_overall_values()
     ws = get_market_sheet()
     # UNFORMATTED_VALUE: ambil angka asli dari Sheets, bukan string hasil format tampilan
     # (biar "58.125" yang formatnya titik-ribuan gak ke-parse jadi 58,125 desimal).
@@ -495,6 +527,7 @@ def get_market_data(nickname: str) -> dict | None:
 
 def get_market_top(limit: int = 10, role: str | None = None) -> list[dict]:
     """List driver/principal diurutin dari Market Value tertinggi. Bisa difilter per role."""
+    sync_market_overall_values()
     ws = get_market_sheet()
     records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     rows = []
