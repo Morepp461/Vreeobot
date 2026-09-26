@@ -312,7 +312,7 @@ def _detect_table_columns(
         "team": ("team", "taam"),
         "grid": ("grid", "getd"),
         "time": ("time", "titre", "lap"),
-        "gap": ("gap", "delta"),
+        "gap": ("gap", "delta", "interval", "difference", "diff"),
         "stops": ("stops", "stop", "tyres", "tyre", "tires", "tire"),
     }
     found: dict[str, float] = {}
@@ -349,6 +349,15 @@ def _detect_table_columns(
         return None
 
     bounds: dict[str, tuple[int, int]] = {}
+
+    # Pos is a real screenshot column, not a synthetic row index. Keep its crop
+    # strictly between the Pos anchor and the Name anchor so OCR reads the
+    # displayed classification number/label from the image.
+    pos_gap = max(12.0, found["name"] - found["pos"])
+    bounds["pos"] = (
+        max(0, int(found["pos"] - 0.30 * pos_gap)),
+        min(w, int(found["pos"] + 0.34 * pos_gap)),
+    )
 
     # Header labels are anchors. Row text is offset slightly from the labels:
     # driver names start to the right of "Name", team text starts just left of
