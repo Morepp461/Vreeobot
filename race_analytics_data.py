@@ -588,6 +588,41 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
 
 
 
+def market_value_scores(
+    results: list[dict[str, Any]],
+    races: list[dict[str, Any]],
+    season: int | str,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Return cumulative Market Value Performance and Achievement scores.
+
+    Performance is the driver's current championship points. Achievement is
+    race-only: P1 +5, P2 +3, P3 +1, plus +1 for each Race Driver of the Day.
+    """
+    standings = championship_standings(results, races, season)
+    performance = {
+        _key(row["name"]): float(row["points"])
+        for row in standings["drivers"]
+    }
+    achievement: dict[str, float] = defaultdict(float)
+
+    for race in races:
+        race_id = str(race.get("race_id", ""))
+        for row in results:
+            if str(row.get("race_id", "")) != race_id:
+                continue
+            driver = str(row.get("driver", "")).strip()
+            pos = _int(row.get("pos"))
+            if not driver or pos not in (1, 2, 3):
+                continue
+            achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos]
+
+        dotd = str(race.get("driver_of_the_day", "")).strip()
+        if dotd:
+            achievement[_key(dotd)] += 1.0
+
+    return performance, dict(achievement)
+
+
 def race_record_events(results: list[dict[str, Any]], races: list[dict[str, Any]], race_id: str) -> list[dict[str, Any]]:
     ordered = sorted(races, key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))))
     idx = next((i for i, r in enumerate(ordered) if r.get("race_id") == race_id), -1)
