@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from itertools import combinations
+from math import ceil
 
 import discord
 
@@ -196,40 +197,128 @@ def build_session_news(guild_id, session_id):
     return stories
 
 
+_NEWS_QUEUES: dict[str, list[tuple[str, str, dict]]] = {}
+_NEWS_WORKERS: dict[str, asyncio.Task] = {}
+_MIN_NEWS_COOLDOWN_MINUTES = 10
+_DAILY_NEWS_WINDOW_MINUTES = 24 * 60
+
+
+def _news_cooldown_minutes(planned_total: int) -> int:
+    """Spread the planned daily queue across the day, never faster than 10m."""
+    planned = max(1, min(int(planned_total), 40))
+    return max(_MIN_NEWS_COOLDOWN_MINUTES, ceil(_DAILY_NEWS_WINDOW_MINUTES / planned))
+
+
+def _queue_news(guild_id: str, source_id: str, stories: list[tuple[str, dict]]) -> int:
+    queue = _NEWS_QUEUES.setdefault(guild_id, [])
+    existing = {(source_id, story_type) for story_type, _, _ in queue}
+    daily_limit = get_daily_article_limit()
+    current_count = get_article_count_today(guild_id)
+    available = max(0, daily_limit - current_count - len(queue))
+    added = 0
+    for story_type, article in stories:
+        if added >= available:
+            break
+        key = (source_id, story_type)
+        if key in existing or _published(guild_id, source_id, story_type):
+            continue
+        queue.append((source_id, story_type, article))
+        existing.add(key)
+        added += 1
+    return added
+
+
+def _last_published_at(guild_id: str) -> datetime | None:
+    latest = get_last_published_article(guild_id)
+    if not latest or not latest.get("published_at"):
+        return None
+    try:
+        import sheets
+        return datetime.strptime(
+            latest["published_at"], "%Y-%m-%d %H:%M:%S"
+        ).replace(tzinfo=sheets.WIB)
+    except (TypeError, ValueError):
+        return None
+
+
+async def _news_worker(bot, guild_id: str):
+    try:
+        while True:
+            queue = _NEWS_QUEUES.get(guild_id, [])
+            if not queue:
+                return
+
+            current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+            daily_limit = await asyncio.to_thread(get_daily_article_limit)
+            if current_count >= daily_limit:
+                await asyncio.sleep(60)
+                continue
+
+            last = await asyncio.to_thread(_last_published_at, guild_id)
+            if last is not None:
+                import sheets
+                planned_total = current_count + len(queue)
+                cooldown = _news_cooldown_minutes(planned_total)
+                elapsed = (datetime.now(sheets.WIB) - last).total_seconds()
+                remaining = cooldown * 60 - elapsed
+                if remaining > 0:
+                    await asyncio.sleep(min(remaining, 300))
+                    continue
+
+            source_id, story_type, article = queue[0]
+            cfg = await asyncio.to_thread(get_paddock_config, guild_id)
+            outputs = [item["channel_id"] for item in cfg["output_channels"]]
+            if not outputs:
+                return
+
+            embed = _embed(article)
+            sent = False
+            for channel_id in outputs:
+                channel = bot.get_channel(int(channel_id))
+                if channel is None:
+                    continue
+                try:
+                    await channel.send(
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                    sent = True
+                except (discord.Forbidden, discord.HTTPException) as exc:
+                    print(f"News output error in channel {channel_id}: {exc}")
+
+            if sent:
+                await asyncio.to_thread(_mark, guild_id, source_id, story_type)
+                queue.pop(0)
+            else:
+                await asyncio.sleep(60)
+    except asyncio.CancelledError:
+        raise
+    finally:
+        _NEWS_WORKERS.pop(guild_id, None)
+
+
+def _start_news_worker(bot, guild_id: str):
+    worker = _NEWS_WORKERS.get(guild_id)
+    if worker is None or worker.done():
+        _NEWS_WORKERS[guild_id] = asyncio.create_task(_news_worker(bot, guild_id))
+
+
 async def publish_session_news(bot, guild_id, session_id):
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-    outputs = [item["channel_id"] for item in cfg["output_channels"]]
-    if not outputs:
-        return {"published": 0, "skipped": 0}
+    if not cfg["output_channels"]:
+        return {"published": 0, "queued": 0, "skipped": 0}
 
-    published = 0
-    skipped = 0
-    for story_type, article in await asyncio.to_thread(build_session_news, guild_id, session_id):
-        if await asyncio.to_thread(_published, guild_id, session_id, story_type):
-            skipped += 1
-            continue
-        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
-        if current_count >= await asyncio.to_thread(get_daily_article_limit):
-            break
-
-        embed = _embed(article)
-        sent = False
-        for channel_id in outputs:
-            channel = bot.get_channel(int(channel_id))
-            if channel is None:
-                continue
-            try:
-                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-                sent = True
-            except (discord.Forbidden, discord.HTTPException) as exc:
-                print(f"Session news output error in channel {channel_id}: {exc}")
-        if sent:
-            await asyncio.to_thread(_mark, guild_id, session_id, story_type)
-            published += 1
-    return {"published": published, "skipped": skipped}
+    stories = await asyncio.to_thread(build_session_news, guild_id, session_id)
+    added = await asyncio.to_thread(_queue_news, guild_id, session_id, stories)
+    if added:
+        _start_news_worker(bot, guild_id)
+    skipped = max(0, len(stories) - added)
+    return {"published": 0, "queued": added, "skipped": skipped}
 
 
 def delete_session_news(guild_id, session_id):
+    delete_race_news(guild_id, session_id)
+
     delete_race_news(guild_id, session_id)
 
 
@@ -431,32 +520,12 @@ def _embed(article: dict) -> discord.Embed:
 
 async def publish_race_news(bot, guild_id, race_id):
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-    outputs = [item["channel_id"] for item in cfg["output_channels"]]
-    if not outputs:
-        return {"published": 0, "skipped": 0}
+    if not cfg["output_channels"]:
+        return {"published": 0, "queued": 0, "skipped": 0}
 
-    published = 0
-    skipped = 0
-    for story_type, article in await asyncio.to_thread(build_race_news, guild_id, race_id):
-        if await asyncio.to_thread(_published, guild_id, race_id, story_type):
-            skipped += 1
-            continue
-        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
-        if current_count >= await asyncio.to_thread(get_daily_article_limit):
-            break
-
-        embed = _embed(article)
-        sent = False
-        for channel_id in outputs:
-            channel = bot.get_channel(int(channel_id))
-            if channel is None:
-                continue
-            try:
-                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-                sent = True
-            except (discord.Forbidden, discord.HTTPException) as exc:
-                print(f"Race news output error in channel {channel_id}: {exc}")
-        if sent:
-            await asyncio.to_thread(_mark, guild_id, race_id, story_type)
-            published += 1
-    return {"published": published, "skipped": skipped}
+    stories = await asyncio.to_thread(build_race_news, guild_id, race_id)
+    added = await asyncio.to_thread(_queue_news, guild_id, race_id, stories)
+    if added:
+        _start_news_worker(bot, guild_id)
+    skipped = max(0, len(stories) - added)
+    return {"published": 0, "queued": added, "skipped": skipped}
