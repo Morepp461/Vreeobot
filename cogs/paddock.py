@@ -26,6 +26,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.daily_targets: dict[str, tuple[str, int]] = {}
+        self._publish_locks: dict[str, asyncio.Lock] = {}
         super().__init__()
 
     async def cog_load(self):
@@ -44,9 +45,6 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         has_image = any((a.content_type or "").startswith("image/") for a in message.attachments)
         if not content and not has_image:
             return None, None
-        if content and len(content) < 100 and not has_image:
-            return None, None
-
         import re
         sentences = [
             s.strip(" -•")
@@ -162,7 +160,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         title, body = self._article_from_message(message, source_label, team)
         if not title or not body:
             return
-        await asyncio.to_thread(
+        story_id = await asyncio.to_thread(
             add_story,
             guild_id,
             source_label,
@@ -173,6 +171,12 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             body,
             any((a.content_type or "").startswith("image/") for a in message.attachments),
         )
+        # Curated source channels are news inputs, so publish the new article
+        # immediately instead of waiting for the 20-minute queue poll.
+        try:
+            await self._try_publish(guild_id, story_id=story_id, immediate=True)
+        except Exception as exc:
+            print(f"Paddock immediate publish error in guild {guild_id}: {exc}")
 
     async def _try_publish(
         self,
@@ -180,71 +184,76 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         story_id: str | None = None,
         immediate: bool = False,
     ):
-        cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-        output_ids = [item["channel_id"] for item in cfg["output_channels"]]
-        if not output_ids:
-            return
+        lock = self._publish_locks.setdefault(guild_id, asyncio.Lock())
+        async with lock:
+            cfg = await asyncio.to_thread(get_paddock_config, guild_id)
+            output_ids = [item["channel_id"] for item in cfg["output_channels"]]
+            if not output_ids:
+                return
 
-        count = await asyncio.to_thread(get_article_count_today, guild_id)
-        daily_limit = await asyncio.to_thread(get_daily_article_limit)
-        if count >= daily_limit:
-            return
+            count = await asyncio.to_thread(get_article_count_today, guild_id)
+            daily_limit = await asyncio.to_thread(get_daily_article_limit)
+            if count >= daily_limit:
+                return
 
-        stories = await asyncio.to_thread(get_queued_stories, guild_id, 10)
-        if story_id:
-            stories = [s for s in stories if s["story_id"] == story_id] or stories
-        if not stories:
-            return
-        story = stories[0]
+            stories = await asyncio.to_thread(get_queued_stories, guild_id, 10)
+            if story_id:
+                stories = [s for s in stories if s["story_id"] == story_id] or stories
+            if not stories:
+                return
+            story = stories[0]
 
-        last = await asyncio.to_thread(get_last_published_article, guild_id)
-        if last and last.get("published_at"):
-            try:
-                import math
-                from datetime import datetime
-                import sheets
-                from race_news import get_news_queue_length, _news_cooldown_minutes
-                published_at = datetime.strptime(
-                    last["published_at"], "%Y-%m-%d %H:%M:%S"
-                ).replace(tzinfo=sheets.WIB)
-                planned_total = count + len(stories) + await asyncio.to_thread(get_news_queue_length, guild_id)
-                cooldown = _news_cooldown_minutes(planned_total)
-                elapsed = (datetime.now(sheets.WIB) - published_at).total_seconds()
-                if elapsed < cooldown * 60:
-                    return
+            # Manual/source-triggered publication is immediate by design. The
+            # normal background worker still applies the shared cooldown.
+            if not immediate:
+                last = await asyncio.to_thread(get_last_published_article, guild_id)
+                if last and last.get("published_at"):
+                    try:
+                        from datetime import datetime
+                        import sheets
+                        from race_news import get_news_queue_length, _news_cooldown_minutes
+                        published_at = datetime.strptime(
+                            last["published_at"], "%Y-%m-%d %H:%M:%S"
+                        ).replace(tzinfo=sheets.WIB)
+                        planned_total = count + len(stories) + await asyncio.to_thread(
+                            get_news_queue_length, guild_id
+                        )
+                        cooldown = _news_cooldown_minutes(planned_total)
+                        elapsed = (datetime.now(sheets.WIB) - published_at).total_seconds()
+                        if elapsed < cooldown * 60:
+                            return
+                    except (TypeError, ValueError):
+                        pass
 
-            except (TypeError, ValueError):
-                pass
+            channels: list[discord.abc.Messageable] = []
+            for channel_id in output_ids:
+                channel = self.bot.get_channel(int(channel_id))
+                if channel is not None:
+                    channels.append(channel)
+            if not channels:
+                return
 
-        channels: list[discord.abc.Messageable] = []
-        for channel_id in output_ids:
-            channel = self.bot.get_channel(int(channel_id))
-            if channel is not None:
-                channels.append(channel)
-        if not channels:
-            return
+            sent_any = False
+            embed = discord.Embed(
+                title=story["title"][:256],
+                description=story["body"][:4096],
+                color=discord.Color.red(),
+            )
+            embed.add_field(name="Desk", value="VREEO PADDOCK", inline=True)
+            embed.add_field(name="Sumber", value=story["source_type"][:1024], inline=True)
+            embed.set_footer(text="Vreeo Paddock • Artikel disusun dari materi sumber")
+            for channel in channels:
+                try:
+                    await channel.send(
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                    sent_any = True
+                except (discord.Forbidden, discord.HTTPException) as exc:
+                    print(f"Paddock output error in channel {getattr(channel, 'id', '?')}: {exc}")
 
-        sent_any = False
-        embed = discord.Embed(
-            title=story["title"][:256],
-            description=story["body"][:4096],
-            color=discord.Color.red(),
-        )
-        embed.add_field(name="Desk", value="VREEO PADDOCK", inline=True)
-        embed.add_field(name="Sumber", value=story["source_type"][:1024], inline=True)
-        embed.set_footer(text="Vreeo Paddock • Artikel disusun dari materi sumber")
-        for channel in channels:
-            try:
-                await channel.send(
-                    embed=embed,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-                sent_any = True
-            except (discord.Forbidden, discord.HTTPException) as exc:
-                print(f"Paddock output error in channel {getattr(channel, 'id', '?')}: {exc}")
-
-        if sent_any:
-            await asyncio.to_thread(mark_story_published, story["story_id"])
+            if sent_any:
+                await asyncio.to_thread(mark_story_published, story["story_id"])
 
     @tasks.loop(minutes=20)
     async def publisher(self):
