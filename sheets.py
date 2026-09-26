@@ -569,9 +569,6 @@ def sync_market_race_scores(
 
         key = str(row[0]).strip().casefold()
         old_mv = _parse_mv(_num_or_none(row, 11))
-        old_adjustment = _num_or_none(row, MARKET_ADJUSTMENT_COL - 1)
-        old_adjustment = float(old_adjustment or 0.0)
-
         # Previous MV is a historical snapshot, written in the same batch as
         # race-derived inputs.
         if old_mv is not None:
@@ -596,22 +593,22 @@ def sync_market_race_scores(
         # Reconstruct the published six-factor score from evaluated E:J values
         # after substituting the new Performance/Achievement values. This avoids
         # a third Sheets read just to let K recalculate.
-        f = _num_or_none(row, 5)
-        h = _num_or_none(row, 8)
-        i = _num_or_none(row, 9)
-        j = _num_or_none(row, 10)
-        skill = _num_or_none(row, 6)
-        if skill is None or f is None or h is None or i is None or j is None:
+        skill = _num_or_none(row, 5)      # F: Overall Skill
+        activity = _num_or_none(row, 7)   # H: Activity
+        license_score = _num_or_none(row, 8)  # I: License Score
+        contract_score = _num_or_none(row, 9) # J: Contract Score
+        if skill is None or activity is None or license_score is None or contract_score is None:
             continue
         new_performance = float(row_values[0])
         new_achievement = float(row_values[2])
-        base_score = (
-            i * 0.10
-            + j * 0.10
+        base_score = round(
+            license_score * 0.10
+            + contract_score * 0.10
             + new_performance * 0.25
             + skill * 0.25
             + new_achievement * 0.15
-            + h * 0.15
+            + activity * 0.15,
+            2,
         )
         # K may already contain the previous private adjustment; remove it so
         # the new adjustment is always relative to the clean six-factor score.
