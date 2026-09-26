@@ -517,8 +517,6 @@ def sync_market_race_scores(
     ws = get_market_sheet()
     adjustments = adjustments or {}
     records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    formula_rows = ws.get_all_values(value_render_option="FORMULA")
-
     # Prepare the private adjustment column and preserve the existing K formula.
     for idx, row in enumerate(records[6:], start=7):
         if not row or not row[0]:
