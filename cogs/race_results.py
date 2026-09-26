@@ -769,9 +769,7 @@ class RaceResults(commands.GroupCog, name="race"):
 
         try:
             image_bytes = await screenshot.read()
-            roster = await asyncio.to_thread(sheets.get_race_roster, division.value)
-            known_drivers = roster["drivers"]
-            known_teams = roster["teams"]
+            known_drivers, known_teams = await asyncio.to_thread(_load_event_roster, division.value)
             parsed = await asyncio.to_thread(
                 parse_race_image,
                 image_bytes,
