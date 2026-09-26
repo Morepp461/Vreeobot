@@ -150,49 +150,41 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
     # Dynamic programming over the lower second/millisecond fields. FGC rows
     # are sorted by finish time, so this lets a 3/4/5 OCR confusion be corrected
     # from the surrounding rows without trusting one OCR pass.
-    states: dict[int, tuple[int, list[int]]] = {}
+    states: list[tuple[int, int, int, list[tuple[int, int]]]] = []
     for row_index, candidates in enumerate(candidates_by_row):
-        parsed = [(idx, parts(value), weight) for idx, (value, weight) in enumerate(candidates)]
-        parsed = [(idx, p, weight) for idx, p, weight in parsed if p is not None]
+        parsed = []
+        for candidate_index, (value, weight) in enumerate(candidates):
+            candidate_parts = parts(value)
+            if candidate_parts is None:
+                continue
+            lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
+            parsed.append((candidate_index, lower_ms, weight))
         if not parsed:
             continue
 
-        next_states: dict[int, tuple[int, list[int]]] = {}
-        for idx, current, weight in parsed:
-            current_ms = current[1] * 1000 + current[2]
-            best_score = weight
-            best_path: list[int] = [idx]
-            for prev_idx, (prev_score, prev_path) in states.items():
-                prev_candidates = candidates_by_row[row_index - 1] if row_index > 0 else []
-                if prev_idx >= len(prev_candidates):
+        next_states: dict[int, tuple[int, int, list[tuple[int, int]]]] = {}
+        for candidate_index, current_ms, weight in parsed:
+            best = (weight, current_ms, [(row_index, candidate_index)])
+            for _, previous_ms, previous_score, previous_path in states:
+                if current_ms < previous_ms:
                     continue
-                prev_parts = parts(prev_candidates[prev_idx][0])
-                if prev_parts is None:
-                    continue
-                prev_ms = prev_parts[1] * 1000 + prev_parts[2]
-                if current_ms < prev_ms:
-                    continue
-                score = prev_score + weight
-                if score > best_score:
-                    best_score = score
-                    best_path = prev_path + [idx]
-            next_states[idx] = (best_score, best_path)
-        if next_states:
-            states = next_states
+                score = previous_score + weight
+                if score > best[0]:
+                    best = (score, current_ms, previous_path + [(row_index, candidate_index)])
+            existing = next_states.get(candidate_index)
+            if existing is None or best[0] > existing[0]:
+                next_states[candidate_index] = best
+        states = [
+            (candidate_index, score, current_ms, path)
+            for candidate_index, (score, current_ms, path) in next_states.items()
+        ]
 
     chosen_by_row: dict[int, int] = {}
     if states:
-        _, path = max(states.values(), key=lambda item: item[0])
-        # The DP path can start after an OCR-missing row; align it to the rows
-        # represented by the path's candidate sequence.
-        row_cursor = len(path) - 1
-        for row_index in range(len(candidates_by_row) - 1, -1, -1):
-            if row_cursor < 0:
-                break
-            candidates = candidates_by_row[row_index]
-            if path[row_cursor] < len(candidates):
-                chosen_by_row[row_index] = path[row_cursor]
-                row_cursor -= 1
+        best_state = max(states, key=lambda state: state[1])
+        for row_index, candidate_index in best_state[3]:
+            chosen_by_row[row_index] = candidate_index
+
 
     prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
     for row_index, (row, candidates) in enumerate(zip(rows, candidates_by_row)):
