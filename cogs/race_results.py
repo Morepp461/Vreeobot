@@ -785,8 +785,16 @@ class RaceResults(commands.GroupCog, name="race"):
                 session_type="RACE",
             )
         except Exception as exc:
-            print(f"Race parser error: {exc}")
-            await interaction.edit_original_response(content="❌ Screenshot tidak bisa diproses. Pastikan formatnya sama dengan hasil race yang dipakai Vreeobot.")
+            import traceback
+            print(
+                f"RACE parser error: {type(exc).__name__}: {exc} "
+                f"(file={screenshot.filename}, division={division.value}, round={round_no})"
+            )
+            traceback.print_exc()
+            await interaction.edit_original_response(
+                content="❌ Screenshot tidak bisa diproses. Parser gagal membaca hasil race; "
+                        "detail error sudah dicatat di log bot."
+            )
             return
 
         guild_id = str(interaction.guild_id)
