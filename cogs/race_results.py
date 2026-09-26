@@ -678,8 +678,14 @@ class RaceResults(commands.GroupCog, name="race"):
                 session_type=session_type,
             )
         except Exception as exc:
-            print(f"{session_type} parser error: {exc}")
-            await interaction.edit_original_response(content="❌ Screenshot tidak bisa diproses. Pastikan format tabel session sesuai.")
+            print(
+                f"{session_type} parser error: {type(exc).__name__}: {exc} "
+                f"(file={screenshot.filename}, division={division.value}, round={round_no})"
+            )
+            await interaction.edit_original_response(
+                content="❌ Screenshot tidak bisa diproses. Parser gagal membaca struktur tabel; "
+                        "detail error sudah dicatat di log bot."
+            )
             return
         guild_id = str(interaction.guild_id)
         import_hash = make_import_hash(image_bytes)
