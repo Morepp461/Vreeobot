@@ -452,9 +452,12 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
             area = int(stats[label, cv2.CC_STAT_AREA])
             cw = int(stats[label, cv2.CC_STAT_WIDTH])
             ch = int(stats[label, cv2.CC_STAT_HEIGHT])
-            if area < 3 or cw < 2 or ch < 2:
+            if area < 30 or cw < 8 or ch < 8:
                 continue
             if cw > max(32, crop.shape[1] // 3) or ch > max(32, crop.shape[0] - 1):
+                continue
+            aspect = cw / max(ch, 1)
+            if aspect < 0.65 or aspect > 1.5:
                 continue
             cx, cy = centroids[label]
             detections.append((float(cx), float(cy), code, area))
@@ -687,7 +690,7 @@ def parse_race_image(
         if tyre_range and "gap" in columns:
             # The first tyre circle sits left of the "Stops" header anchor.
             # Expand into the gap/stops gutter; circle geometry filters text.
-            tyre_left = int(columns["gap"][1] + 0.35 * (tyre_range[0] - columns["gap"][1]))
+            tyre_left = max(0, tyre_range[0] - 60)
             tyre_range = (max(0, tyre_left), tyre_range[1])
         tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT"} else ""
 
