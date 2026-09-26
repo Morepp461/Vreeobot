@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -84,6 +85,28 @@ TICKET_LOG_HEADER = [
 
 _client = None
 _development_write_lock = threading.Lock()
+
+# Short-lived read caches protect the race-import path from repeated Google
+# Sheets reads. Writes invalidate the affected entries explicitly.
+_READ_CACHE: dict[str, tuple[float, object]] = {}
+_READ_CACHE_TTL = 15.0
+
+def _cache_get(key: str):
+    item = _READ_CACHE.get(key)
+    if not item:
+        return None
+    if time.monotonic() - item[0] >= _READ_CACHE_TTL:
+        _READ_CACHE.pop(key, None)
+        return None
+    return item[1]
+
+def _cache_set(key: str, value):
+    _READ_CACHE[key] = (time.monotonic(), value)
+    return value
+
+def _cache_invalidate(*keys: str):
+    for key in keys:
+        _READ_CACHE.pop(key, None)
 
 
 def get_client():
@@ -185,11 +208,15 @@ def get_absen_user_ids(guild_id: str, absen_day: str) -> set[str]:
 # ---------- Config per server (guild) ----------
 
 def get_guild_config(guild_id: str) -> dict | None:
+    key = f"guild_config:{guild_id}"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
     ws = get_config_sheet()
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
         if row and row[0] == guild_id:
-            return {
+            return _cache_set(key, {
                 "row": idx,
                 "guild_id": row[0],
                 "channel_id": row[1] if len(row) > 1 else "",
@@ -202,11 +229,12 @@ def get_guild_config(guild_id: str) -> dict | None:
                 "highlight_channel_id": row[8] if len(row) > 8 else "",
                 "onboarding_enabled": row[9] if len(row) > 9 else "FALSE",
                 "onboarding_message": row[10] if len(row) > 10 and row[10] else DEFAULT_ONBOARDING_MESSAGE,
-            }
-    return None
+            })
+    return _cache_set(key, None)
 
 
 def upsert_guild_config(guild_id: str, **fields):
+    _cache_invalidate(f"guild_config:{guild_id}")
     ws = get_config_sheet()
     cfg = get_guild_config(guild_id)
     if cfg is None:
@@ -513,90 +541,100 @@ def sync_market_race_scores(
     achievement: dict[str, float],
     adjustments: dict[str, float] | None = None,
 ) -> None:
-    """Sync race scores and enforce the approved MV floor/decline cap.
-
-    E/G remain the public Performance/Achievement inputs. O is a private
-    adjustment added to the existing MV Score formula, so the six published
-    scoring weights remain unchanged.
-    """
+    """Sync race scores with a bounded private MV decline using batched Sheets IO."""
     ws = get_market_sheet()
     adjustments = adjustments or {}
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    # Prepare the private adjustment column and preserve the existing K formula.
-    for idx, row in enumerate(records[6:], start=7):
-        if not row or not row[0]:
-            continue
-        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
-            break
-        role = str(row[1]).strip().casefold() if len(row) > 1 else ""
-        if role != "driver":
-            continue
-        _ensure_market_adjustment_formula(ws, idx)
 
-    # Snapshot current MV before changing race-derived scores.
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    snapshots = {}
-    for idx, row in enumerate(records[6:], start=7):
+    # Two reads only: one formula snapshot and one evaluated-value snapshot.
+    # The old implementation performed a cell read/write cycle for every driver.
+    formula_records = ws.get_all_values(value_render_option="FORMULA")
+    value_records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    base_value = _parse_mv(_num_or_none(value_records[2], 4)) if len(value_records) > 2 else None
+    base_value = base_value or 75000.0
+
+    updates: list[dict] = []
+    formula_updates: list[dict] = []
+    header_needs_update = len(value_records) >= 6 and (
+        len(value_records[5]) < MARKET_ADJUSTMENT_COL
+        or str(value_records[5][MARKET_ADJUSTMENT_COL - 1]).strip() != "MV Adjustment"
+    )
+
+    for idx, row in enumerate(value_records[6:], start=7):
         if not row or not row[0]:
             continue
         if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
             break
         if str(row[1]).strip().casefold() != "driver":
             continue
+
         key = str(row[0]).strip().casefold()
         old_mv = _parse_mv(_num_or_none(row, 11))
         old_adjustment = _num_or_none(row, MARKET_ADJUSTMENT_COL - 1)
-        snapshots[key] = {
-            "row": idx,
-            "old_mv": old_mv,
-            "old_adjustment": float(old_adjustment or 0),
-        }
+        old_adjustment = float(old_adjustment or 0.0)
+
+        # Previous MV is a historical snapshot, written in the same batch as
+        # race-derived inputs.
         if old_mv is not None:
-            ws.update_cell(idx, 13, old_mv)  # Previous MV
+            updates.append({"range": f"M{idx}", "values": [[old_mv]]})
 
-    updates = []
-    for key, info in snapshots.items():
-        idx = info["row"]
-        current = list(records[idx - 1][4:7])
-        while len(current) < 3:
-            current.append("")
-        current[0] = performance.get(key, 0.0)
-        current[2] = achievement.get(key, 0.0)
-        updates.append((idx, current))
-    for idx, values in updates:
-        ws.update(f"E{idx}:G{idx}", [values])
+        row_values = list(row[4:7])
+        while len(row_values) < 3:
+            row_values.append("")
+        row_values[0] = performance.get(key, 0.0)
+        row_values[2] = achievement.get(key, 0.0)
+        updates.append({"range": f"E{idx}:G{idx}", "values": [row_values]})
 
-    # Re-read after Sheets recalculates K/L, then choose the new private adjustment.
-    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    base_value = _parse_mv(ws.acell("E3", value_render_option="UNFORMATTED_VALUE").value) or 75000.0
-    for key, info in snapshots.items():
-        idx = info["row"]
-        row = records[idx - 1]
-        calculated_mv = _parse_mv(_num_or_none(row, 11))
-        calculated_score = _num_or_none(row, 10)
-        if calculated_mv is None or calculated_score is None:
+        formula_row = formula_records[idx - 1] if idx - 1 < len(formula_records) else []
+        k_formula = str(formula_row[10]).strip() if len(formula_row) > 10 else ""
+        if k_formula.startswith("=") and "O" + str(idx) not in k_formula:
+            base_formula = k_formula[1:]
+            formula_updates.append({
+                "range": f"K{idx}",
+                "values": [[f'=IF(({base_formula})="","",({base_formula})+O{idx})']],
+            })
+
+        # Reconstruct the published six-factor score from evaluated E:J values
+        # after substituting the new Performance/Achievement values. This avoids
+        # a third Sheets read just to let K recalculate.
+        f = _num_or_none(row, 5)
+        h = _num_or_none(row, 8)
+        i = _num_or_none(row, 9)
+        j = _num_or_none(row, 10)
+        skill = _num_or_none(row, 6)
+        if skill is None or f is None or h is None or i is None or j is None:
             continue
-
-        # K currently equals new base score + old O adjustment. Remove the old O
-        # so the new decline calculation starts from the untouched six-factor score.
-        base_score = float(calculated_score) - info["old_adjustment"]
-        requested_adjustment = float(adjustments.get(key, 0.0))
-        target_score = base_score + requested_adjustment
+        new_performance = float(row_values[0])
+        new_achievement = float(row_values[2])
+        base_score = (
+            i * 0.10
+            + j * 0.10
+            + new_performance * 0.25
+            + skill * 0.25
+            + new_achievement * 0.15
+            + h * 0.15
+        )
+        # K may already contain the previous private adjustment; remove it so
+        # the new adjustment is always relative to the clean six-factor score.
+        requested = float(adjustments.get(key, 0.0))
+        target_score = base_score + requested
         target_mv = base_value * target_score / 100.0
-
-        old_mv = info["old_mv"]
+        allowed_floor = MARKET_DECLINE_FLOOR
         if old_mv is not None:
             allowed_floor = max(MARKET_DECLINE_FLOOR, old_mv * (1.0 - MARKET_MAX_DECLINE_RATE))
-        else:
-            allowed_floor = MARKET_DECLINE_FLOOR
-
         if target_mv < allowed_floor:
-            target_score = (allowed_floor / base_value) * 100.0
-
-        # Hard floor applies even on the first calculated value.
-        target_score = max(target_score, (MARKET_DECLINE_FLOOR / base_value) * 100.0)
+            target_score = allowed_floor / base_value * 100.0
+        target_score = max(target_score, MARKET_DECLINE_FLOOR / base_value * 100.0)
         final_adjustment = target_score - base_score
-        ws.update_cell(idx, MARKET_ADJUSTMENT_COL, round(final_adjustment, 4))
+        updates.append({
+            "range": f"O{idx}",
+            "values": [[round(final_adjustment, 4)]],
+        })
+
+    if header_needs_update:
+        updates.insert(0, {"range": f"O6", "values": [["MV Adjustment"]]})
+    updates.extend(formula_updates)
+    if updates:
+        ws.batch_update(updates)
 
 
 def get_market_data(nickname: str) -> dict | None:
@@ -723,6 +761,10 @@ def get_development_config_sheet():
 
 
 def get_development_config() -> dict:
+    key = "development_config"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
     ws = get_development_config_sheet()
     records = ws.get_all_values()
     if len(records) < 2 or len(records[1]) < 5:
@@ -732,16 +774,17 @@ def get_development_config() -> dict:
         ])
         records = ws.get_all_values()
     row = records[1]
-    return {
+    return _cache_set(key, {
         "season": int(_num(row[0]) or 1),
         "open": str(row[1]).strip().upper() == "TRUE",
         "period": int(_num(row[2]) or 1),
         "team_cap": _num(row[3]) or 80,
         "driver_cap": _num(row[4]) or 55,
-    }
+    })
 
 
 def set_development_config(**fields):
+    _cache_invalidate("development_config")
     with _development_write_lock:
         ws = get_development_config_sheet()
         cfg = get_development_config()
@@ -811,20 +854,22 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
     return None
 
 def get_race_roster(division: str) -> dict[str, list[str]]:
-    """Return driver/team roster for Race OCR, respecting the Development sheet layout.
-
-    The Development workbook is organized in team blocks: a team sheet followed
-    by two Premio driver sheets and two Zwei driver sheets. Sheet names are matched
-    to active member names, so Race OCR does not need a hardcoded driver table.
-    If the workbook cannot be read or the layout cannot be resolved, Members is
-    used as a safe fallback.
-    """
+    """Return the event roster from the Development workbook's team-block layout."""
     division_key = str(division or "").strip().casefold()
+    cache_key = f"race_roster:{division_key}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     members = get_all_members()
-    active = [m for m in members if m.get("status", "").strip().casefold() in {"", "active"}]
+    active = [
+        m for m in members
+        if m.get("status", "").strip().casefold() in {"", "active"}
+    ]
     driver_members = [
         m for m in active
-        if "driver" in m.get("category", "").casefold() or "driver" in m.get("role", "").casefold()
+        if "driver" in m.get("category", "").casefold()
+        or "driver" in m.get("role", "").casefold()
     ]
     team_names = sorted(
         {m["team"].strip() for m in active if m.get("team", "").strip()},
@@ -838,13 +883,20 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
     try:
         workbook = get_development_spreadsheet()
         worksheets = workbook.worksheets()
-        driver_by_key = {m["name"].strip().casefold(): m for m in driver_members if m.get("name", "").strip()}
+        driver_by_key = {
+            m["name"].strip().casefold(): m
+            for m in driver_members
+            if m.get("name", "").strip()
+        }
         premio_drivers: set[str] = set()
         zwei_drivers: set[str] = set()
         division_teams: set[str] = set()
 
         for index, ws in enumerate(worksheets):
-            team = next((name for name in team_names if name.casefold() == ws.title.strip().casefold()), None)
+            team = next(
+                (name for name in team_names if name.casefold() == ws.title.strip().casefold()),
+                None,
+            )
             if not team:
                 continue
             following = worksheets[index + 1:index + 5]
@@ -861,21 +913,38 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
                     if division_key == "zwei":
                         division_teams.add(member.get("team", "").strip())
 
-        selected_drivers = premio_drivers if division_key == "premio" else zwei_drivers if division_key == "zwei" else set(all_driver_names)
-        selected_teams = division_teams if division_key in {"premio", "zwei"} else set(team_names)
+        if division_key == "premio":
+            selected_drivers = premio_drivers
+            selected_teams = division_teams
+        elif division_key == "zwei":
+            selected_drivers = zwei_drivers
+            selected_teams = division_teams
+        else:
+            selected_drivers = set(all_driver_names)
+            selected_teams = set(team_names)
 
-        if selected_drivers:
-            return {
-                "drivers": sorted(selected_drivers, key=str.casefold),
-                "teams": sorted(selected_teams or set(team_names), key=str.casefold),
-            }
+        result = {
+            "drivers": sorted(selected_drivers, key=str.casefold),
+            "teams": sorted(selected_teams or set(team_names), key=str.casefold),
+        }
+        if division_key not in {"premio", "zwei"} or result["drivers"]:
+            return _cache_set(cache_key, result)
     except Exception:
         pass
 
-    return {"drivers": all_driver_names, "teams": team_names}
+    # Never silently broaden a selected division to all active drivers. If a
+    # previous roster exists it is safer than changing the division behind the
+    # user's back; otherwise return an explicit empty roster.
+    if division_key in {"premio", "zwei"}:
+        return _cache_set(cache_key, {"drivers": [], "teams": []})
+    return _cache_set(cache_key, {"drivers": all_driver_names, "teams": team_names})
 
 
 def get_all_members() -> list[dict]:
+    key = "all_members"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
     ws = get_members_sheet()
     result = []
     for row in ws.get_all_values()[1:]:
@@ -890,7 +959,7 @@ def get_all_members() -> list[dict]:
             "category": row[5].strip(),
             "status": row[6].strip(),
         })
-    return result
+    return _cache_set(key, result)
 
 
 def get_member_by_name(name: str) -> dict | None:
