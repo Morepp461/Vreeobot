@@ -716,14 +716,12 @@ def get_market_top(limit: int | None = None, role: str | None = None) -> list[di
         if role_target and row_role.lower() != role_target:
             continue
         mv = _parse_mv(row[11]) if len(row) > 11 else None
-        if mv is None:
-            continue
         rows.append({
             "nickname": first_cell,
             "role": row_role,
             "market_value": mv,
         })
-    rows.sort(key=lambda r: r["market_value"], reverse=True)
+    rows.sort(key=lambda r: (r["market_value"] is None, -(r["market_value"] or 0)))
     return rows if limit is None else rows[:limit]
 
 
