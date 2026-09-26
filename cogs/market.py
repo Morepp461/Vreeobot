@@ -11,8 +11,8 @@ import sheets
 MEDALS = ["🥇", "🥈", "🥉"]
 
 
-def _format_mv(value: float) -> str:
-    return f"¢p {value:,.0f}"
+def _format_mv(value: float | None) -> str:
+    return "—" if value is None else f"¢p {value:,.0f}"
 
 
 def _fmt_num(v) -> str:
