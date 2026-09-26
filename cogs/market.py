@@ -80,7 +80,7 @@ class Market(commands.GroupCog, name="market"):
 
     @app_commands.command(name="top", description="Leaderboard Market Value tertinggi")
     @app_commands.describe(
-        jumlah="Berapa banyak yang ditampilin (default 10, max 25)",
+        jumlah="Berapa banyak yang ditampilin (default 25, max 25)",
         role="Filter role, contoh: Driver / Principal (kosongkan buat semua)",
     )
     async def top(
