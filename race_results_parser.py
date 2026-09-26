@@ -82,6 +82,68 @@ def _normalize_time(value: str) -> str:
     return ""
 
 
+def _read_time_candidates(image: np.ndarray) -> list[tuple[str, int]]:
+    """Read a finish/lap time through several OCR preprocessors."""
+    if image.size == 0:
+        return []
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    variants = [
+        ("median", cv2.medianBlur(gray, 3), 4),
+        ("threshold", cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1], 3),
+        ("adaptive", cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5), 2),
+        ("gray", gray, 1),
+    ]
+    candidates: list[tuple[str, int]] = []
+    for _, processed, weight in variants:
+        for psm in (7, 6):
+            text = pytesseract.image_to_string(
+                cv2.resize(processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC),
+                config=f"--psm {psm} -c tessedit_char_whitelist=0123456789:,."
+            ).strip()
+            normalized = _normalize_time(text)
+            if normalized:
+                candidates.append((normalized, weight))
+                break
+    return candidates
+
+def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[list[tuple[str, int]]]) -> None:
+    """Correct repeated OCR minute/hour confusion using the table as context."""
+    if not rows:
+        return
+    votes: dict[tuple[int, int], int] = {}
+    for candidates in candidates_by_row:
+        seen: set[tuple[int, int]] = set()
+        for value, weight in candidates:
+            match = re.fullmatch(r"(\\d):(\\d{2}):(\\d{2})\\.(\\d{3})", value)
+            if not match:
+                continue
+            prefix = (int(match.group(1)), int(match.group(2)))
+            if prefix in seen:
+                continue
+            seen.add(prefix)
+            votes[prefix] = votes.get(prefix, 0) + weight
+    if not votes:
+        return
+    prefix, _ = max(votes.items(), key=lambda item: item[1])
+    supported_rows = sum(
+        1 for candidates in candidates_by_row
+        if any(value.startswith(f"{prefix[0]}:{prefix[1]:02d}:") for value, _ in candidates)
+    )
+    if supported_rows < max(3, int(len(rows) * 0.50)):
+        return
+    prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
+    for row, candidates in zip(rows, candidates_by_row):
+        chosen = next((value for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True) if value.startswith(prefix_text)), None)
+        if chosen:
+            row["time"] = chosen
+            continue
+        for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True):
+            match = re.fullmatch(r"\\d:\\d{2}:(\\d{2})\\.(\\d{3})", value)
+            if match:
+                row["time"] = f"{prefix_text}{match.group(1)}.{match.group(2)}"
+                break
+
+
 def _normalize_gap(value: str) -> str:
     value = value.strip().replace(",", ".")
     m = re.search(r"\+\s*(\d+(?:\.\d{3})?)\s*Laps?", value, re.I)
@@ -534,6 +596,7 @@ def parse_race_image(
         raise ValueError("Header tabel hasil tidak berhasil dibaca dari gambar; posisi kolom tidak lagi diambil dari hardcode.")
     finished_position = 0
     row_warnings: list[str] = []
+    time_candidates_by_row: list[list[tuple[str, int]]] = []
 
     for index in range(len(boundaries) - 1):
         y1 = boundaries[index] + 2
@@ -581,12 +644,9 @@ def parse_race_image(
         if not re.fullmatch(r"\d{1,2}", grid):
             grid = ""
 
-        raw_time = _ocr(
-            time_crop,
-            psm=7,
-            whitelist="0123456789:,.+-Laps",
-            scale=4,
-        )
+        time_candidates = _read_time_candidates(time_crop)
+        time_candidates_by_row.append(time_candidates)
+        raw_time = time_candidates[0][0] if time_candidates else ""
         raw_gap = _ocr(
             gap_crop,
             psm=7,
@@ -623,7 +683,13 @@ def parse_race_image(
             time = _normalize_time(raw_time)
             gap = _normalize_gap(raw_gap)
 
-        tyres = ", ".join(_classify_tyres(image, y1, y2, columns.get("stops"))) if session_type in {"RACE", "SPRINT"} else ""
+        tyre_range = columns.get("stops")
+        if tyre_range and "gap" in columns:
+            # The first tyre circle sits left of the "Stops" header anchor.
+            # Expand into the gap/stops gutter; circle geometry filters text.
+            tyre_left = int(columns["gap"][1] + 0.35 * (tyre_range[0] - columns["gap"][1]))
+            tyre_range = (max(0, tyre_left), tyre_range[1])
+        tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT"} else ""
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
@@ -649,6 +715,9 @@ def parse_race_image(
             "status": status,
             "tyres": tyres,
         })
+
+    if session_type in {"RACE", "SPRINT"}:
+        _cohere_result_times(rows, time_candidates_by_row)
 
     if session_type == "RACE":
         circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
