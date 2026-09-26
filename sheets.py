@@ -673,8 +673,12 @@ def get_market_data(nickname: str) -> dict | None:
     return None
 
 
-def get_market_top(limit: int = 10, role: str | None = None) -> list[dict]:
-    """List driver/principal diurutin dari Market Value tertinggi. Read-only."""
+def get_market_top(limit: int = 25, role: str | None = None) -> list[dict]:
+    """List driver/principal diurutin dari Market Value tertinggi. Refresh Overall Skill terlebih dahulu."""
+    try:
+        sync_market_overall_values()
+    except Exception:
+        pass
     records = _market_records()
     rows = []
     role_target = role.strip().lower() if role else None
