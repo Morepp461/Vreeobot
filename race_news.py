@@ -67,6 +67,11 @@ def delete_race_news(guild_id, race_id):
     for idx in range(len(rows) - 1, 0, -1):
         if len(rows[idx]) >= 2 and rows[idx][0] == guild_id and rows[idx][1] == race_id:
             ws.delete_rows(idx + 1)
+    queue = _NEWS_QUEUES.get(guild_id, [])
+    if queue:
+        _NEWS_QUEUES[guild_id] = [
+            item for item in queue if item[0] != race_id
+        ]
 
 
 def _int(value):
@@ -322,8 +327,6 @@ async def publish_session_news(bot, guild_id, session_id):
 
 
 def delete_session_news(guild_id, session_id):
-    delete_race_news(guild_id, session_id)
-
     delete_race_news(guild_id, session_id)
 
 
