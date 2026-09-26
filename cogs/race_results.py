@@ -489,7 +489,7 @@ class RaceImportView(discord.ui.View):
             )
             return
 
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Menyimpan hasil ke ledger...", ephemeral=True)
         try:
             if self.session_type == "RACE":
                 record_id = await asyncio.to_thread(
@@ -509,14 +509,11 @@ class RaceImportView(discord.ui.View):
                     self.parsed.pole_driver, self.parsed.pole_time,
                 )
         except ValueError as exc:
-            await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            await interaction.edit_original_response(content=f"❌ {exc}")
             return
         except Exception as exc:
             print(f"Race result import error: {exc}")
-            await interaction.followup.send(
-                "❌ Gagal menyimpan race result. Cek log bot.",
-                ephemeral=True,
-            )
+            await interaction.edit_original_response(content="❌ Gagal menyimpan race result. Cek log bot.")
             return
 
         if self.session_type == "RACE":
@@ -538,11 +535,10 @@ class RaceImportView(discord.ui.View):
             child.disabled = True
         if self.message:
             await self.message.edit(view=self)
-        await interaction.followup.send(
+        await interaction.edit_original_response(content=(
             f"✅ {self.session_type.title()} tersimpan sebagai **{record_id}**. "
-            f"{len(self.parsed.results)} driver/result masuk ke ledger.",
-            ephemeral=True,
-        )
+            f"{len(self.parsed.results)} driver/result masuk ke ledger."
+        ))
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
