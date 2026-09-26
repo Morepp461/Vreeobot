@@ -1379,7 +1379,6 @@ def parse_race_image(
                     if match and "Laps" not in value:
                         parsed_gap_candidates.append((float(match.group(1)), 2))
 
-        time_candidates_by_row.append(time_candidates)
         gap_candidates_by_row.append(parsed_gap_candidates)
 
         normalized_gap = _normalize_gap(raw_gap)
@@ -1437,7 +1436,7 @@ def parse_race_image(
             row_warnings.append(f"Baris {row_index + 1}: team tidak terbaca.")
         if status == "FINISHED" and not final_time:
             row_warnings.append(f"Baris {row_index + 1}: waktu finish tidak terbaca.")
-        if session_type in {"RACE", "SPRINT", "QUALIFICATION"} and not tyres:
+        if session_type in {"RACE", "SPRINT"} and not tyres:
             row_warnings.append(f"Baris {row_index + 1}: tyre tidak terbaca.")
 
         rows.append({
@@ -1454,6 +1453,12 @@ def parse_race_image(
         time_candidates_by_row.append(time_candidates)
 
     _repair_displayed_positions(image, rows, row_clusters, anchors)
+    # Position OCR may succeed during the repair pass. Rebuild only the
+    # position warnings so a repaired screenshot does not remain flagged.
+    row_warnings = [warning for warning in row_warnings if "posisi hasil tidak terbaca" not in warning]
+    for row_index, row in enumerate(rows):
+        if not str(row.get("pos", "")).strip():
+            row_warnings.append(f"Baris {row_index + 1}: posisi hasil tidak terbaca.")
 
     if session_type in {"RACE", "SPRINT"}:
         _cohere_result_times(rows, time_candidates_by_row)
