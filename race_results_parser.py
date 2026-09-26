@@ -1132,9 +1132,10 @@ def parse_race_image(
                     int(anchors.get("gap", anchors["time"] + 180) - 70),
                 ),
             ]
-            time_candidates = [
-                (value, 4) for value in _read_time_candidates(time_crop)
-            ]
+            # _read_time_candidates already returns (normalized, weight).
+            # Do not wrap those tuples again; doing so makes raw_time itself a
+            # tuple and crashes _normalize_time with "tuple has no strip".
+            time_candidates = _read_time_candidates(time_crop)
             if time_candidates:
                 raw_time = time_candidates[0][0]
 
