@@ -478,7 +478,7 @@ def sync_market_overall_values() -> None:
             overall = float(value) if value not in ("", None) else None
             if overall is not None:
                 updates.append((idx, overall))
-        except (TypeError, ValueError, Exception):
+        except Exception:
             continue
 
     for idx, overall in updates:
