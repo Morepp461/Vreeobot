@@ -697,7 +697,7 @@ def _extract_team(
         [x for key, x in anchors.items() if key in {"grid", "time", "gap", "stops"} and x > anchors["team"]]
         or [10**9]
     )
-    left = max(0.0, anchors["team"] - 45)
+    left = max(0.0, anchors["team"] - 75)
     right = next_anchor - 35
     if known_teams:
         matches = _known_phrase_matches(
@@ -1095,7 +1095,7 @@ def parse_race_image(
             )
             team_crop = image[
                 max(0, int(center_y - 42)):min(h, int(center_y + 42)),
-                max(0, int(anchors["team"] - 45)):min(w, int(next_anchor - 30)),
+                max(0, int(anchors["team"] - 75)):min(w, int(next_anchor - 30)),
             ]
             if team_crop.size:
                 for psm in (7, 6):
