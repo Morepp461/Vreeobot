@@ -698,7 +698,7 @@ def get_market_data(nickname: str) -> dict | None:
     return None
 
 
-def get_market_top(limit: int = 25, role: str | None = None) -> list[dict]:
+def get_market_top(limit: int | None = None, role: str | None = None) -> list[dict]:
     """List driver/principal diurutin dari Market Value tertinggi.
     Read-only: Overall Skill is refreshed by Development/race write flows,
     never as a prerequisite for every leaderboard read.
@@ -724,7 +724,7 @@ def get_market_top(limit: int = 25, role: str | None = None) -> list[dict]:
             "market_value": mv,
         })
     rows.sort(key=lambda r: r["market_value"], reverse=True)
-    return rows[:limit]
+    return rows if limit is None else rows[:limit]
 
 
 def get_market_rules() -> list[tuple[str, str]]:
