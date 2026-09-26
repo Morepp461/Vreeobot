@@ -63,6 +63,9 @@ def _normalize_time(value: str) -> str:
     value = value.strip().replace(",", ".").replace(" ", "")
     # The supplied layout is H:MM:SS,mmm. Search for the one-digit hour
     # anywhere in the OCR result so a duplicated leading "1" is discarded.
+    m = re.search(r"(\d{1,2})[:.](\d{2})[:.](\d{2})[.,](\d{3})", value)
+    if m:
+        return f"{m.group(1)[-1]}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
     m = re.search(r"(\d):(\d{2}):(\d{2})[.,](\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
@@ -91,6 +94,8 @@ def _read_time_candidates(image: np.ndarray) -> list[tuple[str, int]]:
         ("median", cv2.medianBlur(gray, 3), 4),
         ("threshold", cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1], 3),
         ("adaptive", cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5), 2),
+        ("median210", cv2.threshold(cv2.medianBlur(gray, 3), 210, 255, cv2.THRESH_BINARY)[1], 2),
+        ("gaussian170", cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1], 3),
         ("gray", gray, 1),
     ]
     candidates: list[tuple[str, int]] = []
