@@ -278,7 +278,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         channel: discord.TextChannel | discord.ForumChannel,
         label: str,
     ):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Menyimpan konfigurasi Paddock...", ephemeral=True)
         added = await asyncio.to_thread(
             add_paddock_channel,
             str(interaction.guild_id),
@@ -286,16 +286,11 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             "SOURCE",
             label,
         )
-        if added:
-            await interaction.followup.send(
-                f"Source Paddock ditambahkan: {channel.mention} • label: **{label}** ✅",
-                ephemeral=True,
-            )
-        else:
-            await interaction.followup.send(
-                f"Source {channel.mention} sudah terdaftar. ❌",
-                ephemeral=True,
-            )
+        await interaction.edit_original_response(content=(
+            f"Source Paddock ditambahkan: {channel.mention} • label: **{label}** ✅"
+            if added else
+            f"Source {channel.mention} sudah terdaftar. ❌"
+        ))
 
     @app_commands.command(name="remove-source", description="Hapus channel sumber Paddock.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -304,17 +299,16 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         interaction: discord.Interaction,
         channel: discord.TextChannel | discord.ForumChannel,
     ):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Mengubah konfigurasi Paddock...", ephemeral=True)
         removed = await asyncio.to_thread(
             remove_paddock_channel,
             str(interaction.guild_id),
             str(channel.id),
             "SOURCE",
         )
-        await interaction.followup.send(
-            f"{'Source dihapus' if removed else 'Source tidak ditemukan'}: {channel.mention}",
-            ephemeral=True,
-        )
+        await interaction.edit_original_response(content=(
+            f"{'Source dihapus' if removed else 'Source tidak ditemukan'}: {channel.mention}"
+        ))
 
     @app_commands.command(name="add-output", description="Tambah channel output Paddock.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -323,7 +317,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         interaction: discord.Interaction,
         channel: discord.TextChannel,
     ):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Menyimpan konfigurasi Paddock...", ephemeral=True)
         added = await asyncio.to_thread(
             add_paddock_channel,
             str(interaction.guild_id),
@@ -331,16 +325,11 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             "OUTPUT",
             "Vreeo Paddock",
         )
-        if added:
-            await interaction.followup.send(
-                f"Output Paddock ditambahkan: {channel.mention} ✅",
-                ephemeral=True,
-            )
-        else:
-            await interaction.followup.send(
-                f"Output {channel.mention} sudah terdaftar. ❌",
-                ephemeral=True,
-            )
+        await interaction.edit_original_response(content=(
+            f"Output Paddock ditambahkan: {channel.mention} ✅"
+            if added else
+            f"Output {channel.mention} sudah terdaftar. ❌"
+        ))
 
     @app_commands.command(name="remove-output", description="Hapus channel output Paddock.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -349,22 +338,21 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         interaction: discord.Interaction,
         channel: discord.TextChannel,
     ):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Mengubah konfigurasi Paddock...", ephemeral=True)
         removed = await asyncio.to_thread(
             remove_paddock_channel,
             str(interaction.guild_id),
             str(channel.id),
             "OUTPUT",
         )
-        await interaction.followup.send(
-            f"{'Output dihapus' if removed else 'Output tidak ditemukan'}: {channel.mention}",
-            ephemeral=True,
-        )
+        await interaction.edit_original_response(content=(
+            f"{'Output dihapus' if removed else 'Output tidak ditemukan'}: {channel.mention}"
+        ))
 
     @app_commands.command(name="status", description="Lihat konfigurasi Paddock News.")
     @app_commands.checks.has_permissions(administrator=True)
     async def status(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.send_message("⏳ Membaca status Paddock...", ephemeral=True)
         guild_id = str(interaction.guild_id)
         cfg = await asyncio.to_thread(get_paddock_config, guild_id)
 
@@ -388,7 +376,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             if last else "Belum ada artikel"
         )
         types_text = ", ".join(types) if types else "Belum ada"
-        await interaction.followup.send(
+        await interaction.edit_original_response(content=(
             f"**VREEO PADDOCK STATUS**\n\n"
             f"**Sources:**\n{sources}\n\n"
             f"**Outputs:**\n{outputs}\n\n"
@@ -398,9 +386,8 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             f"**Artikel terakhir:** {last_text}\n"
             f"**Jenis artikel hari ini:** {types_text}\n\n"
             f"Presentation: Discord Embed • tanpa graphic image. "
-            f"Forum starter post: Team Owner / Principal.",
-            ephemeral=True,
-        )
+            f"Forum starter post: Team Owner / Principal."
+        ))
 
 
 async def setup(bot: commands.Bot):
