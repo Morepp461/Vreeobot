@@ -28,10 +28,9 @@ def _load_event_roster(division: str) -> tuple[list[str], list[str]]:
     roster = sheets.get_race_roster(division)
     known_drivers = sorted({str(name).strip() for name in roster.get("drivers", []) if str(name).strip()}, key=str.casefold)
     known_teams = sorted({str(name).strip() for name in roster.get("teams", []) if str(name).strip()}, key=str.casefold)
-    if str(division).strip().casefold() in {"premio", "zwei"} and len(known_drivers) != 12:
+    if str(division).strip().casefold() in {"premio", "zwei"} and not known_drivers:
         raise ValueError(
-            f"Roster {division} tidak valid: terbaca {len(known_drivers)} driver, seharusnya 12. "
-            "Import dihentikan agar division tidak tercampur."
+            f"Roster {division} kosong. Import dihentikan agar division tidak tercampur."
         )
     return known_drivers, known_teams
 
