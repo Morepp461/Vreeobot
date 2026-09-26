@@ -631,43 +631,59 @@ def _tokens_to_text(tokens: list[_OCRToken]) -> str:
     return " ".join(token.text for token in tokens).strip()
 
 
-def _read_position_crop(image: np.ndarray, anchors: dict[str, float], center_y: float) -> str:
-    """Recover the displayed position when full-image OCR misses the low-contrast Pos cell."""
+def _position_crop_candidates(image: np.ndarray, anchors: dict[str, float], center_y: float) -> list[tuple[str, int]]:
+    """Read the displayed Pos cell with several visual preprocessors.
+
+    The Pos box can have a colored background, so whole-image OCR may miss it.
+    Candidates are still derived only from the screenshot; no roster/order is
+    used to create a result row.
+    """
     if image.size == 0 or "pos" not in anchors or "name" not in anchors:
-        return ""
+        return []
     h, w = image.shape[:2]
     gap = max(40.0, anchors["name"] - anchors["pos"])
-    left = max(0, int(anchors["pos"] - gap * 0.62))
-    right = min(w, int(anchors["pos"] + gap * 0.62))
-    top = max(0, int(center_y - 48))
-    bottom = min(h, int(center_y + 48))
+    left = max(0, int(anchors["pos"] - gap * 0.60))
+    right = min(w, int(anchors["pos"] + gap * 0.60))
+    top = max(0, int(center_y - 58))
+    bottom = min(h, int(center_y + 58))
     crop = image[top:bottom, left:right]
     if crop.size == 0:
-        return ""
+        return []
 
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    white_mask = (
+        (hsv[:, :, 1] < 100) & (hsv[:, :, 2] > 120)
+    ).astype(np.uint8) * 255
     variants = [
         gray,
-        cv2.threshold(gray, 170, 255, cv2.THRESH_BINARY)[1],
+        cv2.threshold(gray, 150, 255, cv2.THRESH_BINARY)[1],
+        cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1],
         cv2.threshold(gray, 210, 255, cv2.THRESH_BINARY)[1],
         cv2.adaptiveThreshold(
             gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
             cv2.THRESH_BINARY, 31, 5
         ),
+        white_mask,
     ]
+
     candidates: list[tuple[str, int]] = []
     for processed in variants:
         enlarged = cv2.resize(
-            processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC
+            processed, None, fx=10, fy=10, interpolation=cv2.INTER_CUBIC
         )
-        for psm, weight in ((7, 3), (8, 2), (13, 2)):
+        for psm, weight in ((8, 3), (13, 3), (10, 2), (7, 1)):
             text = pytesseract.image_to_string(
                 enlarged,
                 config=f"--psm {psm} -c tessedit_char_whitelist=0123456789DNF",
             ).strip().upper()
-            match = re.search(r"\b(?:\d{1,2}|DNF)\b", text)
-            if match:
+            for match in re.finditer(r"DNF|\b\d{1,2}\b", text):
                 candidates.append((match.group(0), weight))
+    return candidates
+
+
+def _read_position_crop(image: np.ndarray, anchors: dict[str, float], center_y: float) -> str:
+    candidates = _position_crop_candidates(image, anchors, center_y)
     if not candidates:
         return ""
     counts: dict[str, int] = {}
@@ -675,6 +691,93 @@ def _read_position_crop(image: np.ndarray, anchors: dict[str, float], center_y: 
         counts[value] = counts.get(value, 0) + weight
     return max(counts.items(), key=lambda item: (item[1], 1 if item[0] == "DNF" else 0))[0]
 
+
+def _repair_displayed_positions(
+    image: np.ndarray,
+    rows: list[dict[str, str]],
+    row_clusters: list[tuple[float, list[_OCRToken], str]],
+    anchors: dict[str, float],
+) -> None:
+    """Reconcile OCR position candidates using the screenshot's own row order.
+
+    When OCR damages a single glyph (e.g. 9→3), use neighboring positions that
+    were actually read from the screenshot to bridge the missing value. This
+    never uses the roster or a fixed driver count.
+    """
+    if not rows or "pos" not in anchors or "name" not in anchors:
+        return
+
+    candidate_sets: list[dict[str, int]] = []
+    for row, (center_y, _, _) in zip(rows, row_clusters):
+        candidates = _position_crop_candidates(image, anchors, center_y)
+        current = str(row.get("pos", "")).strip().upper()
+        if current:
+            candidates.append((current, 1))
+        scores: dict[str, int] = {}
+        for value, weight in candidates:
+            if value == "DNF" or re.fullmatch(r"\d{1,2}", value):
+                scores[value] = scores.get(value, 0) + weight
+        candidate_sets.append(scores)
+
+    # Preserve explicit DNF where the screenshot actually exposes it.
+    for index, scores in enumerate(candidate_sets):
+        if "DNF" in scores and scores["DNF"] >= 4:
+            rows[index]["pos"] = "DNF"
+
+    numeric = [
+        sorted(
+            (int(value), score)
+            for value, score in scores.items()
+            if value != "DNF"
+        )
+        for scores in candidate_sets
+    ]
+
+    # Add only screenshot-derived bridge candidates: if two OCR-visible
+    # positions bracket exactly one/more missing row positions, fill the gap.
+    observed: list[tuple[int, int]] = []
+    for index, candidates in enumerate(numeric):
+        if not candidates:
+            continue
+        value, _ = max(candidates, key=lambda item: item[1])
+        observed.append((index, value))
+
+    for left_index, left_value in observed:
+        for right_index, right_value in observed:
+            span = right_index - left_index
+            if span <= 0 or right_value - left_value != span:
+                continue
+            for offset in range(1, span):
+                target = left_index + offset
+                derived = left_value + offset
+                numeric[target].append((derived, 100))
+                candidate_sets[target][str(derived)] = 100
+
+    # Prefer the candidate closest to the position implied by adjacent
+    # screenshot-derived rows, while still honoring OCR confidence.
+    for index, candidates in enumerate(numeric):
+        if not candidates:
+            continue
+        previous = next(
+            (int(rows[j].get("pos")) for j in range(index - 1, -1, -1)
+             if str(rows[j].get("pos", "")).isdigit()),
+            None,
+        )
+        following = next(
+            (int(rows[j].get("pos")) for j in range(index + 1, len(rows))
+             if str(rows[j].get("pos", "")).isdigit()),
+            None,
+        )
+        scored = []
+        for value, confidence in candidates:
+            continuity = 0
+            if previous is not None:
+                continuity += 40 if value == previous + 1 else -abs(value - (previous + 1)) * 8
+            if following is not None:
+                continuity += 40 if value == following - 1 else -abs(value - (following - 1)) * 8
+            scored.append((confidence + continuity, confidence, value))
+        _, _, chosen = max(scored, key=lambda item: (item[0], item[1], -item[2]))
+        rows[index]["pos"] = str(chosen)
 
 def _extract_position(
     row_tokens: list[_OCRToken],
@@ -1344,6 +1447,8 @@ def parse_race_image(
             "tyres": tyres,
         })
         time_candidates_by_row.append(time_candidates)
+
+    _repair_displayed_positions(image, rows, row_clusters, anchors)
 
     if session_type in {"RACE", "SPRINT"}:
         _cohere_result_times(rows, time_candidates_by_row)
