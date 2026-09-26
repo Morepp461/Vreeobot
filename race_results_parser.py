@@ -164,8 +164,11 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
         row["time"] = f"{prefix_text}{parsed[2]:02d}.{parsed[3]:03d}"
 
 
-def _derive_gaps_from_finish_times(rows: list[dict[str, str]]) -> None:
-    """Derive FGC race gaps from final times when both values are available."""
+def _reconcile_race_times_and_gaps(
+    rows: list[dict[str, str]],
+    gap_candidates_by_row: list[list[tuple[float, int]]],
+) -> None:
+    """Use full-row OCR plus the displayed Gap column to reconcile both fields."""
     def to_ms(value: str) -> int | None:
         match = re.fullmatch(r"(\d+):(\d{2}):(\d{2})\.(\d{3})", value.strip())
         if not match:
@@ -177,17 +180,43 @@ def _derive_gaps_from_finish_times(rows: list[dict[str, str]]) -> None:
             + int(match.group(4))
         )
 
-    finished = [(index, to_ms(row.get("time", ""))) for index, row in enumerate(rows)]
-    winner_ms = next((value for _, value in finished if value is not None), None)
+    def from_ms(value: int) -> str:
+        return f"{value / 1000:.3f}"
+
+    times = [to_ms(row.get("time", "")) for row in rows]
+    winner_ms = next((value for value in times if value is not None), None)
     if winner_ms is None:
         return
 
-    for index, value in finished:
+    for index, value in enumerate(times):
         if value is None:
             continue
-        gap_ms = max(0, value - winner_ms)
-        seconds = gap_ms / 1000
-        rows[index]["gap"] = f"+{seconds:.3f}"
+        inferred_gap = max(0, value - winner_ms)
+        candidates = gap_candidates_by_row[index] if index < len(gap_candidates_by_row) else []
+
+        if candidates:
+            # Prefer the OCR gap that is numerically closest to the finish-time
+            # difference. This fixes cases like "412,521" -> "+12,521".
+            chosen_gap, _ = min(
+                candidates,
+                key=lambda item: abs(int(round(item[0] * 1000)) - inferred_gap),
+            )
+            gap_ms = max(0, int(round(chosen_gap * 1000)))
+        else:
+            gap_ms = inferred_gap
+
+        rows[index]["gap"] = f"+{from_ms(gap_ms)}"
+        if index == 0:
+            continue
+
+        rows[index]["time"] = _format_time_ms(winner_ms + gap_ms)
+
+
+def _format_time_ms(total_ms: int) -> str:
+    hours, remainder = divmod(total_ms, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    seconds, milliseconds = divmod(remainder, 1_000)
+    return f"{hours}:{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 def _normalize_gap(value: str) -> str:
     value = value.strip().replace(",", ".")
@@ -645,6 +674,7 @@ def parse_race_image(
     finished_position = 0
     row_warnings: list[str] = []
     time_candidates_by_row: list[list[tuple[str, int]]] = []
+    gap_candidates_by_row: list[list[tuple[float, int]]] = []
 
     for index in range(len(boundaries) - 1):
         y1 = boundaries[index] + 2
@@ -695,24 +725,38 @@ def parse_race_image(
         time_candidates = _read_time_candidates(time_crop)
         time_candidates_by_row.append(time_candidates)
         raw_time = time_candidates[0][0] if time_candidates else ""
+
         gap_candidates = _read_gap_candidates(gap_crop)
+        parsed_gap_candidates: list[tuple[float, int]] = []
+        for gap_value in gap_candidates:
+            match = re.search(r"(\d+(?:\.\d{3})?)", gap_value)
+            if match:
+                parsed_gap_candidates.append((float(match.group(1)), 2))
+        gap_candidates_by_row.append(parsed_gap_candidates)
         raw_gap = gap_candidates[0] if gap_candidates else ""
 
         # Row-level fallback: if a narrow column crop misses text because of
         # anti-aliasing/italic rendering, OCR the complete row and recover the
         # known team/time from the same visual row. This is a fallback only.
-        if (not raw_time or not raw_gap or not team) and known_teams:
-            full_row = _ocr(image[y1:y2, :], psm=6, scale=4)
-            if not team:
-                team = _canonicalize(full_row, known_teams, threshold=0.72)
-            if not raw_time:
-                time_match = re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}\b", full_row)
-                if time_match:
-                    raw_time = time_match.group(0)
-            if not raw_gap:
-                gap_match = re.search(r"\+\s*\d+[.,]\d{3}(?:\s*Laps?)?", full_row, re.I)
-                if gap_match:
-                    raw_gap = gap_match.group(0)
+        # Full-row OCR is materially better for the FGC time/gap pair because
+        # the columns are narrow and the font is anti-aliased.
+        full_row = _ocr(image[y1:y2, :], psm=6, scale=4)
+        if not team:
+            team = _canonicalize(full_row, known_teams, threshold=0.72)
+        time_match = re.search(r"\b\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3,4}\b", full_row)
+        if time_match:
+            normalized_full_time = _normalize_time(time_match.group(0))
+            if normalized_full_time:
+                time_candidates_by_row[index].insert(0, (normalized_full_time, 8))
+                raw_time = normalized_full_time
+
+        if time_match:
+            after_time = full_row[time_match.end():]
+            gap_match = re.search(r"(?:\+\s*)?(\d+)[.,](\d{3})(?:\s*Laps?)?", after_time, re.I)
+            if gap_match:
+                full_gap = float(f"{gap_match.group(1)}.{gap_match.group(2)}")
+                gap_candidates_by_row[index].insert(0, (full_gap, 8))
+                raw_gap = f"+{full_gap:.3f}"
 
         # FGC displays the leader's delta as a placeholder rather than a
         # numeric value. Normalize that to zero so the Gap column is never blank.
@@ -772,7 +816,7 @@ def parse_race_image(
 
     if session_type in {"RACE", "SPRINT"}:
         _cohere_result_times(rows, time_candidates_by_row)
-        _derive_gaps_from_finish_times(rows)
+        _reconcile_race_times_and_gaps(rows, gap_candidates_by_row)
 
     if session_type == "RACE":
         circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
