@@ -485,14 +485,44 @@ def sync_market_overall_values() -> None:
         market_ws.update_cell(idx, 6, overall)
 
 
+MARKET_DECLINE_FLOOR = 10000.0
+MARKET_MAX_DECLINE_RATE = 0.10
+MARKET_ADJUSTMENT_COL = 15  # O
+
+
+def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
+    """Add the private MV adjustment column without replacing the existing base formula."""
+    header = ws.cell(6, MARKET_ADJUSTMENT_COL).value
+    if header != "MV Adjustment":
+        ws.update_cell(6, MARKET_ADJUSTMENT_COL, "MV Adjustment")
+    formula = ws.cell(row_no, 11, value_render_option="FORMULA").value
+    if not formula or not str(formula).startswith("="):
+        return
+    if f"O{row_no}" in str(formula):
+        return
+    base_formula = str(formula)[1:]
+    ws.update_cell(
+        row_no,
+        11,
+        f'=IF(({base_formula})="","",({base_formula})+O{row_no})',
+    )
+
+
 def sync_market_race_scores(
     performance: dict[str, float],
     achievement: dict[str, float],
+    adjustments: dict[str, float] | None = None,
 ) -> None:
-    """Write cumulative race-derived scores into Market Value E/G for drivers."""
+    """Sync race scores and enforce the approved MV floor/decline cap.
+
+    E/G remain the public Performance/Achievement inputs. O is a private
+    adjustment added to the existing MV Score formula, so the six published
+    scoring weights remain unchanged.
+    """
     ws = get_market_sheet()
+    adjustments = adjustments or {}
     records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-    updates = []
+    # Prepare the private adjustment column and preserve the existing K formula.
     for idx, row in enumerate(records[6:], start=7):
         if not row or not row[0]:
             continue
@@ -501,16 +531,72 @@ def sync_market_race_scores(
         role = str(row[1]).strip().casefold() if len(row) > 1 else ""
         if role != "driver":
             continue
+        _ensure_market_adjustment_formula(ws, idx)
+
+    # Snapshot current MV before changing race-derived scores.
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    snapshots = {}
+    for idx, row in enumerate(records[6:], start=7):
+        if not row or not row[0]:
+            continue
+        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+            break
+        if str(row[1]).strip().casefold() != "driver":
+            continue
         key = str(row[0]).strip().casefold()
-        current = list(row[4:7])
+        old_mv = _parse_mv(_num_or_none(row, 11))
+        old_adjustment = _num_or_none(row, MARKET_ADJUSTMENT_COL - 1)
+        snapshots[key] = {
+            "row": idx,
+            "old_mv": old_mv,
+            "old_adjustment": float(old_adjustment or 0),
+        }
+        if old_mv is not None:
+            ws.update_cell(idx, 13, old_mv)  # Previous MV
+
+    updates = []
+    for key, info in snapshots.items():
+        idx = info["row"]
+        current = list(records[idx - 1][4:7])
         while len(current) < 3:
             current.append("")
         current[0] = performance.get(key, 0.0)
         current[2] = achievement.get(key, 0.0)
         updates.append((idx, current))
-
     for idx, values in updates:
         ws.update(f"E{idx}:G{idx}", [values])
+
+    # Re-read after Sheets recalculates K/L, then choose the new private adjustment.
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    base_value = _parse_mv(ws.acell("E3", value_render_option="UNFORMATTED_VALUE").value) or 75000.0
+    for key, info in snapshots.items():
+        idx = info["row"]
+        row = records[idx - 1]
+        calculated_mv = _parse_mv(_num_or_none(row, 11))
+        calculated_score = _num_or_none(row, 10)
+        if calculated_mv is None or calculated_score is None:
+            continue
+
+        # K currently equals new base score + old O adjustment. Remove the old O
+        # so the new decline calculation starts from the untouched six-factor score.
+        base_score = float(calculated_score) - info["old_adjustment"]
+        requested_adjustment = float(adjustments.get(key, 0.0))
+        target_score = base_score + requested_adjustment
+        target_mv = base_value * target_score / 100.0
+
+        old_mv = info["old_mv"]
+        if old_mv is not None:
+            allowed_floor = max(MARKET_DECLINE_FLOOR, old_mv * (1.0 - MARKET_MAX_DECLINE_RATE))
+        else:
+            allowed_floor = MARKET_DECLINE_FLOOR
+
+        if target_mv < allowed_floor:
+            target_score = (allowed_floor / base_value) * 100.0
+
+        # Hard floor applies even on the first calculated value.
+        target_score = max(target_score, (MARKET_DECLINE_FLOOR / base_value) * 100.0)
+        final_adjustment = target_score - base_score
+        ws.update_cell(idx, MARKET_ADJUSTMENT_COL, round(final_adjustment, 4))
 
 
 def get_market_data(nickname: str) -> dict | None:
