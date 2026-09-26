@@ -216,6 +216,31 @@ def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[lis
                 break
 
 
+def _read_gap_candidates(image: np.ndarray) -> list[str]:
+    """Read FGC gap/delta text through several high-contrast OCR passes."""
+    if image.size == 0:
+        return []
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    variants = [
+        gray,
+        cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1],
+        cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1],
+        cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5
+        ),
+    ]
+    values: list[str] = []
+    for processed in variants:
+        for psm in (7, 6):
+            text = pytesseract.image_to_string(
+                cv2.resize(processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC),
+                config="--psm %d -c tessedit_char_whitelist=0123456789:,.+-Laps" % psm,
+            ).strip()
+            normalized = _normalize_gap(text)
+            if normalized and normalized not in values:
+                values.append(normalized)
+    return values
+
 def _normalize_gap(value: str) -> str:
     value = value.strip().replace(",", ".")
     m = re.search(r"\+\s*(\d+(?:\.\d{3})?)\s*Laps?", value, re.I)
@@ -722,12 +747,8 @@ def parse_race_image(
         time_candidates = _read_time_candidates(time_crop)
         time_candidates_by_row.append(time_candidates)
         raw_time = time_candidates[0][0] if time_candidates else ""
-        raw_gap = _ocr(
-            gap_crop,
-            psm=7,
-            whitelist="0123456789:,.+-Laps",
-            scale=4,
-        )
+        gap_candidates = _read_gap_candidates(gap_crop)
+        raw_gap = gap_candidates[0] if gap_candidates else ""
 
         # Row-level fallback: if a narrow column crop misses text because of
         # anti-aliasing/italic rendering, OCR the complete row and recover the
@@ -745,6 +766,13 @@ def parse_race_image(
                 if gap_match:
                     raw_gap = gap_match.group(0)
 
+        # FGC displays the leader's delta as a placeholder rather than a
+        # numeric value. Normalize that to zero so the Gap column is never blank.
+        if not raw_gap and finished_position == 0:
+            raw_gap = "+0.000"
+        elif finished_position == 0 and re.search(r"\+\s*[-_:]+", raw_gap):
+            raw_gap = "+0.000"
+
         is_dnf = bool(re.search(r"\bDNF\b|Laps", raw_time, re.I) or re.search(r"\bDNF\b", raw_gap, re.I))
         if is_dnf:
             status = "DNF"
@@ -759,11 +787,14 @@ def parse_race_image(
             gap = _normalize_gap(raw_gap)
 
         tyre_range = columns.get("stops")
-        if tyre_range and "gap" in columns:
-            # The first tyre circle sits left of the "Stops" header anchor.
-            # Expand into the gap/stops gutter; circle geometry filters text.
-            tyre_left = max(0, tyre_range[0] - 60)
-            tyre_range = (max(0, tyre_left), tyre_range[1])
+        if tyre_range:
+            # Stops is the tyre-marker column in FGC. Include the full marker
+            # gutter rather than relying on a theme/color-specific coordinate.
+            tyre_range = (max(0, tyre_range[0] - 20), min(w, tyre_range[1]))
+        elif "gap" in columns:
+            # Header OCR can miss "Stops"; the marker column is still the
+            # rightmost table column after Gap.
+            tyre_range = (min(w, columns["gap"][1] + 12), w)
         tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT"} else ""
 
         if not driver:
