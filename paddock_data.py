@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+import time
 from typing import Any
 
 import gspread
@@ -23,6 +24,13 @@ PADDOCK_STORY_HEADER = [
 SPY_STATE_HEADER = ["User ID", "Next Available", "Cooldown Days", "Last Target", "Daily Count", "Count Date"]
 
 
+_PADDOCK_CONFIG_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PADDOCK_CONFIG_TTL = 30.0
+
+def _invalidate_paddock_config(guild_id: str) -> None:
+    _PADDOCK_CONFIG_CACHE.pop(str(guild_id), None)
+
+
 def _sheet(name: str, header: list[str]):
     sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
     try:
@@ -39,11 +47,23 @@ def _sheet(name: str, header: list[str]):
 
 
 def get_paddock_config(guild_id: str) -> dict[str, Any]:
+    """Return Paddock channel config with a short read cache.
+
+    on_message can fire for every Discord message; hitting Google Sheets for
+    every message quickly exhausts the Sheets read quota during race imports.
+    Configuration writes explicitly invalidate this cache.
+    """
+    key = str(guild_id)
+    cached = _PADDOCK_CONFIG_CACHE.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _PADDOCK_CONFIG_TTL:
+        return cached[1]
+
     ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
     rows = ws.get_all_values()[1:]
     channels: list[dict[str, str]] = []
     for row in rows:
-        if len(row) < 3 or row[0] != guild_id:
+        if len(row) < 3 or row[0] != key:
             continue
         enabled = row[4].strip().lower() if len(row) > 4 else "true"
         if enabled not in {"", "true", "1", "yes", "on"}:
@@ -54,11 +74,10 @@ def get_paddock_config(guild_id: str) -> dict[str, Any]:
             "label": row[3].strip() if len(row) > 3 else "",
         })
 
-    # Backward compatibility with the old two-channel configuration.
     if not channels:
         legacy = _sheet(PADDOCK_CONFIG_SHEET, PADDOCK_CONFIG_HEADER)
         for row in legacy.get_all_values()[1:]:
-            if row and row[0] == guild_id:
+            if row and row[0] == key:
                 if len(row) > 1 and row[1]:
                     channels.append({
                         "channel_id": row[1],
@@ -73,11 +92,13 @@ def get_paddock_config(guild_id: str) -> dict[str, Any]:
                     })
                 break
 
-    return {
-        "guild_id": guild_id,
-        "source_channels": [c for c in channels if c["direction"] == "SOURCE"],
-        "output_channels": [c for c in channels if c["direction"] == "OUTPUT"],
+    result = {
+        "guild_id": key,
+        "source_channels": [item for item in channels if item["direction"] == "SOURCE"],
+        "output_channels": [item for item in channels if item["direction"] == "OUTPUT"],
     }
+    _PADDOCK_CONFIG_CACHE[key] = (now, result)
+    return result
 
 
 def add_paddock_channel(guild_id: str, channel_id: str, direction: str, label: str = "") -> bool:
@@ -97,6 +118,7 @@ def add_paddock_channel(guild_id: str, channel_id: str, direction: str, label: s
             return False
 
     ws.append_row([guild_id, str(channel_id), direction, label.strip(), "TRUE"])
+    _invalidate_paddock_config(guild_id)
     return True
 
 
@@ -112,11 +134,13 @@ def remove_paddock_channel(guild_id: str, channel_id: str, direction: str) -> bo
             and row[2].strip().upper() == direction
         ):
             ws.delete_rows(idx)
+            _invalidate_paddock_config(guild_id)
             return True
     return False
 
 
 def upsert_paddock_config(guild_id: str, **fields: str):
+    _invalidate_paddock_config(guild_id)
     # Kept for compatibility with older callers. New Paddock code uses
     # add_paddock_channel/remove_paddock_channel instead.
     ws = _sheet(PADDOCK_CONFIG_SHEET, PADDOCK_CONFIG_HEADER)
