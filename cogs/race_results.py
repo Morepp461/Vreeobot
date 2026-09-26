@@ -576,7 +576,6 @@ class RaceResults(commands.GroupCog, name="race"):
                 str(interaction.guild_id),
             )
             await asyncio.to_thread(delete_race_news, str(interaction.guild_id), race_id)
-            await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
@@ -587,6 +586,11 @@ class RaceResults(commands.GroupCog, name="race"):
                 ephemeral=True,
             )
             return
+
+        try:
+            await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
+        except Exception as exc:
+            print(f"Market Value race-score sync error after race reset: {exc}")
 
         calendar_note = (
             "Calendar Current dikembalikan ke round tersebut."
@@ -650,7 +654,6 @@ class RaceResults(commands.GroupCog, name="race"):
         try:
             summary = await asyncio.to_thread(delete_session, session_id.strip(), str(interaction.guild_id))
             await asyncio.to_thread(delete_session_news, str(interaction.guild_id), session_id.strip())
-            await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
@@ -658,6 +661,12 @@ class RaceResults(commands.GroupCog, name="race"):
             print(f"Session reset error: {exc}")
             await interaction.followup.send("❌ Gagal reset session. Cek log bot.", ephemeral=True)
             return
+
+        try:
+            await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
+        except Exception as exc:
+            print(f"Market Value race-score sync error after session reset: {exc}")
+
         await interaction.followup.send(
             f"🗑️ **{summary['session_type'].title()}** `{summary['session_id']}` berhasil di-reset.\n"
             f"• Round: **{summary['round']}**\n"
