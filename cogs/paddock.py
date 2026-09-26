@@ -197,6 +197,25 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             return
         story = stories[0]
 
+        last = await asyncio.to_thread(get_last_published_article, guild_id)
+        if last and last.get("published_at"):
+            try:
+                import math
+                from datetime import datetime
+                import sheets
+                from race_news import get_news_queue_length, _news_cooldown_minutes
+                published_at = datetime.strptime(
+                    last["published_at"], "%Y-%m-%d %H:%M:%S"
+                ).replace(tzinfo=sheets.WIB)
+                planned_total = count + len(stories) + await asyncio.to_thread(get_news_queue_length, guild_id)
+                cooldown = _news_cooldown_minutes(planned_total)
+                elapsed = (datetime.now(sheets.WIB) - published_at).total_seconds()
+                if elapsed < cooldown * 60:
+                    return
+
+            except (TypeError, ValueError):
+                pass
+
         channels: list[discord.abc.Messageable] = []
         for channel_id in output_ids:
             channel = self.bot.get_channel(int(channel_id))
