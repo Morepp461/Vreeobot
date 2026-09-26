@@ -60,7 +60,26 @@ class RaceAnalytics(commands.Cog):
     )
 
     async def _load(self, guild_id: str):
-        return await asyncio.to_thread(get_analytics_snapshot, guild_id)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(get_analytics_snapshot, guild_id),
+                timeout=20.0,
+            )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError(
+                "Race Analytics terlalu lama membaca Race Result. Coba lagi setelah beberapa detik."
+            ) from exc
+
+    async def cog_app_command_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ):
+        message = str(getattr(error, "original", error)) or "Terjadi error pada Race Analytics."
+        if interaction.response.is_done():
+            await interaction.followup.send(f"❌ {message}", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"❌ {message}", ephemeral=True)
 
     @group.command(name="driver", description="Driver Career/Profile/Form/Achievement Card.")
     @app_commands.describe(driver="Nama driver persis seperti di Race Result.")
