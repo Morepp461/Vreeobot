@@ -352,6 +352,38 @@ def _detect_table_columns(
 
     found = {key: value for key, value in found.items() if not key.startswith("__")}
     required = ("pos", "name", "time", "gap") + (("grid",) if require_grid else ())
+
+    # Last structural fallback: OCR the entire area above the table. This is
+    # still screenshot-derived; it only relaxes where the header is located.
+    if not all(key in found for key in required):
+        full_header = image[:max(1, first_line_y - 2), :]
+        data = pytesseract.image_to_data(
+            cv2.resize(full_header, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC),
+            config="--psm 11",
+            output_type=pytesseract.Output.DICT,
+        )
+        fallback: dict[str, tuple[float, float]] = {}
+        for i, raw in enumerate(data.get("text", [])):
+            token = re.sub(r"[^a-z]", "", raw.casefold())
+            if not token:
+                continue
+            try:
+                conf = float(data["conf"][i])
+            except (TypeError, ValueError):
+                conf = -1
+            if conf < 8:
+                continue
+            x = (float(data["left"][i]) + float(data["width"][i]) / 2) / 5
+            y = (float(data["top"][i]) + float(data["height"][i]) / 2) / 5
+            distance = abs(first_line_y - y)
+            for key, names in aliases.items():
+                if token in names or difflib.get_close_matches(token, names, n=1, cutoff=0.58):
+                    previous = fallback.get(key)
+                    if previous is None or distance < previous[0]:
+                        fallback[key] = (distance, x)
+        for key, (_, x) in fallback.items():
+            found.setdefault(key, x)
+
     if not all(key in found for key in required):
         return None
 
