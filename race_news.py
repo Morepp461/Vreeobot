@@ -217,7 +217,7 @@ _DAILY_NEWS_WINDOW_MINUTES = 24 * 60
 
 def _news_cooldown_minutes(planned_total: int) -> int:
     """Spread the planned daily queue across the day, never faster than 10m."""
-    planned = max(1, min(int(planned_total), 40))
+    planned = max(1, min(int(planned_total), 50))
     return max(_MIN_NEWS_COOLDOWN_MINUTES, ceil(_DAILY_NEWS_WINDOW_MINUTES / planned))
 
 
