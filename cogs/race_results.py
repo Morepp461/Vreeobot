@@ -13,6 +13,16 @@ from race_news import publish_race_news, publish_session_news, delete_race_news,
 from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
 
 
+def _sync_market_race_scores(guild_id: str) -> None:
+    from race_analytics_data import get_analytics_snapshot, market_value_scores
+
+    races, results = get_analytics_snapshot(guild_id)
+    season = sheets.get_development_config().get("season", 1)
+    performance, achievement = market_value_scores(results, races, season)
+    sheets.sync_market_race_scores(performance, achievement)
+
+
+
 def _match_round(guild_id: str, circuit: str) -> str:
     if not circuit:
         return ""
@@ -509,6 +519,11 @@ class RaceImportView(discord.ui.View):
             return
 
         try:
+            await asyncio.to_thread(_sync_market_race_scores, self.guild_id)
+        except Exception as exc:
+            print(f"Market Value race-score sync error: {exc}")
+
+        try:
             if self.session_type == "RACE":
                 await publish_race_news(interaction.client, self.guild_id, record_id)
             else:
@@ -561,6 +576,7 @@ class RaceResults(commands.GroupCog, name="race"):
                 str(interaction.guild_id),
             )
             await asyncio.to_thread(delete_race_news, str(interaction.guild_id), race_id)
+            await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
@@ -634,6 +650,7 @@ class RaceResults(commands.GroupCog, name="race"):
         try:
             summary = await asyncio.to_thread(delete_session, session_id.strip(), str(interaction.guild_id))
             await asyncio.to_thread(delete_session_news, str(interaction.guild_id), session_id.strip())
+            await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
