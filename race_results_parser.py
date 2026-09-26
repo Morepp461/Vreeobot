@@ -73,6 +73,9 @@ def _normalize_time(value: str) -> str:
     # and normalize it to minute:second.millisecond.
     # OCR can occasionally duplicate one digit in the seconds field,
     # for example 27:535,657 for the visible 27:53,657.
+    m = re.search(r"(\d{1,2}):(\d{2})(\d{2})[.,](\d{3})", value)
+    if m:
+        return f"{m.group(1)}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
     m = re.search(r"(\d{1,2}):(\d{3})[.,](\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)[:2]}.{m.group(3)}"
@@ -112,134 +115,54 @@ def _read_time_candidates(image: np.ndarray) -> list[tuple[str, int]]:
     return candidates
 
 def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[list[tuple[str, int]]]) -> None:
-    """Resolve OCR time noise using repeated table prefix and finish order."""
+    """Use the winner row as the race-time prefix anchor, then preserve finish order."""
     if not rows:
         return
 
-    def parts(value: str) -> tuple[int, int, int] | None:
+    def parts(value: str) -> tuple[int, int, int, int] | None:
         match = re.fullmatch(r"(\d):(\d{2}):(\d{2})\.(\d{3})", value)
         if not match:
             return None
-        return int(match.group(2)), int(match.group(3)), int(match.group(4))
+        return (
+            int(match.group(1)),
+            int(match.group(2)),
+            int(match.group(3)),
+            int(match.group(4)),
+        )
 
-    votes: dict[tuple[int, int], int] = {}
-    for candidates in candidates_by_row:
-        seen: set[tuple[int, int]] = set()
-        for value, weight in candidates:
-            match = re.fullmatch(r"(\d):(\d{2}):(\d{2})\.(\d{3})", value)
-            if not match:
-                continue
-            prefix = (int(match.group(1)), int(match.group(2)))
-            if prefix in seen:
-                continue
-            seen.add(prefix)
-            votes[prefix] = votes.get(prefix, 0) + weight
-
-    if not votes:
+    if not candidates_by_row or not candidates_by_row[0]:
         return
 
-    prefix, _ = max(votes.items(), key=lambda item: item[1])
-    supported_rows = sum(
-        1
-        for candidates in candidates_by_row
-        if any(value.startswith(f"{prefix[0]}:{prefix[1]:02d}:") for value, _ in candidates)
-    )
-    if supported_rows < max(3, int(len(rows) * 0.50)):
+    first_valid = []
+    for value, weight in candidates_by_row[0]:
+        parsed = parts(value)
+        if parsed:
+            first_valid.append((weight, parsed, value))
+    if not first_valid:
         return
 
-    # Dynamic programming over the lower second/millisecond fields. FGC rows
-    # are sorted by finish time, so a large backward jump is treated as OCR
-    # noise rather than a real result ordering.
-    states: list[tuple[int, int, int, list[tuple[int, int]]]] = []
-    first_candidates = candidates_by_row[0] if candidates_by_row else []
-    for candidate_index, (value, weight) in enumerate(first_candidates):
-        candidate_parts = parts(value)
-        if candidate_parts is None:
-            continue
-        lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
-        states.append((candidate_index, lower_ms, weight, [(0, candidate_index)]))
-
-    for row_index in range(1, len(candidates_by_row)):
-        candidates = candidates_by_row[row_index]
-        parsed = []
-        for candidate_index, (value, weight) in enumerate(candidates):
-            candidate_parts = parts(value)
-            if candidate_parts is None:
-                continue
-            lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
-            parsed.append((candidate_index, lower_ms, weight))
-        if not parsed or not states:
-            continue
-
-        next_states: dict[int, tuple[int, int, list[tuple[int, int]]]] = {}
-        for candidate_index, current_ms, weight in parsed:
-            best = None
-            for _, previous_ms, previous_score, previous_path in states:
-                # A finish time cannot move backwards by more than OCR noise.
-                if current_ms + 50 < previous_ms:
-                    continue
-                score = previous_score + weight
-                candidate = (score, current_ms, previous_path + [(row_index, candidate_index)])
-                if best is None or candidate[0] > best[0]:
-                    best = candidate
-            if best is not None:
-                next_states[candidate_index] = best
-
-        if next_states:
-            states = [
-                (candidate_index, score, current_ms, path)
-                for candidate_index, (score, current_ms, path) in next_states.items()
-            ]
-
-    chosen_by_row: dict[int, int] = {}
-    if states:
-        best_state = max(states, key=lambda state: state[1])
-        for row_index, candidate_index in best_state[3]:
-            chosen_by_row[row_index] = candidate_index
-
+    first_valid.sort(key=lambda item: item[0], reverse=True)
+    anchor = first_valid[0][1]
+    prefix = (anchor[0], anchor[1])
     prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
-    for row_index, (row, candidates) in enumerate(zip(rows, candidates_by_row)):
-        chosen_index = chosen_by_row.get(row_index)
-        if chosen_index is not None and chosen_index < len(candidates):
-            value = candidates[chosen_index][0]
+
+    for row, candidates in zip(rows, candidates_by_row):
+        valid = []
+        for value, weight in candidates:
             parsed = parts(value)
-            if parsed is not None:
-                row["time"] = f"{prefix_text}{parsed[1]:02d}.{parsed[2]:03d}"
-                continue
+            if parsed:
+                valid.append((weight, parsed))
+        if not valid:
+            continue
 
-        # Fallback: choose the strongest candidate and replace only its
-        # hour/minute prefix.
-        for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True):
-            parsed = parts(value)
-            if parsed is not None:
-                row["time"] = f"{prefix_text}{parsed[1]:02d}.{parsed[2]:03d}"
-                break
+        same_prefix = [
+            item for item in valid
+            if item[1][0] == prefix[0] and item[1][1] == prefix[1]
+        ]
+        pool = same_prefix or valid
+        _, parsed = max(pool, key=lambda item: item[0])
+        row["time"] = f"{prefix_text}{parsed[2]:02d}.{parsed[3]:03d}"
 
-
-def _read_gap_candidates(image: np.ndarray) -> list[str]:
-    """Read FGC gap/delta text through several high-contrast OCR passes."""
-    if image.size == 0:
-        return []
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    variants = [
-        gray,
-        cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1],
-        cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1],
-        cv2.adaptiveThreshold(
-            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5
-        ),
-    ]
-    values: list[str] = []
-    for processed in variants:
-        for psm in (7, 6):
-            text = pytesseract.image_to_string(
-                cv2.resize(processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC),
-                config="--psm %d -c tessedit_char_whitelist=0123456789:,.+-Laps" % psm,
-            ).strip()
-            normalized = _normalize_gap(text)
-            if normalized and normalized not in values:
-                values.append(normalized)
-    return values
 
 def _derive_gaps_from_finish_times(rows: list[dict[str, str]]) -> None:
     """Derive FGC race gaps from final times when both values are available."""
