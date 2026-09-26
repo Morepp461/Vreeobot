@@ -631,18 +631,89 @@ def _tokens_to_text(tokens: list[_OCRToken]) -> str:
     return " ".join(token.text for token in tokens).strip()
 
 
-def _extract_position(row_tokens: list[_OCRToken], anchors: dict[str, float]) -> str:
-    if "pos" not in anchors or "name" not in anchors:
+def _read_position_crop(image: np.ndarray, anchors: dict[str, float], center_y: float) -> str:
+    """Recover the displayed position when full-image OCR misses the low-contrast Pos cell."""
+    if image.size == 0 or "pos" not in anchors or "name" not in anchors:
         return ""
-    right = (anchors["pos"] + anchors["name"]) / 2
-    candidates = []
-    for token in row_tokens:
-        if token.x > right + 30:
-            continue
-        cleaned = re.sub(r"[^0-9A-Za-z]", "", token.text).upper()
-        if re.fullmatch(r"\d{1,2}", cleaned) or cleaned == "DNF":
-            candidates.append((token.confidence, cleaned))
-    return max(candidates, default=("", ""), key=lambda item: item[0])[1] if candidates else ""
+    h, w = image.shape[:2]
+    gap = max(40.0, anchors["name"] - anchors["pos"])
+    left = max(0, int(anchors["pos"] - gap * 0.62))
+    right = min(w, int(anchors["pos"] + gap * 0.62))
+    top = max(0, int(center_y - 48))
+    bottom = min(h, int(center_y + 48))
+    crop = image[top:bottom, left:right]
+    if crop.size == 0:
+        return ""
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    variants = [
+        gray,
+        cv2.threshold(gray, 170, 255, cv2.THRESH_BINARY)[1],
+        cv2.threshold(gray, 210, 255, cv2.THRESH_BINARY)[1],
+        cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY, 31, 5
+        ),
+    ]
+    candidates: list[tuple[str, int]] = []
+    for processed in variants:
+        enlarged = cv2.resize(
+            processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC
+        )
+        for psm, weight in ((7, 3), (8, 2), (13, 2)):
+            text = pytesseract.image_to_string(
+                enlarged,
+                config=f"--psm {psm} -c tessedit_char_whitelist=0123456789DNF",
+            ).strip().upper()
+            match = re.search(r"\b(?:\d{1,2}|DNF)\b", text)
+            if match:
+                candidates.append((match.group(0), weight))
+    if not candidates:
+        return ""
+    counts: dict[str, int] = {}
+    for value, weight in candidates:
+        counts[value] = counts.get(value, 0) + weight
+    return max(counts.items(), key=lambda item: (item[1], 1 if item[0] == "DNF" else 0))[0]
+
+
+def _extract_position(
+    row_tokens: list[_OCRToken],
+    anchors: dict[str, float],
+    image: np.ndarray | None = None,
+    center_y: float | None = None,
+) -> str:
+    if "pos" in anchors and "name" in anchors:
+        right = (anchors["pos"] + anchors["name"]) / 2
+        candidates = []
+        for token in row_tokens:
+            if token.x > right + 30:
+                continue
+            cleaned = re.sub(r"[^0-9A-Za-z]", "", token.text).upper()
+            if re.fullmatch(r"\d{1,2}", cleaned) or cleaned == "DNF":
+                candidates.append((token.confidence, cleaned))
+        if candidates:
+            return max(candidates, key=lambda item: item[0])[1]
+
+        # The result position is visibly present in the screenshot, but this
+        # column can be missed by whole-image OCR. Retry only the screenshot
+        # cell bounded by the detected Pos/Name anchors; never invent a row or
+        # position from the roster/order.
+        if image is not None and center_y is not None:
+            return _read_position_crop(image, anchors, center_y)
+
+    # If only a Pos anchor survived OCR, use the nearest numeric token in that
+    # detected column rather than requiring the Name header as a hard gate.
+    if "pos" in anchors:
+        candidates = []
+        for token in row_tokens:
+            if abs((token.x + token.width / 2) - anchors["pos"]) > 90:
+                continue
+            cleaned = re.sub(r"[^0-9A-Za-z]", "", token.text).upper()
+            if re.fullmatch(r"\d{1,2}", cleaned) or cleaned == "DNF":
+                candidates.append((token.confidence, cleaned))
+        if candidates:
+            return max(candidates, key=lambda item: item[0])[1]
+    return ""
 
 
 def _extract_driver_number(row_tokens: list[_OCRToken], anchors: dict[str, float]) -> str:
@@ -1078,7 +1149,7 @@ def parse_race_image(
     for row_index, (center_y, row_tokens, matched_driver) in enumerate(row_clusters):
         row_tokens = sorted(row_tokens, key=lambda item: item.x)
 
-        raw_pos = _extract_position(row_tokens, anchors)
+        raw_pos = _extract_position(row_tokens, anchors, image=image, center_y=center_y)
         raw_number = _extract_driver_number(row_tokens, anchors)
 
         driver = matched_driver or _extract_driver(row_tokens, anchors, drivers)
