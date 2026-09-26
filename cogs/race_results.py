@@ -678,10 +678,12 @@ class RaceResults(commands.GroupCog, name="race"):
                 session_type=session_type,
             )
         except Exception as exc:
+            import traceback
             print(
                 f"{session_type} parser error: {type(exc).__name__}: {exc} "
                 f"(file={screenshot.filename}, division={division.value}, round={round_no})"
             )
+            traceback.print_exc()
             await interaction.edit_original_response(
                 content="❌ Screenshot tidak bisa diproses. Parser gagal membaca struktur tabel; "
                         "detail error sudah dicatat di log bot."
