@@ -500,7 +500,12 @@ def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
         return
     if f"O{row_no}" in str(formula):
         return
-    ws.update_cell(row_no, 11, f"=({str(formula)[1:]})+O{row_no}")
+    base_formula = str(formula)[1:]
+    ws.update_cell(
+        row_no,
+        11,
+        f'=IF(({base_formula})="","",({base_formula})+O{row_no})',
+    )
 
 
 def sync_market_race_scores(
