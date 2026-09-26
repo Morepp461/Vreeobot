@@ -1070,6 +1070,9 @@ def sync_driver_overall_to_market(nickname: str, overall: float | None) -> bool:
             if len(row) < 6:
                 ws.resize(cols=max(ws.col_count, 6))
             ws.update_cell(idx, 6, overall)
+            global _MARKET_SYNC_AT
+            _MARKET_SYNC_AT = 0.0
+            _invalidate_market_cache()
             return True
     except Exception:
         return False
