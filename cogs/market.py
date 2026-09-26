@@ -38,7 +38,7 @@ class Market(commands.GroupCog, name="market"):
     async def profile(self, interaction: discord.Interaction, nickname: str):
         await interaction.response.defer(thinking=True)
         try:
-            data = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_data, nickname), timeout=45.0)
+            data = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_data, nickname), timeout=15.0)
         except Exception as e:
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet Market Value: `{e}`")
             return
