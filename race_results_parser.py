@@ -63,6 +63,9 @@ def _normalize_time(value: str) -> str:
     value = value.strip().replace(",", ".").replace(" ", "")
     # The supplied layout is H:MM:SS,mmm. Search for the one-digit hour
     # anywhere in the OCR result so a duplicated leading "1" is discarded.
+    m = re.search(r"(\d{1,2})[:.](\d{2})[:.](\d{2})[.,](\d{3})", value)
+    if m:
+        return f"{m.group(1)[-1]}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
     m = re.search(r"(\d):(\d{2}):(\d{2})[.,](\d{3})", value)
     if m:
         return f"{m.group(1)}:{m.group(2)}:{m.group(3)}.{m.group(4)}"
@@ -80,6 +83,137 @@ def _normalize_time(value: str) -> str:
     if m:
         return f"{m.group(1)}:{m.group(2)}.{m.group(3)}"
     return ""
+
+
+def _read_time_candidates(image: np.ndarray) -> list[tuple[str, int]]:
+    """Read a finish/lap time through several OCR preprocessors."""
+    if image.size == 0:
+        return []
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    variants = [
+        ("median", cv2.medianBlur(gray, 3), 2),
+        ("threshold", cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)[1], 4),
+        ("adaptive", cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 5), 4),
+        ("median210", cv2.threshold(cv2.medianBlur(gray, 3), 210, 255, cv2.THRESH_BINARY)[1], 3),
+        ("gaussian170", cv2.threshold(cv2.GaussianBlur(gray, (3, 3), 0), 170, 255, cv2.THRESH_BINARY)[1], 4),
+        ("gray", gray, 1),
+    ]
+    candidates: list[tuple[str, int]] = []
+    for _, processed, weight in variants:
+        for psm in (7, 6):
+            text = pytesseract.image_to_string(
+                cv2.resize(processed, None, fx=7, fy=7, interpolation=cv2.INTER_CUBIC),
+                config=f"--psm {psm} -c tessedit_char_whitelist=0123456789:,."
+            ).strip()
+            normalized = _normalize_time(text)
+            if normalized:
+                candidates.append((normalized, weight))
+                break
+    return candidates
+
+def _cohere_result_times(rows: list[dict[str, str]], candidates_by_row: list[list[tuple[str, int]]]) -> None:
+    """Resolve OCR time noise using repeated table prefix and finish order."""
+    if not rows:
+        return
+
+    def parts(value: str) -> tuple[int, int, int] | None:
+        match = re.fullmatch(r"(\d):(\d{2}):(\d{2})\.(\d{3})", value)
+        if not match:
+            return None
+        return int(match.group(2)), int(match.group(3)), int(match.group(4))
+
+    votes: dict[tuple[int, int], int] = {}
+    for candidates in candidates_by_row:
+        seen: set[tuple[int, int]] = set()
+        for value, weight in candidates:
+            match = re.fullmatch(r"(\d):(\d{2}):(\d{2})\.(\d{3})", value)
+            if not match:
+                continue
+            prefix = (int(match.group(1)), int(match.group(2)))
+            if prefix in seen:
+                continue
+            seen.add(prefix)
+            votes[prefix] = votes.get(prefix, 0) + weight
+
+    if not votes:
+        return
+
+    prefix, _ = max(votes.items(), key=lambda item: item[1])
+    supported_rows = sum(
+        1
+        for candidates in candidates_by_row
+        if any(value.startswith(f"{prefix[0]}:{prefix[1]:02d}:") for value, _ in candidates)
+    )
+    if supported_rows < max(3, int(len(rows) * 0.50)):
+        return
+
+    # Dynamic programming over the lower second/millisecond fields. FGC rows
+    # are sorted by finish time, so a large backward jump is treated as OCR
+    # noise rather than a real result ordering.
+    states: list[tuple[int, int, int, list[tuple[int, int]]]] = []
+    first_candidates = candidates_by_row[0] if candidates_by_row else []
+    for candidate_index, (value, weight) in enumerate(first_candidates):
+        candidate_parts = parts(value)
+        if candidate_parts is None:
+            continue
+        lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
+        states.append((candidate_index, lower_ms, weight, [(0, candidate_index)]))
+
+    for row_index in range(1, len(candidates_by_row)):
+        candidates = candidates_by_row[row_index]
+        parsed = []
+        for candidate_index, (value, weight) in enumerate(candidates):
+            candidate_parts = parts(value)
+            if candidate_parts is None:
+                continue
+            lower_ms = candidate_parts[1] * 1000 + candidate_parts[2]
+            parsed.append((candidate_index, lower_ms, weight))
+        if not parsed or not states:
+            continue
+
+        next_states: dict[int, tuple[int, int, list[tuple[int, int]]]] = {}
+        for candidate_index, current_ms, weight in parsed:
+            best = None
+            for _, previous_ms, previous_score, previous_path in states:
+                # A finish time cannot move backwards by more than OCR noise.
+                if current_ms + 50 < previous_ms:
+                    continue
+                score = previous_score + weight
+                candidate = (score, current_ms, previous_path + [(row_index, candidate_index)])
+                if best is None or candidate[0] > best[0]:
+                    best = candidate
+            if best is not None:
+                next_states[candidate_index] = best
+
+        if next_states:
+            states = [
+                (candidate_index, score, current_ms, path)
+                for candidate_index, (score, current_ms, path) in next_states.items()
+            ]
+
+    chosen_by_row: dict[int, int] = {}
+    if states:
+        best_state = max(states, key=lambda state: state[1])
+        for row_index, candidate_index in best_state[3]:
+            chosen_by_row[row_index] = candidate_index
+
+    prefix_text = f"{prefix[0]}:{prefix[1]:02d}:"
+    for row_index, (row, candidates) in enumerate(zip(rows, candidates_by_row)):
+        chosen_index = chosen_by_row.get(row_index)
+        if chosen_index is not None and chosen_index < len(candidates):
+            value = candidates[chosen_index][0]
+            parsed = parts(value)
+            if parsed is not None:
+                row["time"] = f"{prefix_text}{parsed[1]:02d}.{parsed[2]:03d}"
+                continue
+
+        # Fallback: choose the strongest candidate and replace only its
+        # hour/minute prefix.
+        for value, _ in sorted(candidates, key=lambda item: item[1], reverse=True):
+            parsed = parts(value)
+            if parsed is not None:
+                row["time"] = f"{prefix_text}{parsed[1]:02d}.{parsed[2]:03d}"
+                break
 
 
 def _normalize_gap(value: str) -> str:
@@ -390,9 +524,12 @@ def _classify_tyres(image: np.ndarray, y1: int, y2: int, x_range: tuple[int, int
             area = int(stats[label, cv2.CC_STAT_AREA])
             cw = int(stats[label, cv2.CC_STAT_WIDTH])
             ch = int(stats[label, cv2.CC_STAT_HEIGHT])
-            if area < 3 or cw < 2 or ch < 2:
+            if area < 30 or cw < 8 or ch < 8:
                 continue
             if cw > max(32, crop.shape[1] // 3) or ch > max(32, crop.shape[0] - 1):
+                continue
+            aspect = cw / max(ch, 1)
+            if aspect < 0.65 or aspect > 1.5:
                 continue
             cx, cy = centroids[label]
             detections.append((float(cx), float(cy), code, area))
@@ -534,6 +671,7 @@ def parse_race_image(
         raise ValueError("Header tabel hasil tidak berhasil dibaca dari gambar; posisi kolom tidak lagi diambil dari hardcode.")
     finished_position = 0
     row_warnings: list[str] = []
+    time_candidates_by_row: list[list[tuple[str, int]]] = []
 
     for index in range(len(boundaries) - 1):
         y1 = boundaries[index] + 2
@@ -581,12 +719,9 @@ def parse_race_image(
         if not re.fullmatch(r"\d{1,2}", grid):
             grid = ""
 
-        raw_time = _ocr(
-            time_crop,
-            psm=7,
-            whitelist="0123456789:,.+-Laps",
-            scale=4,
-        )
+        time_candidates = _read_time_candidates(time_crop)
+        time_candidates_by_row.append(time_candidates)
+        raw_time = time_candidates[0][0] if time_candidates else ""
         raw_gap = _ocr(
             gap_crop,
             psm=7,
@@ -623,7 +758,13 @@ def parse_race_image(
             time = _normalize_time(raw_time)
             gap = _normalize_gap(raw_gap)
 
-        tyres = ", ".join(_classify_tyres(image, y1, y2, columns.get("stops"))) if session_type in {"RACE", "SPRINT"} else ""
+        tyre_range = columns.get("stops")
+        if tyre_range and "gap" in columns:
+            # The first tyre circle sits left of the "Stops" header anchor.
+            # Expand into the gap/stops gutter; circle geometry filters text.
+            tyre_left = max(0, tyre_range[0] - 60)
+            tyre_range = (max(0, tyre_left), tyre_range[1])
+        tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT"} else ""
 
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
@@ -649,6 +790,9 @@ def parse_race_image(
             "status": status,
             "tyres": tyres,
         })
+
+    if session_type in {"RACE", "SPRINT"}:
+        _cohere_result_times(rows, time_candidates_by_row)
 
     if session_type == "RACE":
         circuit, fast_driver, fast_time, pole_driver, pole_time, dotd = _parse_header(
