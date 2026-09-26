@@ -1243,11 +1243,18 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
         })
         if scope == "driver":
             try:
-                overall_raw = ws.acell("L5", value_render_option="UNFORMATTED_VALUE").value
-                overall = _num(overall_raw)
+                # Re-read after the upgrade write so formula-driven L5/Overall
+                # is evaluated from the updated Development values.
+                updated = read_driver_development(sheet_name)
+                overall = _num(updated.get("overall"))
                 if overall is not None:
-                    sync_driver_overall_to_market(sheet_name, overall)
+                    synced = sync_driver_overall_to_market(sheet_name, overall)
+                    if not synced:
+                        raise RuntimeError(
+                            f"Driver {sheet_name!r} tidak ditemukan di Market Value."
+                        )
             except Exception as exc:
+                # Development write remains authoritative; Market sync is a secondary bridge.
                 print(f"Market Overall Skill sync error for {sheet_name}: {exc}")
         return read_driver_development(sheet_name) if scope == "driver" else read_team_development(sheet_name)
 
