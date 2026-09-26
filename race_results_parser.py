@@ -805,7 +805,7 @@ def parse_race_image(
         image,
         boundaries[0],
         row_step,
-        require_grid=session_type != "QUALIFICATION",
+        require_grid=False,
     ) if boundaries else None
     if columns is None:
         raise ValueError("Header tabel hasil tidak berhasil dibaca dari gambar; posisi kolom tidak lagi diambil dari hardcode.")
