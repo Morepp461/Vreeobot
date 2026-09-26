@@ -558,11 +558,13 @@ class RaceImportView(discord.ui.View):
             await interaction.edit_original_response(content="❌ Gagal menyimpan race result. Cek log bot.")
             return
 
-        if self.session_type in {"RACE", "SPRINT"}:
+        # Qualification, Sprint, and Race all affect the same Market Performance
+        # snapshot because Pole contributes +2 Championship points.
+        if self.session_type in {"QUALIFICATION", "SPRINT", "RACE"}:
             try:
                 await asyncio.to_thread(_sync_market_race_scores, self.guild_id)
             except Exception as exc:
-                print(f"Market Value race-score sync error: {exc}")
+                print(f"Market Value session-score sync error: {exc}")
 
         news_result = None
         try:
@@ -735,11 +737,12 @@ class RaceResults(commands.GroupCog, name="race"):
             await interaction.followup.send("❌ Gagal reset session. Cek log bot.", ephemeral=True)
             return
 
-        if str(summary.get("session_type", "")).upper() == "SPRINT":
+        # Resetting any session changes the championship/performance snapshot.
+        if str(summary.get("session_type", "")).upper() in {"QUALIFICATION", "SPRINT", "RACE"}:
             try:
                 await asyncio.to_thread(_sync_market_race_scores, str(interaction.guild_id))
             except Exception as exc:
-                print(f"Market Value race-score sync error after sprint reset: {exc}")
+                print(f"Market Value session-score sync error after reset: {exc}")
 
         await interaction.followup.send(
             f"🗑️ **{summary['session_type'].title()}** `{summary['session_id']}` berhasil di-reset.\n"
