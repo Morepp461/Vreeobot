@@ -415,50 +415,75 @@ def _detect_table_columns(
 
 
 def _detect_row_lines(image: np.ndarray) -> list[int]:
-    """Detect table boundaries from geometry, independent of separator color."""
+    """Detect horizontal table boundaries without relying on separator colour."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
 
-    gradient = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    magnitude = np.abs(gradient)
-    threshold = max(18.0, float(np.percentile(magnitude, 92)))
-    edges = (magnitude >= threshold).astype(np.uint8) * 255
+    candidates_all: list[int] = []
+    # Real screenshots can have faint/anti-aliased separators. Use several
+    # edge thresholds and shorter horizontal kernels; the old 20%-width kernel
+    # routinely missed the table when the screenshot was cropped/compressed.
+    for percentile in (86, 90, 94):
+        gradient = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+        magnitude = np.abs(gradient)
+        threshold = max(10.0, float(np.percentile(magnitude, percentile)))
+        edges = (magnitude >= threshold).astype(np.uint8) * 255
+        for width_ratio in (0.08, 0.14, 0.20):
+            kernel_width = max(12, int(w * width_ratio))
+            horizontal = cv2.morphologyEx(
+                edges,
+                cv2.MORPH_OPEN,
+                cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1)),
+            )
+            row_counts = np.count_nonzero(horizontal, axis=1)
+            candidates = np.where(row_counts >= max(8, int(w * 0.06)))[0]
+            candidates_all.extend(int(y) for y in candidates)
 
-    kernel_width = max(25, int(w * 0.20))
-    horizontal = cv2.morphologyEx(
-        edges,
-        cv2.MORPH_OPEN,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, 1)),
-    )
-    row_counts = np.count_nonzero(horizontal, axis=1)
-    candidates = np.where(row_counts >= max(12, int(w * 0.15)))[0]
+    if not candidates_all:
+        return []
 
+    candidates_all.sort()
     groups: list[list[int]] = []
-    for y in candidates:
-        if not groups or y > groups[-1][-1] + 1:
-            groups.append([int(y)])
+    for y in candidates_all:
+        if not groups or y > groups[-1][-1] + 2:
+            groups.append([y])
         else:
-            groups[-1].append(int(y))
+            groups[-1].append(y)
 
-    raw_lines = [int(round(sum(group) / len(group))) for group in groups if group]
-    raw_lines = [y for y in raw_lines if y > h * 0.12]
-    if len(raw_lines) < 3:
-        return raw_lines
+    raw_lines = []
+    for group in groups:
+        # A line detected by several variants gets a larger group; the median
+        # is more stable than the old arithmetic mean on anti-aliased edges.
+        raw_lines.append(int(np.median(group)))
+    raw_lines = [y for y in raw_lines if y > h * 0.10]
 
     merged: list[int] = []
     for y in raw_lines:
-        if not merged or y - merged[-1] > 8:
+        if not merged or y - merged[-1] > max(5, int(h * 0.004)):
             merged.append(y)
         else:
             merged[-1] = int(round((merged[-1] + y) / 2))
 
-    if len(merged) < 3:
+    if len(merged) < 2:
         return merged
 
+    # Keep only lines participating in the regular table cadence. Text/graphical
+    # noise tends to be isolated and does not repeat at the row interval.
     diffs = np.diff(merged)
-    row_step = float(np.median(diffs[1:])) if len(diffs) >= 2 else float(np.median(diffs))
-    if row_step > 0 and diffs[0] > row_step * 1.12:
-        merged = merged[1:]
+    positive = diffs[diffs > 0]
+    if len(positive) >= 2:
+        cadence = float(np.median(positive))
+        if cadence > 0:
+            filtered = [merged[0]]
+            for y in merged[1:]:
+                gap = y - filtered[-1]
+                if 0.45 * cadence <= gap <= 1.8 * cadence:
+                    filtered.append(y)
+                elif gap > 1.8 * cadence:
+                    # Preserve the new line; _select_table_boundaries will
+                    # decide whether an edge/extra line should be removed.
+                    filtered.append(y)
+            merged = filtered
 
     return merged
 
@@ -489,12 +514,11 @@ def _select_table_boundaries(
             while len(cleaned) > 2 and cleaned[-1] - cleaned[-2] > median * 1.45:
                 cleaned = cleaned[:-1]
 
-    # If there are more boundaries than the expected FGC table, choose the
-    # most regular contiguous window. This filters an extra separator but
-    # never fabricates a missing boundary.
     if expected_rows and expected_rows > 0:
         target = expected_rows + 1
-        if len(cleaned) > target:
+
+        # First prefer an actually observed contiguous window.
+        if len(cleaned) >= target:
             best_window = None
             best_score = float('inf')
             for start_idx in range(0, len(cleaned) - target + 1):
@@ -512,6 +536,30 @@ def _select_table_boundaries(
                     best_window = window
             if best_window is not None:
                 return best_window
+
+        # If exactly one table border is missed, recover that border from the
+        # repeated row cadence. This is geometry only: no driver/result value
+        # is invented. Prefer adding the missing edge rather than shifting all
+        # OCR rows by one.
+        if len(cleaned) == target - 1 and len(cleaned) >= 3:
+            cadence = float(np.median(np.diff(cleaned)))
+            if cadence > 0:
+                top_candidate = int(round(cleaned[0] - cadence))
+                bottom_candidate = int(round(cleaned[-1] + cadence))
+                top_ok = top_candidate > image_height * 0.10
+                bottom_ok = bottom_candidate < image_height * 0.98
+                if top_ok and not bottom_ok:
+                    return [top_candidate] + cleaned
+                if bottom_ok and not top_ok:
+                    return cleaned + [bottom_candidate]
+                if top_ok and bottom_ok:
+                    # The table normally occupies the lower portion after its
+                    # header, so use the side with the smaller edge margin.
+                    top_margin = cleaned[0] - top_candidate
+                    bottom_margin = image_height - cleaned[-1]
+                    if top_margin >= bottom_margin:
+                        return [top_candidate] + cleaned
+                    return cleaned + [bottom_candidate]
 
     return cleaned
 
@@ -712,7 +760,6 @@ def parse_race_image(
     ) if boundaries else None
     if columns is None:
         raise ValueError("Header tabel hasil tidak berhasil dibaca dari gambar; posisi kolom tidak lagi diambil dari hardcode.")
-    finished_position = 0
     row_warnings: list[str] = []
     time_candidates_by_row: list[list[tuple[str, int]]] = []
     gap_candidates_by_row: list[list[tuple[float, int]]] = []
@@ -724,6 +771,7 @@ def parse_race_image(
             continue
 
         number_crop = image[y1:y2, columns["driver_number"][0]:columns["driver_number"][1]] if "driver_number" in columns else np.empty((0, 0, 3), dtype=np.uint8)
+        pos_crop = image[y1:y2, columns["pos"][0]:columns["pos"][1]] if "pos" in columns else np.empty((0, 0, 3), dtype=np.uint8)
         name_crop = image[y1:y2, columns["name"][0]:columns["name"][1]]
         team_crop = image[y1:y2, columns["team"][0]:columns["team"][1]] if "team" in columns else np.empty((0, 0, 3), dtype=np.uint8)
         grid_crop = image[y1:y2, columns["grid"][0]:columns["grid"][1]] if "grid" in columns else np.empty((0, 0, 3), dtype=np.uint8)
@@ -733,6 +781,11 @@ def parse_race_image(
         driver_number = _ocr(number_crop, psm=10, whitelist="0123456789", scale=4) if number_crop.size else ""
         if not re.fullmatch(r"\d{1,3}", driver_number):
             driver_number = ""
+
+        raw_pos = _ocr(pos_crop, psm=10, whitelist="0123456789DNF", scale=4) if pos_crop.size else ""
+        raw_pos = re.sub(r"[^0-9A-Za-z]", "", raw_pos).upper()
+        displayed_pos = raw_pos if re.fullmatch(r"\d{1,2}", raw_pos) else ""
+        displayed_status = "DNF" if raw_pos == "DNF" else ""
 
         raw_name = _ocr(name_crop, psm=7, scale=5)
         driver = _canonicalize(raw_name, known_drivers, threshold=0.86)
@@ -801,21 +854,27 @@ def parse_race_image(
 
         # FGC displays the leader's delta as a placeholder rather than a
         # numeric value. Normalize that to zero so the Gap column is never blank.
-        if not raw_gap and finished_position == 0:
+        if not raw_gap and index == 0:
             raw_gap = "+0.000"
-        elif finished_position == 0 and re.search(r"\+\s*[-_:]+", raw_gap):
+        elif index == 0 and re.search(r"\+\s*[-_:]+", raw_gap):
             raw_gap = "+0.000"
 
-        is_dnf = bool(re.search(r"\bDNF\b|Laps", raw_time, re.I) or re.search(r"\bDNF\b", raw_gap, re.I))
+        # Position/status must come from the screenshot. The previous parser
+        # invented finishing positions from OCR row order, which breaks as soon
+        # as the game table contains DNF/classification gaps.
+        is_dnf = bool(
+            displayed_status
+            or re.search(r"\bDNF\b|Laps", raw_time, re.I)
+            or re.search(r"\bDNF\b", raw_gap, re.I)
+        )
         if is_dnf:
             status = "DNF"
-            pos = "DNF"
+            pos = displayed_pos or "DNF"
             time = _normalize_gap(raw_time)
             gap = _normalize_gap(raw_gap)
         else:
-            finished_position += 1
             status = "FINISHED"
-            pos = str(finished_position)
+            pos = displayed_pos
             time = _normalize_time(raw_time)
             gap = _normalize_gap(raw_gap)
 
@@ -831,6 +890,8 @@ def parse_race_image(
             tyre_range = (min(w, columns["gap"][1] + 12), w)
         tyres = ", ".join(_classify_tyres(image, y1, y2, tyre_range)) if session_type in {"RACE", "SPRINT", "QUALIFICATION"} else ""
 
+        if not pos:
+            row_warnings.append(f"Baris {index + 1}: posisi hasil tidak terbaca.")
         if not driver:
             row_warnings.append(f"Baris {index + 1}: nama driver tidak terbaca.")
         elif known_drivers and driver not in known_drivers:
