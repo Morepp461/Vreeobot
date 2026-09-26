@@ -245,20 +245,15 @@ def _detect_table_columns(
 
 
 def _detect_row_lines(image: np.ndarray) -> list[int]:
-    """Detect long horizontal table separators independent of theme color."""
+    """Detect table boundaries from geometry, independent of separator color."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
 
-    # Separator lines are long horizontal edges. Detect them from grayscale
-    # contrast instead of hue/saturation so FGC theme colors can change freely.
-    # A vertical Sobel response highlights the top/bottom edge of each separator.
     gradient = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     magnitude = np.abs(gradient)
     threshold = max(18.0, float(np.percentile(magnitude, 92)))
     edges = (magnitude >= threshold).astype(np.uint8) * 255
 
-    # Keep only long horizontal structures. Text also creates edges, but it
-    # cannot normally sustain a horizontal run across a large fraction of the table.
     kernel_width = max(25, int(w * 0.20))
     horizontal = cv2.morphologyEx(
         edges,
@@ -275,8 +270,27 @@ def _detect_row_lines(image: np.ndarray) -> list[int]:
         else:
             groups[-1].append(int(y))
 
-    lines = [int(round(sum(group) / len(group))) for group in groups if group]
-    return [y for y in lines if y > h * 0.12]
+    raw_lines = [int(round(sum(group) / len(group))) for group in groups if group]
+    raw_lines = [y for y in raw_lines if y > h * 0.12]
+    if len(raw_lines) < 3:
+        return raw_lines
+
+    merged: list[int] = []
+    for y in raw_lines:
+        if not merged or y - merged[-1] > 8:
+            merged.append(y)
+        else:
+            merged[-1] = int(round((merged[-1] + y) / 2))
+
+    if len(merged) < 3:
+        return merged
+
+    diffs = np.diff(merged)
+    row_step = float(np.median(diffs[1:])) if len(diffs) >= 2 else float(np.median(diffs))
+    if row_step > 0 and diffs[0] > row_step * 1.12:
+        merged = merged[1:]
+
+    return merged
 
 
 
