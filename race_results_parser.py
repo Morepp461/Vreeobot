@@ -795,10 +795,10 @@ def parse_race_image(
     h, w = image.shape[:2]
     rows: list[dict[str, str]] = []
     roster_drivers = [str(d).strip() for d in (known_drivers or []) if str(d).strip()]
-    # FGC result tables in Vreeo are fixed at 12 classified drivers per division.
-    # Roster data validates identity; it must not manufacture an extra OCR row.
-    expected_rows = min(12, len(dict.fromkeys(roster_drivers))) if roster_drivers else 12
-    boundaries = _select_table_boundaries(lines, expected_rows, h)
+    # The screenshot is the source of truth for how many result rows exist.
+    # Roster data validates driver identity only; it must never truncate or
+    # manufacture rows (Premio is commonly 12, while Zwei can have 13).
+    boundaries = _select_table_boundaries(lines, None, h)
     row_step = int(np.median(np.diff(boundaries))) if len(boundaries) > 1 else None
     session_type = str(session_type or "RACE").upper()
     columns = _detect_table_columns(
