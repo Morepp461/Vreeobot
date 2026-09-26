@@ -593,10 +593,12 @@ def market_value_scores(
     races: list[dict[str, Any]],
     season: int | str,
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Return cumulative Market Value Performance and Achievement scores.
+    """Return Market Value Performance and time-decayed Achievement scores.
 
-    Performance is the driver's current championship points. Achievement is
-    race-only: P1 +5, P2 +3, P3 +1, plus +1 for each Race Driver of the Day.
+    Performance remains the driver's current Championship total. Achievement
+    keeps the approved +5/+3/+1 podium and +1 DOTD scoring, but older race
+    achievements lose 5% weight per completed race so inactivity can reduce
+    their current contribution without deleting the historical achievement.
     """
     standings = championship_standings(results, races, season)
     performance = {
@@ -604,9 +606,15 @@ def market_value_scores(
         for row in standings["drivers"]
     }
     achievement: dict[str, float] = defaultdict(float)
+    ordered = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+    age_by_race = {str(r.get("race_id", "")): len(ordered) - 1 - i for i, r in enumerate(ordered)}
 
-    for race in races:
+    for race in ordered:
         race_id = str(race.get("race_id", ""))
+        decay = 0.95 ** age_by_race.get(race_id, 0)
         for row in results:
             if str(row.get("race_id", "")) != race_id:
                 continue
@@ -614,13 +622,78 @@ def market_value_scores(
             pos = _int(row.get("pos"))
             if not driver or pos not in (1, 2, 3):
                 continue
-            achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos]
+            achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos] * decay
 
         dotd = str(race.get("driver_of_the_day", "")).strip()
         if dotd:
-            achievement[_key(dotd)] += 1.0
+            achievement[_key(dotd)] += 1.0 * decay
 
     return performance, dict(achievement)
+
+
+def market_value_adjustments(
+    results: list[dict[str, Any]],
+    races: list[dict[str, Any]],
+    season: int | str,
+) -> dict[str, float]:
+    """Return bounded negative MV-score adjustments from recent race form.
+
+    The six-factor sheet weights stay intact. This modifier handles the
+    downward-only signals that cannot be represented by cumulative points:
+    recent-form/consistency deterioration, repeated DNF, and championship
+    rank loss. A single bad race gets a grace period.
+    """
+    ordered = sorted(
+        races,
+        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+    )
+    if not ordered:
+        return {}
+
+    adjustments: dict[str, float] = defaultdict(float)
+    current_results = [r for r in results if str(r.get("race_id", "")) == str(ordered[-1].get("race_id", ""))]
+    current_names = {_key(r.get("driver", "")) for r in current_results if str(r.get("driver", "")).strip()}
+    if not current_names:
+        return {}
+
+    current_standings = championship_standings(results, ordered, season)["drivers"]
+    current_rank = {str(row["name"]).casefold(): i + 1 for i, row in enumerate(current_standings)}
+
+    before_races = ordered[:-1]
+    before_ids = {str(r.get("race_id", "")) for r in before_races}
+    before_results = [r for r in results if str(r.get("race_id", "")) in before_ids]
+    before_rank_rows = championship_standings(before_results, before_races, season)["drivers"]
+    before_rank = {str(row["name"]).casefold(): i + 1 for i, row in enumerate(before_rank_rows)}
+
+    for name_key in current_names:
+        rows = [
+            r for r in results
+            if _key(r.get("driver", "")) == name_key
+            and str(r.get("race_id", "")) in {str(x.get("race_id", "")) for x in ordered}
+        ]
+        rows.sort(key=lambda r: _int(r.get("round")) if _int(r.get("round")) is not None else 9999)
+        dnf_rows = [r for r in rows[-3:] if not is_finished(r)]
+        if dnf_rows:
+            adjustments[name_key] -= min(2.25, 0.75 * len(dnf_rows))
+
+        if len(rows) >= 6:
+            previous = [_int(r.get("pos")) for r in rows[-6:-3]]
+            recent = [_int(r.get("pos")) for r in rows[-3:]]
+            previous = [p for p in previous if p is not None and p > 0]
+            recent = [p for p in recent if p is not None and p > 0]
+            if len(previous) >= 2 and len(recent) >= 2:
+                previous_avg = sum(previous) / len(previous)
+                recent_avg = sum(recent) / len(recent)
+                deterioration = recent_avg - previous_avg
+                if deterioration >= 2:
+                    adjustments[name_key] -= min(2.5, deterioration * 0.5)
+
+        old = before_rank.get(name_key)
+        new = current_rank.get(name_key)
+        if old is not None and new is not None and new - old >= 2:
+            adjustments[name_key] -= min(2.0, (new - old) * 0.5)
+
+    return {key: value for key, value in adjustments.items() if value < 0}
 
 
 def race_record_events(results: list[dict[str, Any]], races: list[dict[str, Any]], race_id: str) -> list[dict[str, Any]]:
