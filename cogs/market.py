@@ -86,7 +86,7 @@ class Market(commands.GroupCog, name="market"):
     async def top(
         self,
         interaction: discord.Interaction,
-        jumlah: app_commands.Range[int, 1, 25] = 10,
+        jumlah: app_commands.Range[int, 1, 25] = 25,
         role: str | None = None,
     ):
         await interaction.response.defer(thinking=True)
