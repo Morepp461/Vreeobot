@@ -502,8 +502,6 @@ def sync_market_race_scores(
         if role != "driver":
             continue
         key = str(row[0]).strip().casefold()
-        if key not in performance and key not in achievement:
-            continue
         current = list(row[4:7])
         while len(current) < 3:
             current.append("")
