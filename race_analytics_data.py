@@ -563,16 +563,14 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     if pos == 1:
                         teams[team.casefold()]["sprint_wins"] += 1
 
-    # Pole and fastest-lap bonuses are authoritative in RaceMeta.
-    # Qualification sessions are already linked through pole_driver, while
-    # fastest-lap bonus is applied directly from the imported race metadata.
+    # Pole bonus is the only qualifying/race-metadata bonus in the league
+    # rules: P1 in Qualification earns 2 championship points. Fastest Lap is
+    # informational only and never contributes championship points.
     for race in races:
         pole_driver = str(race.get("pole_driver", "")).strip()
-        fastest_driver = str(race.get("fastest_lap_driver", "")).strip()
-        pole_bonus = int(scoring.get("pole_bonus", 2))
-        fastest_bonus = int(scoring.get("fastest_lap_bonus", 0))
+        pole_bonus = 2
 
-        if pole_driver and pole_bonus:
+        if pole_driver:
             d = ensure(pole_driver, "")
             d["points"] += pole_bonus
             for row in results:
@@ -584,20 +582,6 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                     if team:
                         teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
                         teams[team.casefold()]["points"] += pole_bonus
-                    break
-
-        if fastest_driver and fastest_bonus:
-            d = ensure(fastest_driver, "")
-            d["points"] += fastest_bonus
-            for row in results:
-                if (
-                    str(row.get("race_id", "")) == str(race.get("race_id", ""))
-                    and _key(row.get("driver", "")) == _key(fastest_driver)
-                ):
-                    team = str(row.get("team", "")).strip()
-                    if team:
-                        teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
-                        teams[team.casefold()]["points"] += fastest_bonus
                     break
 
 
@@ -614,7 +598,7 @@ def market_value_scores(
     races: list[dict[str, Any]],
     season: int | str,
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Return Market Value Performance and time-decayed Achievement scores.
+    """Return Market Value Performance and integer Achievement scores.
 
     Performance remains the driver's current Championship total. Achievement
     keeps the approved +5/+3/+1 podium and +1 DOTD scoring, but older race
@@ -631,11 +615,9 @@ def market_value_scores(
         races,
         key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
     )
-    age_by_race = {str(r.get("race_id", "")): len(ordered) - 1 - i for i, r in enumerate(ordered)}
 
     for race in ordered:
         race_id = str(race.get("race_id", ""))
-        decay = 0.95 ** age_by_race.get(race_id, 0)
         for row in results:
             if str(row.get("race_id", "")) != race_id:
                 continue
@@ -643,11 +625,11 @@ def market_value_scores(
             pos = _int(row.get("pos"))
             if not driver or pos not in (1, 2, 3):
                 continue
-            achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos] * decay
+            achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos]
 
         dotd = str(race.get("driver_of_the_day", "")).strip()
         if dotd:
-            achievement[_key(dotd)] += 1.0 * decay
+            achievement[_key(dotd)] += 1.0
 
     return performance, dict(achievement)
 
