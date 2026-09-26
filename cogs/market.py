@@ -38,7 +38,7 @@ class Market(commands.GroupCog, name="market"):
     async def profile(self, interaction: discord.Interaction, nickname: str):
         await interaction.response.defer(thinking=True)
         try:
-            data = await asyncio.to_thread(sheets.get_market_data, nickname)
+            data = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_data, nickname), timeout=15.0)
         except Exception as e:
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet Market Value: `{e}`")
             return
@@ -91,7 +91,7 @@ class Market(commands.GroupCog, name="market"):
     ):
         await interaction.response.defer(thinking=True)
         try:
-            rows = await asyncio.to_thread(sheets.get_market_top, jumlah, role)
+            rows = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_top, jumlah, role), timeout=15.0)
         except Exception as e:
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet Market Value: `{e}`")
             return
@@ -120,7 +120,7 @@ class Market(commands.GroupCog, name="market"):
     async def rules(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         try:
-            rules = await asyncio.to_thread(sheets.get_market_rules)
+            rules = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_rules), timeout=15.0)
         except Exception as e:
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet Market Value: `{e}`")
             return
@@ -142,7 +142,7 @@ class Market(commands.GroupCog, name="market"):
     async def overview(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
         try:
-            data = await asyncio.to_thread(sheets.get_market_overview)
+            data = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_overview), timeout=15.0)
         except Exception as e:
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet Market Value: `{e}`")
             return
