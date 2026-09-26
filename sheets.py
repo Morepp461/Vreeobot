@@ -572,16 +572,23 @@ MARKET_ADJUSTMENT_COL = 15  # O
 
 
 def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
-    """Add the private MV adjustment column without replacing the existing base formula."""
-    header = ws.cell(6, MARKET_ADJUSTMENT_COL).value
-    if header != "MV Adjustment":
-        ws.update_cell(6, MARKET_ADJUSTMENT_COL, "MV Adjustment")
+    """Wrap the existing MV Score formula with the adjustment input in O.
+
+    This deliberately reads the current K formula first. It never replaces a
+    working formula with a hard-coded value; it only rewrites K when an
+    adjustment input is being introduced.
+    """
     formula = ws.cell(row_no, 11, value_render_option="FORMULA").value
     if not formula or not str(formula).startswith("="):
         return
-    if f"O{row_no}" in str(formula):
+    formula = str(formula)
+    marker = f"O{row_no}"
+    if marker in formula:
         return
-    base_formula = str(formula)[1:]
+    header = ws.cell(6, MARKET_ADJUSTMENT_COL).value
+    if header != "MV Adjustment":
+        ws.update_cell(6, MARKET_ADJUSTMENT_COL, "MV Adjustment")
+    base_formula = formula[1:]
     ws.update_cell(
         row_no,
         11,
@@ -594,17 +601,22 @@ def sync_market_race_scores(
     achievement: dict[str, float],
     adjustments: dict[str, float] | None = None,
 ) -> None:
-    """Sync race-derived Market Value inputs.
+    """Sync race-derived Market Value inputs without destroying sheet formulas.
 
-    The Market Value sheet is authoritative for all calculated columns.
-    The bot is only allowed to write Performance (E), Overall Skill (F),
-    and Achievement (G). Market Value Score, Market Value, Previous MV,
-    adjustments, and formulas must never be written by the bot.
+    Bot-owned inputs are E (Performance), F (Overall Skill), and G
+    (Achievement). If a race adjustment exists, O is used as an auxiliary
+    input and K (MV Score) is intentionally re-wrapped around its existing
+    formula so the adjustment is added to the calculated score. Existing
+    K formulas are never replaced by hard-coded values.
     """
     ws = get_market_sheet()
     value_records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    adjustments = adjustments or {}
 
     updates: list[dict] = []
+    adjustment_updates: list[dict] = []
+    formula_rows: list[int] = []
+
     for idx, row in enumerate(value_records[6:], start=7):
         if not row or not row[0]:
             continue
@@ -618,18 +630,37 @@ def sync_market_race_scores(
         while len(current) < 3:
             current.append("")
 
-        # Only these three cells are bot-owned inputs.
+        # Only these three cells are normal bot-owned inputs.
         current[0] = performance.get(key, 0.0)   # E: Performance
         current[2] = achievement.get(key, 0.0)   # G: Achievement
-
         updates.append({
             "range": f"E{idx}:G{idx}",
             "values": [current],
         })
 
+        adjustment = float(adjustments.get(key, 0.0) or 0.0)
+        adjustment_updates.append({
+            "range": f"O{idx}",
+            "values": [[adjustment]],
+        })
+        if key in adjustments:
+            formula_rows.append(idx)
+
+    # Keep E:G as the normal race-derived inputs.
     if updates:
         ws.batch_update(updates)
+
+    # O is an auxiliary/otherwise-empty column. Zero clears a stale adjustment
+    # without touching the calculated MV or MV Score values.
+    if adjustment_updates:
+        ws.batch_update(adjustment_updates)
+
+    # Only rows that actually have an adjustment need K to be re-wrapped.
+    for row_no in formula_rows:
+        _ensure_market_adjustment_formula(ws, row_no)
+
     _invalidate_market_cache()
+
 
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
