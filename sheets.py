@@ -1243,16 +1243,28 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
         })
         if scope == "driver":
             try:
-                # Re-read after the upgrade write so formula-driven L5/Overall
-                # is evaluated from the updated Development values.
+                # Do not depend on the cached/stale formula result in L5 immediately
+                # after the batch write. The Driver Skill "Nilai Akhir" cells are the
+                # source values for Overall Skill, so calculate the same arithmetic
+                # average directly from the freshly written Development data.
                 updated = read_driver_development(sheet_name)
-                overall = _num(updated.get("overall"))
+                finals = [
+                    _num(item.get("final"))
+                    for item in updated.get("skills", [])
+                ]
+                finals = [value for value in finals if value is not None]
+                overall = (sum(finals) / len(finals)) if finals else None
                 if overall is not None:
                     synced = sync_driver_overall_to_market(sheet_name, overall)
                     if not synced:
                         raise RuntimeError(
                             f"Driver {sheet_name!r} tidak ditemukan di Market Value."
                         )
+                    updated["overall"] = overall
+                else:
+                    raise RuntimeError(
+                        f"Overall Skill tidak dapat dihitung dari Development {sheet_name!r}."
+                    )
             except Exception as exc:
                 # Development write remains authoritative; Market sync is a secondary bridge.
                 print(f"Market Overall Skill sync error for {sheet_name}: {exc}")
