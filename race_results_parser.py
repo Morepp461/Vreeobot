@@ -245,11 +245,15 @@ def _detect_table_columns(
 
 
 def _detect_row_lines(image: np.ndarray) -> list[int]:
-    """Detect horizontal red table separators using relative width, not pixel count."""
+    """Detect horizontal colored table separators across the supported themes."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    # FGC uses theme-colored separators: red for Premio and green for Zwei.
+    # Detect both instead of tying row detection to one division's color.
     red = cv2.inRange(hsv, (0, 80, 60), (12, 255, 255))
+    green = cv2.inRange(hsv, (35, 70, 50), (95, 255, 255))
+    colored = cv2.bitwise_or(red, green)
     width = image.shape[1]
-    row_counts = np.count_nonzero(red, axis=1)
+    row_counts = np.count_nonzero(colored, axis=1)
     # A separator spans a meaningful fraction of the table width; this scales with
     # any screenshot resolution and does not assume a fixed number of rows.
     candidates = np.where(row_counts >= max(12, int(width * 0.25)))[0]
