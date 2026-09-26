@@ -91,7 +91,7 @@ class Market(commands.GroupCog, name="market"):
     ):
         await interaction.response.defer(thinking=True)
         try:
-            rows = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_top, jumlah, role), timeout=45.0)
+            rows = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_top, jumlah, role), timeout=15.0)
         except Exception as e:
             await interaction.followup.send(f"Gagal ambil data dari spreadsheet Market Value: `{e}`")
             return
