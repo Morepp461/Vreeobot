@@ -86,10 +86,13 @@ class Market(commands.GroupCog, name="market"):
     async def top(
         self,
         interaction: discord.Interaction,
-        jumlah: app_commands.Range[int, 1, 100] | None = None,
+        jumlah: int | None = None,
         role: str | None = None,
     ):
         await interaction.response.defer(thinking=True)
+        if jumlah is not None and not 1 <= jumlah <= 100:
+            await interaction.followup.send('Jumlah harus antara 1 sampai 100.')
+            return
         try:
             rows = await asyncio.wait_for(asyncio.to_thread(sheets.get_market_top, jumlah, role), timeout=15.0)
         except Exception as e:
