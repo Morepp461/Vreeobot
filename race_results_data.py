@@ -44,6 +44,7 @@ RACE_RESULTS_HEADER = [
     "Time",
     "Gap",
     "Status",
+    "Tyres",
     "Division",
     "Season",
 ]
@@ -148,7 +149,7 @@ def save_race(
     rows = [[
         race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
         result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
-        result.get("gap", ""), result.get("status", ""), division, str(season),
+        result.get("gap", ""), result.get("status", ""), "", division, str(season),
     ] for result in results]
 
     try:
@@ -305,7 +306,7 @@ def get_race_results(race_id: str) -> list[dict[str, str]]:
             "time": row[9],
             "gap": row[10],
             "status": row[11],
-            "division": row[12] if len(row) > 12 else "",
-            "season": row[13] if len(row) > 13 else "",
+            "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
+            "season": row[14] if len(row) > 14 else "",
         })
     return result
