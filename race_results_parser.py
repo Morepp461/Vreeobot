@@ -878,7 +878,7 @@ def _extract_driver(
         if "pos" in anchors
         else anchors["name"] + 25
     )
-    right = anchors.get("team", left + 700) - 35
+    right = anchors.get("team", left + 700) - 75
 
     name_tokens = _row_tokens_text(row_tokens, left, right)
     name_tokens = [
