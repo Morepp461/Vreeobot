@@ -683,23 +683,23 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
         driver_number = str(row.get("driver_number", "")).strip()
         if not re.fullmatch(r"\d+", driver_number):
             errors.append(f"{driver}: Driver Number harus angka.")
-        if status := str(row.get("status", "FINISHED")).strip().upper() or "FINISHED":
-            if status in {"DNS", "DSQ"}:
-                pos = str(row.get("pos", "")).strip().upper()
-                if pos and pos != "DNF" and not re.fullmatch(r"\d+", pos):
-                    errors.append(f"{driver}: posisi harus angka jika diisi untuk {status}.")
+        status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
+        if status in {"DNS", "DSQ"}:
+            pos = str(row.get("pos", "")).strip().upper()
+            if pos and pos != "DNF" and not re.fullmatch(r"\d+", pos):
+                errors.append(f"{driver}: posisi harus angka jika diisi untuk {status}.")
+        else:
+            if not str(row.get("pos", "")).strip():
+                errors.append(f"{driver}: posisi belum diisi.")
             else:
-                if not str(row.get("pos", "")).strip():
-                    errors.append(f"{driver}: posisi belum diisi.")
-                else:
-                    pos = str(row["pos"]).strip().upper()
-                    if pos != "DNF" and not re.fullmatch(r"\d+", pos):
-                        errors.append(f"{driver}: posisi harus angka atau DNF.")
-                    if pos != "DNF":
-                        if pos in positions:
-                            errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
-                        else:
-                            positions[pos] = index
+                pos = str(row["pos"]).strip().upper()
+                if pos != "DNF" and not re.fullmatch(r"\d+", pos):
+                    errors.append(f"{driver}: posisi harus angka atau DNF.")
+                if pos != "DNF":
+                    if pos in positions:
+                        errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
+                    else:
+                        positions[pos] = index
         grid = str(row.get("grid", "")).strip()
         if not re.fullmatch(r"\d+", grid):
             errors.append(f"{driver}: grid harus angka.")
