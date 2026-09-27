@@ -518,15 +518,29 @@ def milestone_stats(stats: dict[str, Any]) -> list[str]:
 
 
 def championship_standings(results: list[dict[str, Any]], races: list[dict[str, Any]], season: int | str) -> dict[str, list[dict[str, Any]]]:
-    scoring = get_scoring(season)
+    season_key = _season_key(season)
+    scoring = get_scoring(season_key)
+    races = [r for r in races if _season_key(r.get("season")) == season_key]
+    race_ids = {str(r.get("race_id", "")) for r in races}
+    results = [
+        r for r in results
+        if _season_key(r.get("season")) == season_key
+        and str(r.get("race_id", "")) in race_ids
+    ]
     race_map = {str(r["race_id"]): r for r in races}
     drivers: dict[str, dict[str, Any]] = {}
     teams: dict[str, dict[str, Any]] = {}
 
     def ensure(driver, team=""):
-        d = drivers.setdefault(driver.casefold(), {"name": driver, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
+        d = drivers.setdefault(driver.casefold(), {
+            "name": driver, "points": 0, "wins": 0, "podiums": 0,
+            "sprint_wins": 0, "finishes": {}, "starts": 0,
+        })
         if team:
-            teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
+            teams.setdefault(team.casefold(), {
+                "name": team, "points": 0, "wins": 0, "podiums": 0,
+                "sprint_wins": 0, "finishes": {}, "starts": 0,
+            })
         return d
 
     for row in results:
@@ -553,69 +567,81 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 t["wins"] += pos == 1
                 t["podiums"] += pos <= 3
 
-    # Sprint points come from imported Sprint sessions.
-    # Qualification contributes only the Pole bonus stored on RaceMeta.
     race_keys = {
         (str(r.get("round", "")), str(r.get("division", "")).strip().casefold())
         for r in races
     }
     guild_ids = {
         str(r.get("guild_id", ""))
-        for r in races + results
+        for r in races
         if r.get("guild_id")
     }
 
     for guild_id in guild_ids:
         for session in get_sessions(guild_id, "SPRINT"):
-            session_key = (str(session.get("round", "")), str(session.get("division", "")).strip().casefold())
+            if _season_key(session.get("season")) != season_key:
+                continue
+            session_key = (
+                str(session.get("round", "")),
+                str(session.get("division", "")).strip().casefold(),
+            )
             if session_key not in race_keys:
                 continue
             for row in get_session_results(session["session_id"]):
                 driver = str(row.get("driver", "")).strip()
                 team = str(row.get("team", "")).strip()
                 pos = _int(row.get("pos"))
+                status = str(row.get("status", "")).strip().upper()
                 if not driver:
                     continue
                 d = ensure(driver, team)
-                pts = points_for_position(pos, scoring["sprint_points"])
+                pts = 0 if status in {"DNF", "DSQ", "DQ", "DISQUALIFIED"} else points_for_position(pos, scoring["sprint_points"])
                 d["points"] += pts
-                # Sprint Winner is taken directly from the imported final
-                # Sprint classification: only P1 counts as a Sprint win.
-                if pos == 1:
+                if pos == 1 and status not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
                     d["sprint_wins"] += 1
                 if team:
                     teams[team.casefold()]["points"] += pts
-                    if pos == 1:
+                    if pos == 1 and status not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
                         teams[team.casefold()]["sprint_wins"] += 1
 
-    # Pole bonus is the only qualifying/race-metadata bonus in the league
-    # rules: P1 in Qualification earns 2 championship points. Fastest Lap is
-    # informational only and never contributes championship points.
-    for race in races:
-        pole_driver = str(race.get("pole_driver", "")).strip()
-        pole_bonus = 2
-
-        if pole_driver:
-            d = ensure(pole_driver, "")
-            d["points"] += pole_bonus
-            for row in results:
-                if (
-                    str(row.get("race_id", "")) == str(race.get("race_id", ""))
-                    and _key(row.get("driver", "")) == _key(pole_driver)
-                ):
-                    team = str(row.get("team", "")).strip()
-                    if team:
-                        teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
-                        teams[team.casefold()]["points"] += pole_bonus
-                    break
-
+        # Pole is derived exactly once from P1 of Qualification.
+        for session in get_sessions(guild_id, "QUALIFICATION"):
+            if _season_key(session.get("season")) != season_key:
+                continue
+            session_key = (
+                str(session.get("round", "")),
+                str(session.get("division", "")).strip().casefold(),
+            )
+            if session_key not in race_keys:
+                continue
+            pole_row = next(
+                (
+                    row for row in get_session_results(session["session_id"])
+                    if _int(row.get("pos")) == 1
+                    and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+                ),
+                None,
+            )
+            if not pole_row:
+                continue
+            pole_driver = str(pole_row.get("driver", "")).strip()
+            pole_team = str(pole_row.get("team", "")).strip()
+            if not pole_driver:
+                continue
+            d = ensure(pole_driver, pole_team)
+            d["points"] += int(scoring["pole_bonus"])
+            if pole_team:
+                teams[pole_team.casefold()]["points"] += int(scoring["pole_bonus"])
 
     def sort_key(item):
         finish_key = tuple(-item["finishes"].get(pos, 0) for pos in range(1, 51))
         return (-item["points"], finish_key, -item["starts"], item["name"].casefold())
 
-    return {"drivers": sorted(drivers.values(), key=sort_key), "teams": sorted(teams.values(), key=sort_key), "scoring": scoring}
-
+    return {
+        "drivers": sorted(drivers.values(), key=sort_key),
+        "teams": sorted(teams.values(), key=sort_key),
+        "scoring": scoring,
+    }
 
 
 def market_value_scores(
