@@ -847,78 +847,124 @@ def sync_market_overall_values() -> None:
 
 MARKET_DECLINE_FLOOR = 10000.0
 MARKET_MAX_DECLINE_RATE = 0.10
-MARKET_ADJUSTMENT_COL = 15  # O
+MARKET_ADJUSTMENT_COL = 15  # O in the legacy layout; resolved by header when possible
 
 
-def _ensure_market_value_protection_formula(ws, row_no: int) -> None:
-    """Cap the total MV decline to 10% per update and enforce the 10k floor.
+def _market_header_map(ws) -> dict[str, int]:
+    """Return normalized Market sheet header -> 1-based column index."""
+    try:
+        headers = ws.row_values(6)
+    except Exception:
+        return {}
+    result: dict[str, int] = {}
+    for idx, value in enumerate(headers, start=1):
+        key = re.sub(r"\\s+", " ", str(value or "").strip().casefold())
+        if key:
+            result[key] = idx
+    return result
 
-    The guard wraps the existing Market Value formula, so the cap applies to the
-    combined effect of all scoring factors rather than to each factor separately.
-    Previous MV is read from column M; when unavailable, only the floor applies.
+
+def _market_col(headers: dict[str, int], *names: str, default: int | None = None) -> int | None:
+    for name in names:
+        key = re.sub(r"\\s+", " ", str(name).strip().casefold())
+        if key in headers:
+            return headers[key]
+    for key, idx in headers.items():
+        if any(re.sub(r"\\s+", " ", str(name).strip().casefold()) in key for name in names):
+            return idx
+    return default
+
+
+def _col_letter(col_no: int) -> str:
+    value = int(col_no)
+    out = ""
+    while value:
+        value, rem = divmod(value - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def _restore_bot_market_value_wrapper(ws, row_no: int, market_value_col: int) -> None:
+    """Undo the bot's old decline-protection wrapper, preserving the user's base formula.
+
+    The previous implementation wrapped the user's Market Value formula in a large
+    IF/MAX expression. That was wrong for the sheet because Market Value is user-owned.
+    This repair only unwraps that exact bot-generated shape; unrelated formulas are left alone.
     """
-    formula = ws.cell(row_no, 12, value_render_option="FORMULA").value
+    if not market_value_col:
+        return
+    formula = ws.cell(row_no, market_value_col, value_render_option="FORMULA").value
     if not formula or not str(formula).startswith("="):
         return
     formula = str(formula)
     marker = f"M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})"
-    if marker in formula:
-        # Existing bot-generated wrappers from the previous implementation used
-        # comma separators. The Market sheet uses semicolon separators, so
-        # normalize that wrapper in-place without touching the user's base formula.
-        if "," in formula:
-            ws.update_cell(row_no, 12, formula.replace(",", ";"))
+    if marker not in formula:
         return
-    base_formula = formula[1:]
-    ws.update_cell(
-        row_no,
-        12,
-        f'=IF(({base_formula})="";"";IF(M{row_no}="";MAX({MARKET_DECLINE_FLOOR};({base_formula}));MAX({MARKET_DECLINE_FLOOR};MAX(({base_formula});M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})))))',
-    )
+
+    for delimiter in (')="";"";IF(', ' )="","",IF('):
+        prefix = "=IF(("
+        if formula.startswith(prefix) and delimiter in formula:
+            base = formula[len(prefix):].split(delimiter, 1)[0]
+            if base:
+                ws.update_cell(row_no, market_value_col, f"={base}")
+                return
 
 
-def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
-    """Wrap the existing MV Score formula with the bot-owned adjustment input in O."""
-    formula = ws.cell(row_no, 11, value_render_option="FORMULA").value
+def _ensure_market_adjustment_formula(ws, row_no: int, mv_score_col: int | None = None, adjustment_col: int | None = None) -> None:
+    """Add the private adjustment to MV Score only; never modify Market Value."""
+    headers = _market_header_map(ws)
+    mv_score_col = mv_score_col or _market_col(headers, "MV Score")
+    adjustment_col = adjustment_col or _market_col(headers, "MV Adjustment", default=MARKET_ADJUSTMENT_COL)
+    if not mv_score_col or not adjustment_col:
+        return
+
+    formula = ws.cell(row_no, mv_score_col, value_render_option="FORMULA").value
     if not formula or not str(formula).startswith("="):
         return
     formula = str(formula)
-    marker = f"O{row_no}"
-    if marker in formula:
-        # Existing bot-generated wrappers used comma separators. Normalize only
-        # that wrapper for the semicolon-based Market sheet locale.
-        if formula.startswith("=IF((") and "," in formula:
-            ws.update_cell(row_no, 11, formula.replace(",", ";"))
+    adjustment_ref = f"{_col_letter(adjustment_col)}{row_no}"
+    if adjustment_ref in formula:
         return
+
     base_formula = formula[1:]
+    # The Market sheet uses semicolon separators. Keep the user's existing
+    # base formula untouched and add only the adjustment wrapper.
     ws.update_cell(
         row_no,
-        11,
-        f'=IF(({base_formula})="";"";({base_formula})+O{row_no})',
+        mv_score_col,
+        f'=IF(({base_formula})="";"";({base_formula})+{adjustment_ref})',
     )
+
 
 def _sync_market_race_scores_once(
     performance: dict[str, float],
     achievement: dict[str, float],
     adjustments: dict[str, float] | None = None,
 ) -> None:
-    """Sync race-derived Market Value inputs without overwriting unrelated sheet data."""
+    """Sync race-derived Market Value inputs without overwriting user-owned MV formulas."""
     ws = get_market_sheet()
     value_records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     adjustments = adjustments or {}
 
-    header_o = ws.cell(6, MARKET_ADJUSTMENT_COL, value_render_option="UNFORMATTED_VALUE").value
-    column_values = ws.col_values(MARKET_ADJUSTMENT_COL)
-    unrelated_o_data = any(str(value).strip() for value in column_values[6:])
-    if header_o not in ("", "MV Adjustment") or (header_o == "" and unrelated_o_data):
-        adjustment_column_owned = False
-        if adjustments:
-            print("Market adjustment skipped: column O is not empty/bot-owned.")
-    else:
-        adjustment_column_owned = True
-        if header_o == "":
-            ws.update_cell(6, MARKET_ADJUSTMENT_COL, "MV Adjustment")
+    headers = _market_header_map(ws)
+    adjustment_col = _market_col(headers, "MV Adjustment", default=MARKET_ADJUSTMENT_COL)
+    mv_score_col = _market_col(headers, "MV Score")
+    market_value_col = _market_col(headers, "Market Value")
+    adjustment_col_letter = _col_letter(adjustment_col) if adjustment_col else None
 
+    # Repair only the bot's old Market Value protection wrapper. Never generate a
+    # new Market Value formula here.
+    if market_value_col:
+        for idx, row in enumerate(value_records[6:], start=7):
+            if not row or not row[0]:
+                continue
+            if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+                break
+            if len(row) < 2 or str(row[1]).strip().casefold() != "driver":
+                continue
+            _restore_bot_market_value_wrapper(ws, idx, market_value_col)
+
+    adjustment_column_owned = bool(adjustment_col)
     updates: list[dict] = []
     adjustment_rows: list[int] = []
     adjustment_updates: list[dict] = []
@@ -943,10 +989,10 @@ def _sync_market_race_scores_once(
             "values": [current],
         })
 
-        if adjustment_column_owned:
+        if adjustment_column_owned and adjustment_col_letter:
             adjustment = float(adjustments.get(key, 0.0) or 0.0)
             adjustment_updates.append({
-                "range": f"O{idx}",
+                "range": f"{adjustment_col_letter}{idx}",
                 "values": [[adjustment]],
             })
             if key in adjustments:
@@ -957,20 +1003,9 @@ def _sync_market_race_scores_once(
     if adjustment_updates:
         ws.batch_update(adjustment_updates)
 
-    if adjustment_column_owned:
+    if adjustment_column_owned and mv_score_col:
         for row_no in adjustment_rows:
-            _ensure_market_adjustment_formula(ws, row_no)
-
-    # Enforce the floor and the 10% total-decline cap on the final Market Value,
-    # after all weighted factors and the race adjustment have been combined.
-    for idx, row in enumerate(value_records[6:], start=7):
-        if not row or not row[0]:
-            continue
-        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
-            break
-        if len(row) < 2 or str(row[1]).strip().casefold() != "driver":
-            continue
-        _ensure_market_value_protection_formula(ws, idx)
+            _ensure_market_adjustment_formula(ws, row_no, mv_score_col, adjustment_col)
 
     _invalidate_market_cache()
 
