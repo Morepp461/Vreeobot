@@ -74,6 +74,13 @@ def make_import_hash(image_bytes: bytes) -> str:
 
 
 def find_race_by_hash(import_hash: str) -> dict[str, str] | None:
+    if sheets.supabase_read_enabled():
+        rows = sheets.supabase_select("races", f"?import_hash=eq.{quote(str(import_hash), safe='')}&select=race_id,guild_id,round,circuit,division,season_id&limit=1")
+        if isinstance(rows, list) and rows:
+            r = rows[0]
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number") or []
+            season_map = {str(x.get("id")): x.get("season_number") for x in seasons}
+            return {"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "division": str(r.get("division") or ""), "season": str(season_map.get(str(r.get("season_id"))) or "")}
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
     for row in ws.get_all_values()[1:]:
         if len(row) > 10 and row[10] == import_hash:
@@ -339,6 +346,15 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
     }
 
 def get_race(race_id: str) -> dict[str, Any] | None:
+    if sheets.supabase_read_enabled():
+        rows = sheets.supabase_select("races", f"?race_id=eq.{quote(str(race_id), safe='')}&select=race_id,guild_id,round,circuit,fastest_lap_driver_id,fastest_lap_time,pole_driver_id,pole_time,driver_of_the_day_id,source_filename,import_hash,imported_at,division,season_id&limit=1")
+        if isinstance(rows, list) and rows:
+            r = rows[0]
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number") or []
+            season_map = {str(x.get("id")): x.get("season_number") for x in seasons}
+            drivers = sheets.supabase_select("drivers", "?select=id,current_name") or []
+            driver_map = {str(x.get("id")): x.get("current_name") for x in drivers}
+            return {"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "fastest_lap_driver": driver_map.get(str(r.get("fastest_lap_driver_id")), ""), "fastest_lap_time": str(r.get("fastest_lap_time") or ""), "pole_driver": driver_map.get(str(r.get("pole_driver_id")), ""), "pole_time": str(r.get("pole_time") or ""), "driver_of_the_day": driver_map.get(str(r.get("driver_of_the_day_id")), ""), "source_filename": str(r.get("source_filename") or ""), "import_hash": str(r.get("import_hash") or ""), "imported_at": str(r.get("imported_at") or ""), "division": str(r.get("division") or ""), "season": str(season_map.get(str(r.get("season_id"))) or "")}
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
     for row in ws.get_all_values()[1:]:
         if row and row[0] == race_id:
