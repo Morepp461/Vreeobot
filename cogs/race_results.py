@@ -691,10 +691,11 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
             pos = str(row["pos"]).strip().upper()
             if pos != "DNF" and not re.fullmatch(r"\d{1,2}", pos):
                 errors.append(f"{driver}: posisi harus angka atau DNF.")
-            if pos in positions:
-                errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
-            else:
-                positions[pos] = index
+            if pos != "DNF":
+                if pos in positions:
+                    errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
+                else:
+                    positions[pos] = index
         status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
         if status not in {"FINISHED", "DNF"}:
             errors.append(f"{driver}: status harus FINISHED atau DNF.")
@@ -791,6 +792,8 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         if position != "DNF" and not re.fullmatch(r"\d{1,2}", position):
             await interaction.response.send_message("❌ Posisi harus angka atau DNF.", ephemeral=True)
             return
+        if position == "DNF" and status == "FINISHED":
+            status = "DNF"
         if status not in {"FINISHED", "DNF"}:
             await interaction.response.send_message("❌ Status hanya FINISHED atau DNF.", ephemeral=True)
             return
