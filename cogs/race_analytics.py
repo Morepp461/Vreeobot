@@ -199,7 +199,7 @@ class RaceAnalytics(commands.Cog):
             await interaction.followup.send("❌ Kedua driver harus berbeda dan punya Race Result.", ephemeral=True)
             return
 
-        season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
+        season = await asyncio.to_thread(_current_season)
         rivalry = await asyncio.to_thread(
             rivalry_profile, results, races, guild_id, a, b, season
         )
