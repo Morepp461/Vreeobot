@@ -45,7 +45,7 @@ async def setup_hook():
 async def on_ready():
     print(f"Bot login sebagai {bot.user} (ID: {bot.user.id})")
     print(f"Aktif di {len(bot.guilds)} server.")
-    resume_news_workers(bot)
+    await resume_news_workers(bot)
 
 
 if __name__ == "__main__":
