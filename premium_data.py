@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Iterable
+import threading
 
 import sheets
 
@@ -23,6 +24,8 @@ ARCHIVE_HEADER = [
 HALL_HEADER = [
     "Season", "Type", "Rank", "Team", "Driver", "Total Upgrade", "Source", "Recorded At",
 ]
+
+_DEVELOPMENT_EVENT_LOCK = threading.Lock()
 
 
 def _sheet(name: str, header: list[str]):
@@ -76,12 +79,32 @@ def record_development_event(
         ])
         detail.append(f"{name} +{int(amount)}")
 
-    if history_rows:
-        history.append_rows(history_rows)
-    audit.append_row([
-        timestamp, "DEVELOPMENT_UPGRADE", str(user_id), user_name,
-        scope, target, "; ".join(detail),
-    ])
+    with _DEVELOPMENT_EVENT_LOCK:
+        history_rows_existing = history.get_all_values()
+        audit_rows_existing = audit.get_all_values()
+        data = []
+
+        if history_rows:
+            history_start = len(history_rows_existing) + 1
+            history_end = history_start + len(history_rows) - 1
+            data.append({
+                "range": f"'{HISTORY_SHEET}'!A{history_start}:L{history_end}",
+                "values": history_rows,
+            })
+
+        audit_row = len(audit_rows_existing) + 1
+        data.append({
+            "range": f"'{AUDIT_SHEET}'!A{audit_row}:G{audit_row}",
+            "values": [[
+                timestamp, "DEVELOPMENT_UPGRADE", str(user_id), user_name,
+                scope, target, "; ".join(detail),
+            ]],
+        })
+        sheets.get_development_spreadsheet().values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
+
 
 
 def get_history_count() -> int:
