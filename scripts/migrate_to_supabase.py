@@ -349,7 +349,7 @@ def build_extended_payload(snapshot,payload):
     for d in main_rows("SeasonScoring",SCORING_HEADER):
         _,sid=_season_id(seasons,pick(d,"Season"),current)
         payload["season_scoring"].append({"season_id":sid,"grand_prix_points":parse_jsonish(pick(d,"Grand Prix Points"),[]),
-            "sprint_points":parse_jsonish(pick(d,"Sprint Points"),[]),"fastest_lap_bonus":int_or_none(pick(d,"Fastest Lap Bonus")) if pick(d,"Fastest Lap Bonus") not in (None,"") else 0,"pole_bonus":int_or_none(pick(d,"Pole Bonus")) if pick(d,"Pole Bonus") not in (None,"") else 2})
+            "sprint_points":parse_jsonish(pick(d,"Sprint Points"),[]),"fastest_lap_bonus":int_or_none(pick(d,"Fastest Lap Bonus")) if pick(d,"Fastest Lap Bonus") not in (None,"") else 0,"pole_bonus":(int_or_none(pick(d,"Pole Bonus")) or 2)})
 
     payload["development_configs"]=[]
     for r in snapshot["development_config"]:
