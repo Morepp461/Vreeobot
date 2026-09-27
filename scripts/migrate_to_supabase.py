@@ -373,7 +373,7 @@ def build_extended_payload(snapshot,payload):
             "performance":num(r[4] if len(r)>4 else ""),"overall_skill":num(r[5] if len(r)>5 else ""),"achievement":num(r[6] if len(r)>6 else ""),
             "activity":num(r[7] if len(r)>7 else ""),"license_score":num(r[8] if len(r)>8 else ""),"contract_score":num(r[9] if len(r)>9 else ""),
             "mv_score":num(r[10] if len(r)>10 else ""),"market_value":num(r[11] if len(r)>11 else ""),"previous_market_value":num(r[12] if len(r)>12 else ""),
-            "mv_change":num(r[13] if len(r)>13 else ""),"mv_adjustment":num(r[14] if len(r)>14 else ""),"raw_snapshot":r})
+            "mv_change":num(r[13] if len(r)>13 else ""),"mv_adjustment":num(r[14] if len(r)>14 else "") or 0,"raw_snapshot":r})
 
     payload["development_history"]=[]
     for d in dev_rows(HISTORY_SHEET,HISTORY_HEADER):
