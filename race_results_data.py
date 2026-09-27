@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+import threading
 from datetime import datetime
 from typing import Any
 
@@ -48,6 +49,8 @@ RACE_RESULTS_HEADER = [
     "Division",
     "Season",
 ]
+
+_RACE_WRITE_LOCK = threading.Lock()
 
 
 def _sheet(name: str, header: list[str]):
@@ -127,61 +130,69 @@ def save_race(
             f"Race hanya boleh disimpan untuk Calendar Current (Round {current_round}), bukan Round {round_no}."
         )
 
-    existing = find_race_by_hash(import_hash)
-    if existing:
-        raise ValueError(f"Race ini sudah pernah diimport sebagai {existing['race_id']}.")
-    existing_event = find_race_by_event(guild_id, season, round_no, division)
-    if existing_event:
-        raise ValueError(
-            f"Race {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['race_id']}."
-        )
+    with _RACE_WRITE_LOCK:
+        existing = find_race_by_hash(import_hash)
+        if existing:
+            raise ValueError(f"Race ini sudah pernah diimport sebagai {existing['race_id']}.")
+        existing_event = find_race_by_event(guild_id, season, round_no, division)
+        if existing_event:
+            raise ValueError(
+                f"Race {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['race_id']}."
+            )
 
-    # Qualification is mandatory for an event; Sprint remains optional.
-    from race_sessions_data import find_session_by_event
-    qualification = find_session_by_event(guild_id, season, round_no, "QUALIFICATION", division)
-    if not qualification:
-        raise ValueError(
-            f"Qualification {division} Round {round_no} Season {season} belum tersimpan. "
-            "Input Qualification terlebih dahulu sebelum Race."
-        )
+        # Qualification is mandatory for an event; Sprint remains optional.
+        from race_sessions_data import find_session_by_event
+        qualification = find_session_by_event(guild_id, season, round_no, "QUALIFICATION", division)
+        if not qualification:
+            raise ValueError(
+                f"Qualification {division} Round {round_no} Season {season} belum tersimpan. "
+                "Input Qualification terlebih dahulu sebelum Race."
+            )
 
-    race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
-    now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
-    meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
-    result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
+        race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+        now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+        meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+        result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
 
-    meta_ws.append_row([
-        race_id, guild_id, round_no, circuit, fastest_lap_driver, fastest_lap_time,
-        pole_driver, pole_time, driver_of_the_day, source_filename, import_hash, now, division, str(season),
-    ])
+        meta_records = meta_ws.get_all_values()
+        result_records = result_ws.get_all_values()
+        meta_row = len(meta_records) + 1
+        result_row = len(result_records) + 1
 
-    rows = [[
-        race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
-        result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
-        result.get("gap", ""), result.get("status", ""), "", division, str(season),
-    ] for result in results]
+        rows = [[
+            race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
+            result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
+            result.get("gap", ""), result.get("status", ""), "", division, str(season),
+        ] for result in results]
 
-    try:
+        data = [{
+            "range": f"'{RACE_META_SHEET}'!A{meta_row}:N{meta_row}",
+            "values": [[
+                race_id, guild_id, round_no, circuit, fastest_lap_driver, fastest_lap_time,
+                pole_driver, pole_time, driver_of_the_day, source_filename, import_hash, now, division, str(season),
+            ]],
+        }]
         if rows:
-            result_ws.append_rows(rows)
-    except Exception:
-        records = meta_ws.get_all_values()
-        for idx in range(len(records), 1, -1):
-            if records[idx - 1] and records[idx - 1][0] == race_id:
-                meta_ws.delete_rows(idx)
-                break
-        raise
+            data.append({
+                "range": f"'{RACE_RESULTS_SHEET}'!A{result_row}:O{result_row + len(rows) - 1}",
+                "values": rows,
+            })
+        sheets.get_client().open_by_key(SPREADSHEET_ID).values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
 
-    current_races = [
-        row for row in meta_ws.get_all_values()[1:]
-        if len(row) >= 14
-        and str(row[1]).strip() == str(guild_id).strip()
-        and str(row[2]).strip() == str(round_no).strip()
-        and str(row[13]).strip() == str(season)
-    ]
-    divisions = {str(row[12]).strip().casefold() for row in current_races if len(row) > 12}
-    if {"premio", "zwei"}.issubset(divisions):
-        sheets.advance_calendar_current(guild_id, round_no)
+        existing_divisions = {
+            str(row[12]).strip().casefold()
+            for row in meta_records[1:]
+            if len(row) >= 13
+            and str(row[1]).strip() == str(guild_id).strip()
+            and str(row[2]).strip() == str(round_no).strip()
+            and str(row[13]).strip() == str(season)
+        }
+        existing_divisions.add(str(division).strip().casefold())
+        if {"premio", "zwei"}.issubset(existing_divisions):
+            sheets.advance_calendar_current(guild_id, round_no)
 
     try:
         from race_analytics_data import invalidate_analytics_cache
