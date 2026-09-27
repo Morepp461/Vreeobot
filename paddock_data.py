@@ -47,17 +47,53 @@ def _sheet(name: str, header: list[str]):
 
 
 def get_paddock_config(guild_id: str) -> dict[str, Any]:
-    """Return Paddock channel config with a short read cache.
-
-    on_message can fire for every Discord message; hitting Google Sheets for
-    every message quickly exhausts the Sheets read quota during race imports.
-    Configuration writes explicitly invalidate this cache.
-    """
+    """Return Paddock channel config, preferring Supabase when read cutover is enabled."""
     key = str(guild_id)
     cached = _PADDOCK_CONFIG_CACHE.get(key)
     now = time.monotonic()
     if cached and now - cached[0] < _PADDOCK_CONFIG_TTL:
         return cached[1]
+
+    if sheets.supabase_read_enabled():
+        sb = sheets.supabase_select(
+            "paddock_channels",
+            f"?guild_id=eq.{sheets.urllib.parse.quote(key, safe='')}&enabled=eq.true",
+        )
+        if isinstance(sb, list) and sb:
+            channels = [
+                {
+                    "channel_id": str(row.get("channel_id", "")),
+                    "direction": str(row.get("direction", "")).strip().upper(),
+                    "label": str(row.get("label") or "").strip(),
+                }
+                for row in sb
+                if row.get("channel_id") and str(row.get("direction", "")).strip().upper() in {"SOURCE", "OUTPUT"}
+            ]
+            result = {
+                "guild_id": key,
+                "source_channels": [item for item in channels if item["direction"] == "SOURCE"],
+                "output_channels": [item for item in channels if item["direction"] == "OUTPUT"],
+            }
+            _PADDOCK_CONFIG_CACHE[key] = (now, result)
+            return result
+        legacy = sheets.supabase_select(
+            "paddock_configs",
+            f"?guild_id=eq.{sheets.urllib.parse.quote(key, safe='')}&limit=1",
+        )
+        if isinstance(legacy, list) and legacy:
+            row = legacy[0]
+            channels = []
+            if row.get("fia_channel_id"):
+                channels.append({"channel_id": str(row["fia_channel_id"]), "direction": "SOURCE", "label": "FIA"})
+            if row.get("news_channel_id"):
+                channels.append({"channel_id": str(row["news_channel_id"]), "direction": "OUTPUT", "label": "Vreeo Paddock"})
+            result = {
+                "guild_id": key,
+                "source_channels": [item for item in channels if item["direction"] == "SOURCE"],
+                "output_channels": [item for item in channels if item["direction"] == "OUTPUT"],
+            }
+            _PADDOCK_CONFIG_CACHE[key] = (now, result)
+            return result
 
     ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
     rows = ws.get_all_values()[1:]
@@ -79,17 +115,9 @@ def get_paddock_config(guild_id: str) -> dict[str, Any]:
         for row in legacy.get_all_values()[1:]:
             if row and row[0] == key:
                 if len(row) > 1 and row[1]:
-                    channels.append({
-                        "channel_id": row[1],
-                        "direction": "SOURCE",
-                        "label": "FIA",
-                    })
+                    channels.append({"channel_id": row[1], "direction": "SOURCE", "label": "FIA"})
                 if len(row) > 2 and row[2]:
-                    channels.append({
-                        "channel_id": row[2],
-                        "direction": "OUTPUT",
-                        "label": "Vreeo Paddock",
-                    })
+                    channels.append({"channel_id": row[2], "direction": "OUTPUT", "label": "Vreeo Paddock"})
                 break
 
     result = {
@@ -109,15 +137,15 @@ def add_paddock_channel(guild_id: str, channel_id: str, direction: str, label: s
     ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
     records = ws.get_all_values()
     for row in records[1:]:
-        if (
-            len(row) >= 3
-            and row[0] == guild_id
-            and row[1] == str(channel_id)
-            and row[2].strip().upper() == direction
-        ):
+        if len(row) >= 3 and row[0] == guild_id and row[1] == str(channel_id) and row[2].strip().upper() == direction:
             return False
 
     ws.append_row([guild_id, str(channel_id), direction, label.strip(), "TRUE"])
+    sheets.supabase_upsert(
+        "paddock_channels",
+        [{"guild_id": guild_id, "channel_id": str(channel_id), "direction": direction, "label": label.strip(), "enabled": True}],
+        "guild_id,channel_id,direction",
+    )
     _invalidate_paddock_config(guild_id)
     return True
 
@@ -127,13 +155,12 @@ def remove_paddock_channel(guild_id: str, channel_id: str, direction: str) -> bo
     ws = _sheet(PADDOCK_CHANNEL_SHEET, PADDOCK_CHANNEL_HEADER)
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
-        if (
-            len(row) >= 3
-            and row[0] == guild_id
-            and row[1] == str(channel_id)
-            and row[2].strip().upper() == direction
-        ):
+        if len(row) >= 3 and row[0] == guild_id and row[1] == str(channel_id) and row[2].strip().upper() == direction:
             ws.delete_rows(idx)
+            sheets.supabase_delete(
+                "paddock_channels",
+                f"?guild_id=eq.{sheets.urllib.parse.quote(str(guild_id), safe='')}&channel_id=eq.{sheets.urllib.parse.quote(str(channel_id), safe='')}&direction=eq.{sheets.urllib.parse.quote(direction, safe='')}",
+            )
             _invalidate_paddock_config(guild_id)
             return True
     return False
