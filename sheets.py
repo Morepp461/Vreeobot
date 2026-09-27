@@ -325,16 +325,22 @@ def record_absen(guild_id: str, absen_day: str, nickname: str, username: str, us
 
 
 def get_absen_user_ids(guild_id: str, absen_day: str) -> set[str]:
+    key = f"absen:{guild_id}:{absen_day}"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+    if _SUPABASE_READ_MODE == "read":
+        q = f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&absen_day=eq.{urllib.parse.quote(str(absen_day), safe='')}&select=discord_user_id"
+        sb = supabase_select("absences", q)
+        if isinstance(sb, list):
+            return _cache_set(key, {str(row.get("discord_user_id", "")) for row in sb if row.get("discord_user_id")})
     ws = get_absen_sheet()
     records = ws.get_all_values()
     result = set()
     for row in records[1:]:
         if len(row) >= 7 and row[0] == guild_id and row[1] == absen_day:
             result.add(row[6])
-    return result
-
-
-# ---------- Config per server (guild) ----------
+    return _cache_set(key, result)
 
 def get_guild_config(guild_id: str) -> dict | None:
     key = f"guild_config:{guild_id}"
@@ -671,19 +677,27 @@ def get_all_highlight_watch() -> dict[str, dict[str, int]]:
     cached = _cache_get(key)
     if cached is not None:
         return cached
+    if _SUPABASE_READ_MODE == "read":
+        sb = supabase_select("highlight_configs", "?select=guild_id,channel_id,threshold")
+        if isinstance(sb, list):
+            result = {}
+            for row in sb:
+                try:
+                    result.setdefault(str(row.get("guild_id", "")), {})[str(row.get("channel_id", ""))] = int(row.get("threshold"))
+                except (TypeError, ValueError):
+                    continue
+            return _cache_set(key, result)
     ws = get_highlight_sheet()
     records = ws.get_all_values()
-    result: dict[str, dict[str, int]] = {}
+    result = {}
     for row in records[1:]:
         if len(row) < 3 or not row[2]:
             continue
-        guild_id, channel_id, threshold = row[0], row[1], row[2]
         try:
-            result.setdefault(guild_id, {})[channel_id] = int(threshold)
+            result.setdefault(row[0], {})[row[1]] = int(row[2])
         except ValueError:
             continue
     return _cache_set(key, result)
-
 
 def upsert_highlight_watch(guild_id: str, channel_id: str, threshold: int):
     _cache_invalidate("highlight_watch_all")
@@ -714,35 +728,35 @@ def get_license_sheet():
 
 
 def get_license_data(nickname: str) -> dict | None:
-    """
-    Cari 1 baris berdasarkan Nickname (case-insensitive).
-    Struktur kolom: Nickname | Absen | Poster | Klasemen | WDC | Total Poin | Lisensi
-    (baris 1 = judul sheet, baris 2 = header, data mulai baris 3)
-    """
+    """Cari 1 baris berdasarkan Nickname (case-insensitive)."""
+    target = nickname.strip().casefold()
+    if _SUPABASE_READ_MODE == "read":
+        drivers = supabase_select("drivers", f"?current_name=ilike.{urllib.parse.quote(target, safe='')}&select=id,current_name&limit=1")
+        if isinstance(drivers, list) and drivers:
+            driver = drivers[0]
+            rows = supabase_select("licenses", f"?driver_id=eq.{urllib.parse.quote(str(driver.get('id')), safe='')}&limit=1")
+            if isinstance(rows, list) and rows:
+                row = rows[0]
+                raw = row.get("raw_snapshot") if isinstance(row.get("raw_snapshot"), dict) else {}
+                return {
+                    "nickname": raw.get("nickname") or driver.get("current_name") or nickname.strip(),
+                    "absen": str(raw.get("absen", "")),
+                    "poster": str(raw.get("poster", "")),
+                    "klasemen": str(raw.get("klasemen", "")),
+                    "wdc": str(raw.get("wdc", "")),
+                    "total": str(raw.get("total poin", row.get("points", ""))),
+                    "lisensi": str(raw.get("lisensi", row.get("license_tier", ""))),
+                }
     ws = get_license_sheet()
     records = ws.get_all_values()
-    target = nickname.strip().lower()
-
     def cell(row, i):
         return row[i].strip() if len(row) > i else ""
-
     for row in records[2:]:
         if not row or not row[0]:
             continue
         if row[0].strip().lower() == target:
-            return {
-                "nickname": row[0].strip(),
-                "absen": cell(row, 1),
-                "poster": cell(row, 2),
-                "klasemen": cell(row, 3),
-                "wdc": cell(row, 4),
-                "total": cell(row, 5),
-                "lisensi": cell(row, 6),
-            }
+            return {"nickname": row[0].strip(), "absen": cell(row,1), "poster": cell(row,2), "klasemen": cell(row,3), "wdc": cell(row,4), "total": cell(row,5), "lisensi": cell(row,6)}
     return None
-
-
-# ---------- Market Value (spreadsheet terpisah, cuma kolom A/B/D/L) ----------
 
 def get_market_sheet():
     sh = get_client().open_by_key(MARKET_SPREADSHEET_ID)
@@ -943,87 +957,62 @@ def _sync_market_race_scores_once(
     _invalidate_market_cache()
 
 def get_market_data(nickname: str) -> dict | None:
-    """Cari 1 orang (driver/principal) berdasarkan Nickname (kolom A, case-insensitive)."""
+    """Cari 1 orang (driver/principal) berdasarkan Nickname."""
+    target = nickname.strip().casefold()
+    if _SUPABASE_READ_MODE == "read":
+        drivers = supabase_select("drivers", f"?current_name=ilike.{urllib.parse.quote(target, safe='')}&select=id,current_name&limit=1")
+        if isinstance(drivers, list) and drivers:
+            rows = supabase_select("market_profiles", f"?driver_id=eq.{urllib.parse.quote(str(drivers[0].get('id')), safe='')}&limit=1")
+            if isinstance(rows, list) and rows:
+                r = rows[0]
+                return {"nickname": drivers[0].get("current_name") or nickname.strip(), "role": "Driver", "license_tier": r.get("license_tier") or "", "contract": r.get("contract") or "", "performance": r.get("performance"), "skill": r.get("overall_skill"), "achievement": r.get("achievement"), "activity": r.get("activity"), "license_score": r.get("license_score"), "contract_score": r.get("contract_score"), "mv_score": r.get("mv_score"), "market_value": r.get("market_value"), "previous_mv": r.get("previous_market_value"), "mv_change": r.get("mv_change")}
     records = _market_records()
-    target = nickname.strip().lower()
-
-    def cell(row, i):
-        return str(row[i]).strip() if len(row) > i and row[i] != "" else ""
-
-    for row in records[6:]:  # baris 1-6 = judul & header, data mulai baris 7
-        if not row or row[0] == "":
-            continue
+    def cell(row, i): return str(row[i]).strip() if len(row) > i and row[i] != "" else ""
+    for row in records[6:]:
+        if not row or row[0] == "": continue
         first_cell = str(row[0]).strip()
-        if first_cell.upper() == MARKET_DATA_END_MARKER:
-            break  # udah lewat area data, masuk section "Scoring Rules"
+        if first_cell.upper() == MARKET_DATA_END_MARKER: break
         if first_cell.lower() == target:
-            return {
-                "nickname": first_cell,
-                "role": cell(row, 1),
-                "license_tier": cell(row, 2),
-                "contract": cell(row, 3),
-                "performance": _num_or_none(row, 4),
-                "skill": _num_or_none(row, 5),
-                "achievement": _num_or_none(row, 6),
-                "activity": _num_or_none(row, 7),
-                "license_score": _num_or_none(row, 8),
-                "contract_score": _num_or_none(row, 9),
-                "mv_score": _num_or_none(row, 10),
-                # Simpan angka mentah (bukan string) biar _parse_mv gak salah
-                # anggap ".0" sebagai pemisah ribuan.
-                "market_value": _num_or_none(row, 11),
-                "previous_mv": _num_or_none(row, 12),
-                "mv_change": _num_or_none(row, 13),
-            }
+            return {"nickname": first_cell, "role": cell(row,1), "license_tier": cell(row,2), "contract": cell(row,3), "performance": _num_or_none(row,4), "skill": _num_or_none(row,5), "achievement": _num_or_none(row,6), "activity": _num_or_none(row,7), "license_score": _num_or_none(row,8), "contract_score": _num_or_none(row,9), "mv_score": _num_or_none(row,10), "market_value": _num_or_none(row,11), "previous_mv": _num_or_none(row,12), "mv_change": _num_or_none(row,13)}
     return None
 
-
 def get_market_top(limit: int | None = None, role: str | None = None) -> list[dict]:
-    """List driver/principal diurutin dari Market Value tertinggi.
-    Read-only: Overall Skill is refreshed by Development/race write flows,
-    never as a prerequisite for every leaderboard read.
-    """
+    if _SUPABASE_READ_MODE == "read":
+        q = "?select=driver_id,market_value&order=market_value.desc.nullslast"
+        rows = supabase_select("market_profiles", q)
+        if isinstance(rows, list):
+            result = []
+            for r in rows:
+                d = supabase_select("drivers", f"?id=eq.{urllib.parse.quote(str(r.get('driver_id')), safe='')}&select=current_name&limit=1")
+                if not isinstance(d, list) or not d: continue
+                result.append({"nickname": d[0].get("current_name") or "", "role": "Driver", "market_value": r.get("market_value")})
+            if role and role.strip().casefold() not in {"driver", ""}: result = []
+            return result if limit is None else result[:limit]
     records = _market_records()
-    rows = []
-    role_target = role.strip().lower() if role else None
+    rows=[]; role_target=role.strip().lower() if role else None
     for row in records[6:]:
-        if not row or row[0] == "":
-            continue
-        first_cell = str(row[0]).strip()
-        if first_cell.upper() == MARKET_DATA_END_MARKER:
-            break
-        row_role = str(row[1]).strip() if len(row) > 1 and row[1] != "" else ""
-        if role_target and row_role.lower() != role_target:
-            continue
-        mv = _parse_mv(row[11]) if len(row) > 11 else None
-        rows.append({
-            "nickname": first_cell,
-            "role": row_role,
-            "market_value": mv,
-        })
-    rows.sort(key=lambda r: (r["market_value"] is None, -(r["market_value"] or 0)))
+        if not row or row[0] == "": continue
+        first_cell=str(row[0]).strip()
+        if first_cell.upper()==MARKET_DATA_END_MARKER: break
+        row_role=str(row[1]).strip() if len(row)>1 and row[1] != "" else ""
+        if role_target and row_role.lower()!=role_target: continue
+        rows.append({"nickname":first_cell,"role":row_role,"market_value":_parse_mv(row[11]) if len(row)>11 else None})
+    rows.sort(key=lambda r:(r["market_value"] is None,-(r["market_value"] or 0)))
     return rows if limit is None else rows[:limit]
 
-
 def get_market_rules() -> list[tuple[str, str]]:
-    """Baca section 'SCORING RULES' di spreadsheet (label di kolom A, penjelasan di kolom B)."""
-    records = _market_records()
-    rules: list[tuple[str, str]] = []
-    in_section = False
+    if _SUPABASE_READ_MODE == "read":
+        sb = supabase_select("market_rules", "?select=label,description&order=sort_order.asc")
+        if isinstance(sb, list):
+            return [(str(r.get("label") or ""), str(r.get("description") or "")) for r in sb]
+    records=_market_records(); rules=[]; in_section=False
     for row in records:
-        if not row or row[0] == "":
-            continue
-        label = str(row[0]).strip()
-        if label.upper() == MARKET_DATA_END_MARKER:
-            in_section = True
-            continue
-        if label.upper() == MARKET_OVERVIEW_MARKER:
-            break
-        if in_section:
-            desc = str(row[1]).strip() if len(row) > 1 and row[1] != "" else ""
-            rules.append((label, desc))
+        if not row or row[0]=="": continue
+        label=str(row[0]).strip()
+        if label.upper()==MARKET_DATA_END_MARKER: in_section=True; continue
+        if label.upper()==MARKET_OVERVIEW_MARKER: break
+        if in_section: rules.append((label,str(row[1]).strip() if len(row)>1 and row[1]!="" else ""))
     return rules
-
 
 def get_market_overview() -> list[tuple[str, object]]:
     """Baca section 'MARKET VALUE OVERVIEW' di spreadsheet (Metric | Value)."""
@@ -1838,13 +1827,14 @@ def get_ticket_log_sheet():
 
 
 def get_ticket_config(guild_id: str) -> dict | None:
-    ws = get_ticket_config_sheet()
-    records = ws.get_all_values()
+    if _SUPABASE_READ_MODE == "read":
+        sb=supabase_select("ticket_configs", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&limit=1")
+        if isinstance(sb,list) and sb:
+            return {"guild_id":str(sb[0].get("guild_id","")), "channel_id":str(sb[0].get("ticket_channel_id") or "")}
+    ws=get_ticket_config_sheet(); records=ws.get_all_values()
     for row in records[1:]:
-        if row and row[0] == guild_id:
-            return {"guild_id": row[0], "channel_id": row[1] if len(row) > 1 else ""}
+        if row and row[0]==guild_id: return {"guild_id":row[0],"channel_id":row[1] if len(row)>1 else ""}
     return None
-
 
 def upsert_ticket_config(guild_id: str, **fields):
     ws = get_ticket_config_sheet()
@@ -1858,15 +1848,13 @@ def upsert_ticket_config(guild_id: str, **fields):
 
 
 def get_ticket_categories(guild_id: str) -> list[dict]:
-    """Return [{'name': ..., 'emoji': ...}, ...] sesuai urutan input di sheet."""
-    ws = get_ticket_category_sheet()
-    records = ws.get_all_values()
-    result = []
+    if _SUPABASE_READ_MODE == "read":
+        sb=supabase_select("ticket_categories", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&select=category,emoji")
+        if isinstance(sb,list): return [{"name":str(r.get("category") or ""), "emoji":str(r.get("emoji") or "")} for r in sb if r.get("category")]
+    ws=get_ticket_category_sheet(); records=ws.get_all_values(); result=[]
     for row in records[1:]:
-        if len(row) >= 2 and row[0] == guild_id and row[1]:
-            result.append({"name": row[1], "emoji": row[2] if len(row) > 2 else ""})
+        if len(row)>=2 and row[0]==guild_id and row[1]: result.append({"name":row[1],"emoji":row[2] if len(row)>2 else ""})
     return result
-
 
 def upsert_ticket_category(guild_id: str, name: str, emoji: str = ""):
     ws = get_ticket_category_sheet()
@@ -1889,14 +1877,13 @@ def remove_ticket_category(guild_id: str, name: str) -> bool:
 
 
 def get_ticket_category_roles(guild_id: str, category: str) -> list[str]:
-    ws = get_ticket_role_sheet()
-    records = ws.get_all_values()
-    result = []
+    if _SUPABASE_READ_MODE == "read":
+        sb=supabase_select("ticket_category_roles", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&category=ilike.{urllib.parse.quote(category.strip(), safe='')}&select=role_id")
+        if isinstance(sb,list): return [str(r.get("role_id")) for r in sb if r.get("role_id")]
+    ws=get_ticket_role_sheet(); records=ws.get_all_values(); result=[]
     for row in records[1:]:
-        if len(row) >= 3 and row[0] == guild_id and row[1].strip().lower() == category.strip().lower() and row[2]:
-            result.append(row[2])
+        if len(row)>=3 and row[0]==guild_id and row[1].strip().lower()==category.strip().lower() and row[2]: result.append(row[2])
     return result
-
 
 def add_ticket_category_role(guild_id: str, category: str, role_id: str):
     ws = get_ticket_role_sheet()
@@ -1938,23 +1925,17 @@ def log_ticket_open(guild_id: str, thread_id: str, category: str, user_id: str, 
 
 
 def get_ticket_log_entry(guild_id: str, thread_id: str) -> dict | None:
-    ws = get_ticket_log_sheet()
-    records = ws.get_all_values()
+    if _SUPABASE_READ_MODE == "read":
+        q=f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&thread_id=eq.{urllib.parse.quote(str(thread_id), safe='')}&limit=1"
+        sb=supabase_select("ticket_logs", q)
+        if isinstance(sb,list) and sb:
+            r=sb[0]
+            return {"guild_id":str(r.get("guild_id") or ""), "thread_id":str(r.get("thread_id") or ""), "category":str(r.get("category") or "").strip(), "opened_by_id":str(r.get("opened_by_id") or "").strip(), "opened_by":str(r.get("opened_by") or "").strip(), "opened_at":str(r.get("opened_at") or "").strip(), "closed_by_id":str(r.get("closed_by_id") or "").strip(), "closed_by":str(r.get("closed_by") or "").strip(), "closed_at":str(r.get("closed_at") or "").strip()}
+    ws=get_ticket_log_sheet(); records=ws.get_all_values()
     for row in records[1:]:
-        if len(row) >= 6 and row[0] == guild_id and row[1] == thread_id:
-            return {
-                "guild_id": row[0],
-                "thread_id": row[1],
-                "category": row[2].strip(),
-                "opened_by_id": row[3].strip(),
-                "opened_by": row[4].strip(),
-                "opened_at": row[5].strip(),
-                "closed_by_id": row[6].strip() if len(row) > 6 else "",
-                "closed_by": row[7].strip() if len(row) > 7 else "",
-                "closed_at": row[8].strip() if len(row) > 8 else "",
-            }
+        if len(row)>=6 and row[0]==guild_id and row[1]==thread_id:
+            return {"guild_id":row[0],"thread_id":row[1],"category":row[2].strip(),"opened_by_id":row[3].strip(),"opened_by":row[4].strip(),"opened_at":row[5].strip(),"closed_by_id":row[6].strip() if len(row)>6 else "","closed_by":row[7].strip() if len(row)>7 else "","closed_at":row[8].strip() if len(row)>8 else ""}
     return None
-
 
 def get_development_ticket_context(guild_id: str, thread_id: str, user_id: str) -> dict | None:
     ticket = get_ticket_log_entry(guild_id, thread_id)
