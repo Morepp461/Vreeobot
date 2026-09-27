@@ -1382,6 +1382,23 @@ def _num(value):
 
 
 def read_driver_development(sheet_name: str) -> dict:
+    if _SUPABASE_READ_MODE == "read":
+        key = f"development:driver:{sheet_name.strip().casefold()}"
+        cached = _cache_get(key)
+        if cached is not None:
+            return cached
+        rows = supabase_select("development_targets", f"?target_type=eq.driver&target_key=eq.{urllib.parse.quote(sheet_name.strip().casefold(), safe='')}&select=dev_points,used_points,overall_skill,raw_snapshot&limit=1")
+        if isinstance(rows, list) and rows:
+            r = rows[0]
+            raw = r.get("raw_snapshot") if isinstance(r.get("raw_snapshot"), dict) else {}
+            source_rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
+            skills = []
+            for row in source_rows[4:12]:
+                if isinstance(row, list) and len(row) >= 11 and row[0]:
+                    skills.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
+            dev_point = _num(r.get("dev_points")) or 0
+            used = _num(r.get("used_points")) or 0
+            return _cache_set(key, {"dev_point": dev_point, "available_dp": dev_point-used, "used_dp": used, "overall": _num(r.get("overall_skill")), "skills": skills})
     ws = get_development_sheet(sheet_name)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     dev_point = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
@@ -1391,17 +1408,8 @@ def read_driver_development(sheet_name: str) -> dict:
     skills = []
     for row in rows[4:12]:
         if len(row) >= 11 and row[0]:
-            initial = _num(row[1])
-            final = _num(row[10])
-            skills.append({"name": row[0], "initial": initial, "final": final})
-    return {
-        "dev_point": dev_point or 0,
-        "available_dp": available,
-        "used_dp": used or 0,
-        "overall": overall,
-        "skills": skills,
-    }
-
+            skills.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
+    return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "overall": overall, "skills": skills}
 
 def sync_driver_overall_to_market(nickname: str, overall: float | None) -> bool:
     """Sync Driver Sheet L5 (Overall Skill) into Market Value column F with retries."""
@@ -1438,6 +1446,28 @@ def sync_driver_overall_to_market(nickname: str, overall: float | None) -> bool:
 
 
 def read_team_development(sheet_name: str, include_all_zwei: bool = False) -> dict:
+    if _SUPABASE_READ_MODE == "read":
+        key = f"development:team:{sheet_name.strip().casefold()}:{include_all_zwei}"
+        cached = _cache_get(key)
+        if cached is not None:
+            return cached
+        rows = supabase_select("development_targets", f"?target_type=eq.team&target_key=eq.{urllib.parse.quote(sheet_name.strip().casefold(), safe='')}&select=dev_points,used_points,raw_snapshot&limit=1")
+        if isinstance(rows, list) and rows:
+            r = rows[0]
+            raw = r.get("raw_snapshot") if isinstance(r.get("raw_snapshot"), dict) else {}
+            source_rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
+            parts = []
+            for row in source_rows[6:22]:
+                if isinstance(row, list) and len(row) >= 11 and row[0]:
+                    parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
+            excluded_zwei = set() if (include_all_zwei or sheet_name.strip().casefold() == "ardent gp") else {"race pace","qualifying pace","engine power"}
+            zwei_parts = []
+            for row in source_rows[27:43]:
+                if isinstance(row, list) and len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
+                    zwei_parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
+            dev_point = _num(r.get("dev_points")) or 0
+            used = _num(r.get("used_points")) or 0
+            return _cache_set(key, {"dev_point": dev_point, "available_dp": dev_point-used, "used_dp": used, "parts": parts, "zwei_parts": zwei_parts})
     ws = get_development_sheet(sheet_name)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     dev_point = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
@@ -1446,28 +1476,13 @@ def read_team_development(sheet_name: str, include_all_zwei: bool = False) -> di
     parts = []
     for row in rows[6:22]:
         if len(row) >= 11 and row[0]:
-            initial = _num(row[1])
-            final = _num(row[10])
-            parts.append({"name": row[0], "initial": initial, "final": final})
-
+            parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
     zwei_parts = []
-    excluded_zwei = set() if (include_all_zwei or sheet_name.strip().casefold() == "ardent gp") else {
-        "race pace", "qualifying pace", "engine power"
-    }
+    excluded_zwei = set() if (include_all_zwei or sheet_name.strip().casefold() == "ardent gp") else {"race pace","qualifying pace","engine power"}
     for row in rows[27:43]:
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
-            initial = _num(row[1])
-            final = _num(row[10])
-            zwei_parts.append({"name": row[0], "initial": initial, "final": final})
-
-    return {
-        "dev_point": dev_point or 0,
-        "available_dp": available,
-        "used_dp": used or 0,
-        "parts": parts,
-        "zwei_parts": zwei_parts,
-    }
-
+            zwei_parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
+    return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "parts": parts, "zwei_parts": zwei_parts}
 
 def get_leaderboard_data() -> dict:
     """Baca seluruh data Leaderboard, lalu urutkan numerik terbesar -> terkecil."""
@@ -1740,48 +1755,22 @@ def get_member_development_access(discord_user_id: str) -> dict | None:
 
 def get_admin_development_targets() -> dict:
     """Return all Development targets available to Admin."""
-    ws = get_members_sheet()
-    records = ws.get_all_values()
-    teams = []
-    drivers = []
-    seen_teams = set()
-    seen_drivers = set()
-
-    for row in records[1:]:
-        if len(row) < 7:
-            continue
-        member = {
-            "discord_user_id": row[0].strip(),
-            "member_id": row[1].strip(),
-            "name": row[2].strip(),
-            "role": row[3].strip(),
-            "team": row[4].strip(),
-            "category": row[5].strip(),
-            "status": row[6].strip(),
-        }
-        if not _is_active_member(member):
-            continue
-
-        category = member["category"].strip().lower()
-        role = member["role"].strip().lower()
-
-        if category == "driver" or role == "driver":
-            if member["name"] and member["name"].casefold() not in seen_drivers:
-                seen_drivers.add(member["name"].casefold())
-                drivers.append(member["name"])
-
-        if member["team"] and (
-            category in {"team", "team owner", "principal"}
-            or role in {"owner", "team owner", "principal"}
-            or (category == "driver" or role == "driver")
-        ):
-            key = member["team"].casefold()
+    members = get_all_members()
+    teams=[]; drivers=[]; seen_teams=set(); seen_drivers=set()
+    for member in members:
+        if not _is_active_member(member): continue
+        category=member.get("category","").strip().lower()
+        role=member.get("role","").strip().lower()
+        if category=="driver" or role=="driver":
+            name=member.get("name","").strip()
+            if name and name.casefold() not in seen_drivers:
+                seen_drivers.add(name.casefold()); drivers.append(name)
+        team=member.get("team","").strip()
+        if team and (category in {"team","team owner","principal"} or role in {"owner","team owner","principal"} or category=="driver" or role=="driver"):
+            key=team.casefold()
             if key not in seen_teams:
-                seen_teams.add(key)
-                teams.append(member["team"])
-
-    return {"teams": teams, "drivers": drivers}
-
+                seen_teams.add(key); teams.append(team)
+    return {"teams":teams,"drivers":drivers}
 
 def _development_rows(rows, scope: str, category: str | None = None, sheet_name: str | None = None):
     if scope == "driver":
