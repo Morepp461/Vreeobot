@@ -135,6 +135,11 @@ def is_finished(row: dict[str, Any]) -> bool:
     return str(row.get("status", "")).strip().upper() in {"", "FINISHED"}
 
 
+def is_classified(row: dict[str, Any]) -> bool:
+    """Whether a numeric result is valid for finish/podium analytics."""
+    return is_finished(row)
+
+
 def filter_race_division(
     races: list[dict[str, Any]],
     results: list[dict[str, Any]],
@@ -201,11 +206,12 @@ def team_rows(results: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
 
 def driver_stats(results: list[dict[str, Any]], name: str) -> dict[str, Any]:
     rows = driver_rows(results, name)
-    positions = [race_position(r) for r in rows]
+    classified_rows = [r for r in rows if is_classified(r)]
+    positions = [race_position(r) for r in classified_rows]
     positions = [p for p in positions if p is not None]
-    grids = [race_grid(r) for r in rows]
+    grids = [race_grid(r) for r in classified_rows]
     grids = [g for g in grids if g is not None]
-    gains = [g - p for r in rows if (g := race_grid(r)) is not None and (p := race_position(r)) is not None]
+    gains = [g - p for r in classified_rows if (g := race_grid(r)) is not None and (p := race_position(r)) is not None]
     return {
         "name": find_driver(results, name) or name,
         "starts": len(rows),
@@ -232,7 +238,8 @@ def enrich_driver_stats(stats: dict[str, Any], races: list[dict[str, Any]]) -> d
 
 def team_stats(results: list[dict[str, Any]], name: str) -> dict[str, Any]:
     rows = team_rows(results, name)
-    positions = [race_position(r) for r in rows]
+    classified_rows = [r for r in rows if is_classified(r)]
+    positions = [race_position(r) for r in classified_rows]
     positions = [p for p in positions if p is not None]
     wins = sum(p == 1 for p in positions)
     podiums = sum(p <= 3 for p in positions)
@@ -318,7 +325,7 @@ def rivalry_profile(
             if not ar or not br:
                 continue
             ap, bp = _int(ar.get("pos")), _int(br.get("pos"))
-            if ap is None or bp is None:
+            if ap is None or bp is None or not is_classified(ar) or not is_classified(br):
                 continue
             winner = a if ap < bp else b if bp < ap else "Tie"
             meetings.append({
@@ -400,7 +407,8 @@ def rivalry_profile(
 
     def race_driver_stat(name: str) -> dict[str, Any]:
         rows = driver_rows(results, name)
-        positions = [_int(r.get("pos")) for r in rows]
+        classified_rows = [r for r in rows if is_classified(r)]
+        positions = [_int(r.get("pos")) for r in classified_rows]
         positions = [p for p in positions if p is not None]
         return {
             "wins": sum(p == 1 for p in positions),
@@ -571,7 +579,7 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
         pts = race_points(row, race, scoring)
         d["points"] += pts
         pos = _int(row.get("pos"))
-        if pos is not None and pos > 0:
+        if pos is not None and pos > 0 and is_classified(row):
             d["starts"] += 1
             d["finishes"][pos] = d["finishes"].get(pos, 0) + 1
             d["wins"] += pos == 1
@@ -579,7 +587,7 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
         if team:
             t = teams[team.casefold()]
             t["points"] += pts
-            if pos is not None and pos > 0:
+            if pos is not None and pos > 0 and is_classified(row):
                 t["starts"] += 1
                 t["finishes"][pos] = t["finishes"].get(pos, 0) + 1
                 t["wins"] += pos == 1
@@ -613,13 +621,13 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 if not driver:
                     continue
                 d = ensure(driver, team)
-                pts = 0 if status in {"DNF", "DSQ", "DQ", "DISQUALIFIED"} else points_for_position(pos, scoring["sprint_points"])
+                pts = 0 if status in {"DNF", "DNS", "DSQ", "DQ", "DISQUALIFIED"} else points_for_position(pos, scoring["sprint_points"])
                 d["points"] += pts
-                if pos == 1 and status not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
+                if pos == 1 and status not in {"DNF", "DNS", "DSQ", "DQ", "DISQUALIFIED"}:
                     d["sprint_wins"] += 1
                 if team:
                     teams[team.casefold()]["points"] += pts
-                    if pos == 1 and status not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
+                    if pos == 1 and status not in {"DNF", "DNS", "DSQ", "DQ", "DISQUALIFIED"}:
                         teams[team.casefold()]["sprint_wins"] += 1
 
         # Pole is derived exactly once from P1 of Qualification.
