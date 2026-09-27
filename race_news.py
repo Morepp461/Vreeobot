@@ -1019,12 +1019,32 @@ def _embed(article: dict) -> discord.Embed:
     return embed
 
 
-async def publish_race_news(bot, guild_id, race_id):
+async def publish_race_news(
+    bot,
+    guild_id,
+    race_id,
+    fallback_race: dict | None = None,
+    fallback_rows: list[dict] | None = None,
+):
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
     if not cfg["output_channels"]:
         return {"published": 0, "queued": 0, "skipped": 0}
 
-    stories = await asyncio.to_thread(build_race_news, guild_id, race_id)
+    try:
+        stories = await asyncio.to_thread(build_race_news, guild_id, race_id)
+    except Exception as exc:
+        print(f"Race news builder error for {race_id}: {exc}")
+        stories = []
+
+    # The race ledger is already committed before news publishing starts.
+    # Keep Paddock independent: if analytics/Supabase data is temporarily
+    # unavailable, publish the confirmed result from the import payload.
+    if not stories and fallback_race and fallback_rows:
+        try:
+            stories = [("race_result", _race_article(fallback_race, fallback_rows))]
+        except Exception as exc:
+            print(f"Race news fallback builder error for {race_id}: {exc}")
+
     if not stories:
         return {"published": 0, "queued": 0, "skipped": 0}
 
