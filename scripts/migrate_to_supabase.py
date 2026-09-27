@@ -96,17 +96,17 @@ class SupabaseREST:
         for start in range(0, len(data), 250):
             chunk = data[start:start + 250]
             payload = json.dumps(chunk, ensure_ascii=False).encode("utf-8")
-        req = Request(
-            f"{self.base}/{table}?on_conflict={conflict}",
-            data=payload,
-            method="POST",
-            headers={
-                "apikey": self.key,
-                "Authorization": f"Bearer {self.key}",
-                "Content-Type": "application/json",
-                "Prefer": "resolution=merge-duplicates,return=minimal",
-            },
-        )
+            req = Request(
+                f"{self.base}/{table}?on_conflict={conflict}",
+                data=payload,
+                method="POST",
+                headers={
+                    "apikey": self.key,
+                    "Authorization": f"Bearer {self.key}",
+                    "Content-Type": "application/json",
+                    "Prefer": "resolution=merge-duplicates,return=minimal",
+                },
+            )
             try:
                 with urlopen(req, timeout=60) as response:
                     response.read()
