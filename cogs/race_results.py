@@ -780,11 +780,6 @@ def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
 
 
 class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
-    position = discord.ui.TextInput(label="Posisi", placeholder="Contoh: 1, DNF, atau kosong untuk DNS", required=False, max_length=4)
-    driver_number = discord.ui.TextInput(label="Driver Number", placeholder="Contoh: 44", required=True, max_length=4)
-    grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
-    time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
-    gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
     position = discord.ui.TextInput(label="Posisi / Status", placeholder="Contoh: 1, DNF, DNS, DSQ, atau kosong", required=False, max_length=4)
     driver_number = discord.ui.TextInput(label="Driver Number", placeholder="Contoh: 44", required=True, max_length=4)
     grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
