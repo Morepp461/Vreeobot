@@ -680,11 +680,11 @@ def market_value_scores(
     races: list[dict[str, Any]],
     season: int | str,
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Return Market Value Performance and integer Achievement scores.
+    """Return Market Value Performance and decayed Achievement scores.
 
     Performance remains the driver's current Championship total. Achievement
-    uses the approved integer +5/+3/+1 podium and +1 DOTD scoring with no
-    fractional decay in the stored score.
+    starts from +5/+3/+1 podium and +1 DOTD scoring, then applies the
+    round-based decay schedule below.
     """
     standings = championship_standings(results, races, season)
     performance = {
