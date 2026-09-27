@@ -59,9 +59,13 @@ def get_scoring(season: int | str) -> dict[str, Any]:
             except ValueError:
                 fastest = 0
             try:
-                pole = int(float(row[4])) if len(row) > 4 and row[4] != "" else 0
+                pole = int(float(row[4])) if len(row) > 4 and row[4] != "" else DEFAULT_POLE_BONUS
             except ValueError:
-                pole = 0
+                pole = DEFAULT_POLE_BONUS
+            # Legacy SeasonScoring rows stored pole as 0. Pole is a fixed
+            # league rule: P1 in Qualification earns 2 Championship points.
+            if pole == 0:
+                pole = DEFAULT_POLE_BONUS
             return {
                 "season": int(season_key),
                 "gp_points": gp,
