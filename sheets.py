@@ -582,7 +582,7 @@ def _ensure_market_value_protection_formula(ws, row_no: int) -> None:
     if not formula or not str(formula).startswith("="):
         return
     formula = str(formula)
-    marker = f"M{row_no}*0.9"
+    marker = f"M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})"
     if marker in formula:
         return
     base_formula = formula[1:]
