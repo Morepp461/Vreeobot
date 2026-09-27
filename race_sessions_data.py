@@ -1,5 +1,6 @@
 from __future__ import annotations
 import uuid
+import threading
 from datetime import datetime
 import time
 from typing import Any
@@ -11,6 +12,8 @@ SESSION_META_SHEET="RaceSessionMeta"
 SESSION_RESULTS_SHEET="RaceSessionResults"
 SESSION_META_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Fastest Lap Driver","Fastest Lap Time","Pole Driver","Pole Time","Source Filename","Import Hash","Imported At","Season"]
 SESSION_RESULTS_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Pos","Driver Number","Driver","Team","Grid","Time","Gap","Status","Tyres","Season"]
+
+_SESSION_WRITE_LOCK = threading.Lock()
 
 # Analytics commands can request the same session data many times (dashboard,
 # records, period, championship). Cache the read-only snapshots and invalidate
@@ -95,13 +98,6 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
         raise ValueError(
             f"Session hanya boleh disimpan untuk Calendar Current (Round {current_round}), bukan Round {round_no}."
         )
-    if find_session_by_hash(import_hash):
-        raise ValueError("Session ini sudah pernah diimport.")
-    existing_event = find_session_by_event(guild_id, season, round_no, session_type, division)
-    if existing_event:
-        raise ValueError(
-            f"{session_type.title()} {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['session_id']}."
-        )
 
     if session_type == "QUALIFICATION":
         pole_row = next(
@@ -115,30 +111,45 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
             pole_driver = ""
             pole_time = ""
 
-    sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
-    now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
-    meta_ws=_sheet(SESSION_META_SHEET,SESSION_META_HEADER)
-    result_ws=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER)
-    meta_ws.append_row([
-        sid,guild_id,round_no,circuit,session_type,division,
-        fastest_lap_driver,fastest_lap_time,pole_driver,pole_time,
-        source_filename,import_hash,now,str(season)
-    ])
-    rows=[[
-        sid,guild_id,round_no,circuit,session_type,division,
-        r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),
-        r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),"",str(season)
-    ] for r in results]
-    try:
+    with _SESSION_WRITE_LOCK:
+        if find_session_by_hash(import_hash):
+            raise ValueError("Session ini sudah pernah diimport.")
+        existing_event = find_session_by_event(guild_id, season, round_no, session_type, division)
+        if existing_event:
+            raise ValueError(
+                f"{session_type.title()} {division} Round {round_no} Season {season} sudah tersimpan as {existing_event['session_id']}."
+            )
+
+        sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+        now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+        meta_ws=_sheet(SESSION_META_SHEET,SESSION_META_HEADER)
+        result_ws=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER)
+        meta_records=meta_ws.get_all_values()
+        result_records=result_ws.get_all_values()
+        meta_row=len(meta_records)+1
+        result_row=len(result_records)+1
+        rows=[[
+            sid,guild_id,round_no,circuit,session_type,division,
+            r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),
+            r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),"",str(season)
+        ] for r in results]
+        data=[{
+            "range": f"'{SESSION_META_SHEET}'!A{meta_row}:N{meta_row}",
+            "values": [[
+                sid,guild_id,round_no,circuit,session_type,division,
+                fastest_lap_driver,fastest_lap_time,pole_driver,pole_time,
+                source_filename,import_hash,now,str(season)
+            ]],
+        }]
         if rows:
-            result_ws.append_rows(rows)
-    except Exception:
-        records=meta_ws.get_all_values()
-        for idx in range(len(records),1,-1):
-            if records[idx-1] and records[idx-1][0]==sid:
-                meta_ws.delete_rows(idx)
-                break
-        raise
+            data.append({
+                "range": f"'{SESSION_RESULTS_SHEET}'!A{result_row}:P{result_row + len(rows) - 1}",
+                "values": rows,
+            })
+        sheets.get_client().open_by_key(SPREADSHEET_ID).values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
     _invalidate_session_cache(guild_id,sid)
     try:
         from race_analytics_data import invalidate_analytics_cache
