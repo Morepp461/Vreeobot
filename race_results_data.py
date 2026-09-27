@@ -5,6 +5,7 @@ import uuid
 import threading
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 import gspread
 
@@ -361,6 +362,13 @@ def get_race(race_id: str) -> dict[str, Any] | None:
 
 
 def get_race_results(race_id: str) -> list[dict[str, str]]:
+    if sheets.supabase_read_enabled():
+        rows = sheets.supabase_select("race_results", f"?race_id=eq.{quote(str(race_id), safe='')}&select=race_id,guild_id,round,circuit,pos,driver_number,driver_name,team_name,grid,time,gap,status,division,season_id&order=pos.asc")
+        if isinstance(rows, list):
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number") or []
+            season_map = {str(x.get("id")): x.get("season_number") for x in seasons}
+            season = str(season_map.get(str(rows[0].get("season_id"))) or "") if rows else ""
+            return [{"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "pos": str(r.get("pos") or ""), "driver_number": str(r.get("driver_number") or ""), "driver": str(r.get("driver_name") or ""), "team": str(r.get("team_name") or ""), "grid": str(r.get("grid") or ""), "time": str(r.get("time") or ""), "gap": str(r.get("gap") or ""), "status": str(r.get("status") or ""), "division": str(r.get("division") or ""), "season": season} for r in rows]
     ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
     result = []
     for row in ws.get_all_values()[1:]:
