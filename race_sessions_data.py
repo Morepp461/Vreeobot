@@ -1,6 +1,7 @@
 from __future__ import annotations
 import uuid
 from datetime import datetime
+import time
 from typing import Any
 import gspread
 import sheets
@@ -15,8 +16,12 @@ SESSION_RESULTS_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type"
 # records, period, championship). Cache the read-only snapshots and invalidate
 # them whenever a session is written/deleted.
 _SESSION_META_CACHE: dict[str, list[dict[str, Any]]] = {}
+_SESSION_META_CACHE_TS: dict[str, float] = {}
 _SESSION_RESULTS_CACHE: dict[str, list[dict[str, Any]]] = {}
+_SESSION_RESULTS_CACHE_TS: dict[str, float] = {}
 _SESSION_RESULTS_SNAPSHOT: dict[str, list[dict[str, Any]]] | None = None
+_SESSION_RESULTS_SNAPSHOT_TS = 0.0
+_SESSION_CACHE_TTL = 120.0
 
 def _sheet(name, header):
     sh=sheets.get_client().open_by_key(SPREADSHEET_ID)
@@ -28,13 +33,18 @@ def _sheet(name, header):
     return ws
 
 def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
-    _SESSION_META_CACHE.pop(str(guild_id), None)
+    guild_key = str(guild_id)
+    _SESSION_META_CACHE.pop(guild_key, None)
+    _SESSION_META_CACHE_TS.pop(guild_key, None)
     if session_id:
         _SESSION_RESULTS_CACHE.pop(str(session_id), None)
+        _SESSION_RESULTS_CACHE_TS.pop(str(session_id), None)
     else:
         _SESSION_RESULTS_CACHE.clear()
-    global _SESSION_RESULTS_SNAPSHOT
+        _SESSION_RESULTS_CACHE_TS.clear()
+    global _SESSION_RESULTS_SNAPSHOT, _SESSION_RESULTS_SNAPSHOT_TS
     _SESSION_RESULTS_SNAPSHOT = None
+    _SESSION_RESULTS_SNAPSHOT_TS = 0.0
 
 def find_session_by_hash(import_hash):
     for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
@@ -139,7 +149,8 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
 
 def get_sessions(guild_id,session_type=None):
     guild_key = str(guild_id)
-    if guild_key not in _SESSION_META_CACHE:
+    now = time.monotonic()
+    if guild_key not in _SESSION_META_CACHE or now - _SESSION_META_CACHE_TS.get(guild_key, 0.0) >= _SESSION_CACHE_TTL:
         out=[]
         for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
             if len(row)<6 or row[1]!=guild_key: continue
@@ -148,6 +159,7 @@ def get_sessions(guild_id,session_type=None):
             else:
                 out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":"","fastest_lap_time":"","pole_driver":"","pole_time":"","source_filename":row[6] if len(row)>6 else "","import_hash":row[7] if len(row)>7 else "","imported_at":row[8] if len(row)>8 else "","season":row[13] if len(row)>13 else ""})
         _SESSION_META_CACHE[guild_key] = out
+        _SESSION_META_CACHE_TS[guild_key] = now
     out = _SESSION_META_CACHE[guild_key]
     if session_type:
         return [item for item in out if item.get("session_type") == session_type]
@@ -155,12 +167,13 @@ def get_sessions(guild_id,session_type=None):
 
 def get_session_results(session_id):
     session_key = str(session_id)
+    now = time.monotonic()
     cached = _SESSION_RESULTS_CACHE.get(session_key)
-    if cached is not None:
+    if cached is not None and now - _SESSION_RESULTS_CACHE_TS.get(session_key, 0.0) < _SESSION_CACHE_TTL:
         return list(cached)
 
-    global _SESSION_RESULTS_SNAPSHOT
-    if _SESSION_RESULTS_SNAPSHOT is None:
+    global _SESSION_RESULTS_SNAPSHOT, _SESSION_RESULTS_SNAPSHOT_TS
+    if _SESSION_RESULTS_SNAPSHOT is None or now - _SESSION_RESULTS_SNAPSHOT_TS >= _SESSION_CACHE_TTL:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for row in _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).get_all_values()[1:]:
             if not row:
@@ -173,9 +186,11 @@ def get_session_results(session_id):
             }
             grouped.setdefault(str(row[0]), []).append(item)
         _SESSION_RESULTS_SNAPSHOT = grouped
+        _SESSION_RESULTS_SNAPSHOT_TS = now
 
     out = _SESSION_RESULTS_SNAPSHOT.get(session_key, [])
     _SESSION_RESULTS_CACHE[session_key] = out
+    _SESSION_RESULTS_CACHE_TS[session_key] = now
     return list(out)
 
 def delete_session(session_id,guild_id):
