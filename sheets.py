@@ -492,6 +492,22 @@ def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
     cached = _cache_get(key)
     if cached is not None:
         return cached
+
+    if _SUPABASE_READ_MODE == "read":
+        sb = supabase_select("autoreact_configs")
+        if isinstance(sb, list) and sb:
+            sb_result: dict[str, dict[str, list[str]]] = {}
+            for row in sb:
+                emojis = row.get("emojis") or []
+                if isinstance(emojis, str):
+                    try:
+                        emojis = json.loads(emojis)
+                    except Exception:
+                        emojis = [item for item in emojis.split("|") if item]
+                sb_result.setdefault(str(row.get("guild_id", "")), {})[str(row.get("channel_id", ""))] = list(emojis)
+            return _cache_set(key, sb_result)
+        print("Supabase autoreact_configs missing/unavailable; falling back to Sheets.")
+
     ws = get_autoreact_sheet()
     records = ws.get_all_values()
     result: dict[str, dict[str, list[str]]] = {}
@@ -501,22 +517,31 @@ def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
         guild_id, channel_id, emojis_str = row[0], row[1], row[2]
         result.setdefault(guild_id, {})[channel_id] = emojis_str.split("|")
 
-    if _SUPABASE_READ_MODE in {"shadow", "read"}:
+    if _SUPABASE_READ_MODE == "shadow":
         sb = supabase_select("autoreact_configs")
-        sb_result: dict[str, dict[str, list[str]]] = {}
-        if isinstance(sb, list):
-            for row in sb:
-                emojis = row.get("emojis") or []
-                if isinstance(emojis, str):
-                    try:
-                        emojis = json.loads(emojis)
-                    except Exception:
-                        emojis = [item for item in emojis.split("|") if item]
-                sb_result.setdefault(str(row.get("guild_id", "")), {})[str(row.get("channel_id", ""))] = list(emojis)
+       def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
+    _cache_invalidate("autoreact_config_all")
+    ws = get_autoreact_sheet()
+    records = ws.get_all_values()
+    emojis_str = "|".join(emojis)
+    for idx, row in enumerate(records[1:], start=2):
+        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
+            ws.update_cell(idx, 3, emojis_str)
+            supabase_upsert(
+                "autoreact_configs",
+                [{"guild_id": guild_id, "channel_id": channel_id, "emojis": emojis}],
+                "guild_id,channel_id",
+            )
+            return
+    ws.append_row([guild_id, channel_id, emojis_str])
+    supabase_upsert(
+        "autoreact_configs",
+        [{"guild_id": guild_id, "channel_id": channel_id, "emojis": emojis}],
+        "guild_id,channel_id",
+    )
+et("channel_id", ""))] = list(emojis)
         if sb_result != result:
             print("Supabase shadow mismatch autoreact_configs")
-        if _SUPABASE_READ_MODE == "read" and sb_result:
-            return _cache_set(key, sb_result)
     return _cache_set(key, result)
 
 
@@ -539,6 +564,10 @@ def remove_autoreact_channel(guild_id: str, channel_id: str):
     for idx, row in enumerate(records[1:], start=2):
         if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
             ws.delete_rows(idx)
+            supabase_delete(
+                "autoreact_configs",
+                f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&channel_id=eq.{urllib.parse.quote(str(channel_id), safe='')}",
+            )
             return
 
 
