@@ -229,7 +229,7 @@ def save_race(
                 "division": division,
                 "driver_key": driver_name.casefold(),
             })
-        sheets.supabase_upsert("race_results", supabase_results, "race_id,driver_key")
+        sheets.supabase_replace("race_results", "race_id", race_id, supabase_results)
 
         existing_divisions = {
             str(row[12]).strip().casefold()
