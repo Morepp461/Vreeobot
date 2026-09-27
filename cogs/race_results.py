@@ -77,8 +77,6 @@ def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
             add(f"Baris {n}: team tidak terbaca", "team", n)
         if str(row.get("status", "FINISHED")).upper() == "FINISHED" and not str(row.get("time", "")).strip():
             add(f"Baris {n}: waktu finish tidak terbaca", "time", n)
-        if view.session_type in {"RACE", "SPRINT"} and not str(row.get("tyres", "")).strip():
-            add(f"Baris {n}: tyre tidak terbaca", "tyres", n)
 
     drivers = [str(r.get("driver", "")).strip().casefold() for r in parsed.results if str(r.get("driver", "")).strip()]
     if len(set(drivers)) != len(drivers):
@@ -124,7 +122,7 @@ def _preview_embed(parsed: ParsedRace, round_no: str, division: str = "", view: 
         value = (
             f"{row['team'] or '?'} • G{row['grid'] or '?'}"
             f" • {row['time'] or '?'}"
-            f" • {row['gap'] or '-'}\nTyres: {row['tyres'] or '?'}"
+            f" • {row['gap'] or '-'}"
         )
         embed.add_field(name=label[:256], value=value[:1024], inline=False)
 
@@ -158,7 +156,7 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
     )
     field = discord.ui.TextInput(
         label="Field",
-        placeholder="driver, team, grid, time, gap, tyres, pos, driver_number, status, fastest_lap_driver, dll",
+        placeholder="driver, team, grid, time, gap, pos, driver_number, status, fastest_lap_driver, dll",
         required=True,
         max_length=32,
     )
@@ -188,13 +186,9 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             "grid": "grid",
             "time": "time",
             "gap": "gap",
-            "tyre": "tyres",
-            "tyres": "tyres",
-            "tire": "tyres",
             "driver_number": "driver_number",
             "number": "driver_number",
             "status": "status",
-            "tires": "tyres",
             "pos": "pos",
             "position": "pos",
             "fastest": "fastest_lap_driver",
@@ -214,14 +208,14 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
         }
         field = aliases.get(field, field)
         allowed = {
-            "driver", "driver_number", "team", "grid", "time", "gap", "tyres", "status", "pos",
+            "driver", "driver_number", "team", "grid", "time", "gap", "status", "pos",
             "fastest_lap_driver", "fastest_lap_time",
             "pole_driver", "pole_time", "driver_of_the_day",
             "circuit", "round", "division",
         }
         if field not in allowed:
             await interaction.response.send_message(
-                "❌ Field tidak dikenal. Gunakan driver, team, grid, time, gap, tyres, pos, "
+                "❌ Field tidak dikenal. Gunakan driver, team, grid, time, gap, pos, 
                 "fastest_lap_driver, fastest_lap_time, pole_driver, pole_time, "
                 "driver_of_the_day, circuit, round, atau division.",
                 ephemeral=True,
