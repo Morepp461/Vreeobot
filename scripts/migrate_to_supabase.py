@@ -129,6 +129,32 @@ class SupabaseREST:
         except (HTTPError, URLError, ValueError) as exc:
             raise RuntimeError(f"Supabase {table} count failed: {exc}") from exc
 
+    def rows(self, table):
+        req = Request(self.base + '/' + table + '?select=*', method='GET', headers={'apikey': self.key, 'Authorization': 'Bearer ' + self.key})
+        try:
+            with urlopen(req, timeout=60) as response:
+                return json.loads(response.read().decode('utf-8'))
+        except (HTTPError, URLError, ValueError) as exc:
+            raise RuntimeError(f'Supabase {table} read failed: {exc}') from exc
+
+    def insert(self, table, data):
+        if not data:
+            return 0
+        total = 0
+        for start in range(0, len(data), 250):
+            chunk = data[start:start + 250]
+            req = Request(self.base + '/' + table, data=json.dumps(chunk, ensure_ascii=False).encode('utf-8'), method='POST', headers={'apikey': self.key, 'Authorization': 'Bearer ' + self.key, 'Content-Type': 'application/json', 'Prefer': 'return=minimal'})
+            try:
+                with urlopen(req, timeout=60) as response:
+                    response.read()
+            except HTTPError as exc:
+                body = exc.read().decode('utf-8', errors='replace')
+                raise RuntimeError(f'Supabase {table} HTTP {exc.code}: {body[:1000]}') from exc
+            except URLError as exc:
+                raise RuntimeError(f'Supabase {table} network error: {exc}') from exc
+            total += len(chunk)
+        return total
+
     def upsert(self, table, data, conflict):
         if not data:
             return 0
@@ -323,7 +349,7 @@ def build_extended_payload(snapshot,payload):
     for d in main_rows("SeasonScoring",SCORING_HEADER):
         _,sid=_season_id(seasons,pick(d,"Season"),current)
         payload["season_scoring"].append({"season_id":sid,"grand_prix_points":parse_jsonish(pick(d,"Grand Prix Points"),[]),
-            "sprint_points":parse_jsonish(pick(d,"Sprint Points"),[]),"fastest_lap_bonus":int_or_none(pick(d,"Fastest Lap Bonus")) or 0,"pole_bonus":int_or_none(pick(d,"Pole Bonus")) or 0})
+            "sprint_points":parse_jsonish(pick(d,"Sprint Points"),[]),"fastest_lap_bonus":int_or_none(pick(d,"Fastest Lap Bonus")) if pick(d,"Fastest Lap Bonus") not in (None,"") else 0,"pole_bonus":int_or_none(pick(d,"Pole Bonus")) if pick(d,"Pole Bonus") not in (None,"") else 2})
 
     payload["development_configs"]=[]
     for r in snapshot["development_config"]:
@@ -718,21 +744,38 @@ def write_core(sb, payload):
         ("hall_of_fame", "id"),
         ("source_snapshots", "workbook_key,sheet_name,row_number"),
     ]
-    append_only = [
-        "race_news_logs", "race_news_queue", "absences", "ticket_logs",
-        "development_history", "development_audit_log", "season_archive", "hall_of_fame",
-    ]
-    existing = [table for table in append_only if sb.count(table) > 0]
-    if existing:
-        raise RuntimeError(
-            "Migration dihentikan: target append-only sudah berisi data: " + ", ".join(existing)
-        )
+    append_only = {
+        'race_news_logs', 'race_news_queue', 'absences', 'ticket_logs',
+        'development_history', 'development_audit_log', 'season_archive', 'hall_of_fame',
+    }
 
     total = 0
     for table, conflict in order:
+        if table in append_only:
+            continue
         n = sb.upsert(table, payload[table], conflict)
-        print(f"[APPLY] {table}: {n}")
+        print(f'[APPLY] {table}: {n}')
         total += n
+
+    for table in append_only:
+        source_rows = payload[table]
+        if not source_rows:
+            print(f'[RECONCILE] {table}: 0 source rows')
+            continue
+        if table == 'ticket_logs':
+            n = sb.upsert(table, source_rows, 'guild_id,thread_id')
+            print(f'[RECONCILE] {table}: {n}')
+            total += n
+            continue
+        existing_rows = sb.rows(table)
+        def canon(row):
+            return json.dumps({k: v for k, v in row.items() if k != 'id'}, ensure_ascii=False, sort_keys=True, default=str)
+        existing_keys = {canon(row) for row in existing_rows}
+        missing = [row for row in source_rows if canon(row) not in existing_keys]
+        n = sb.insert(table, missing)
+        print(f'[RECONCILE] {table}: {n} new / {len(source_rows)} source')
+        total += n
+
     return total
 
 
