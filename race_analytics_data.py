@@ -87,10 +87,10 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
             f"?guild_id=eq.{gid}&select=race_id,guild_id,round,circuit,fastest_lap_driver_id,fastest_lap_time,pole_driver_id,pole_time,driver_of_the_day_id,source_filename,import_hash,imported_at,division,season_id&order=round.asc"
         )
         if isinstance(rows_sb, list):
-            drivers = sheets.supabase_select("drivers", "?select=id,display_name,driver_name,driver_key")
+            drivers = sheets.supabase_select("drivers", "?select=id,current_name,driver_key")
             names = {}
             for d in drivers if isinstance(drivers, list) else []:
-                name = d.get("display_name") or d.get("driver_name") or d.get("driver_key") or ""
+                name = d.get("current_name") or d.get("driver_key") or ""
                 if d.get("id"):
                     names[str(d["id"])] = name
             seasons = sheets.supabase_select("seasons", "?select=id,season_number")
