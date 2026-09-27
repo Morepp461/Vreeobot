@@ -189,6 +189,48 @@ def save_race(
             "data": data,
         })
 
+        # Shadow-write the already validated event into Supabase. Sheets remains authoritative.
+        supabase_race = {
+            "race_id": race_id,
+            "guild_id": guild_id,
+            "round": int(float(round_no)),
+            "circuit": circuit,
+            "division": division,
+            "fastest_lap_driver_id": sheets.supabase_stable_uuid("driver", fastest_lap_driver) if fastest_lap_driver else None,
+            "fastest_lap_time": fastest_lap_time,
+            "pole_driver_id": sheets.supabase_stable_uuid("driver", pole_driver) if pole_driver else None,
+            "pole_time": pole_time,
+            "driver_of_the_day_id": sheets.supabase_stable_uuid("driver", driver_of_the_day) if driver_of_the_day else None,
+            "source_filename": source_filename,
+            "import_hash": import_hash,
+            "imported_at": now,
+        }
+        sheets.supabase_upsert("races", [supabase_race], "race_id")
+        supabase_results = []
+        for result in results:
+            driver_name = str(result.get("driver", "")).strip()
+            team_name = str(result.get("team", "")).strip()
+            supabase_results.append({
+                "race_id": race_id,
+                "guild_id": guild_id,
+                "round": int(float(round_no)),
+                "circuit": circuit,
+                "pos": int(result["pos"]) if str(result.get("pos", "")).strip().isdigit() else None,
+                "driver_number": str(result.get("driver_number", "")),
+                "driver_id": sheets.supabase_stable_uuid("driver", driver_name) if driver_name else None,
+                "driver_name": driver_name,
+                "team_id": sheets.supabase_stable_uuid("team", team_name) if team_name else None,
+                "team_name": team_name,
+                "grid": int(result["grid"]) if str(result.get("grid", "")).strip().isdigit() else None,
+                "time": str(result.get("time", "")),
+                "gap": str(result.get("gap", "")),
+                "status": str(result.get("status", "")),
+                "tyres": "",
+                "division": division,
+                "driver_key": driver_name.casefold(),
+            })
+        sheets.supabase_replace("race_results", "race_id", race_id, supabase_results)
+
         existing_divisions = {
             str(row[12]).strip().casefold()
             for row in meta_records[1:]
@@ -280,6 +322,10 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
         invalidate_analytics_cache(guild_id)
     except Exception:
         pass
+
+    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
+    sheets.supabase_delete("race_results", f"?race_id=eq.{race_id}")
+    sheets.supabase_delete("races", f"?race_id=eq.{race_id}")
 
     return {
         "race_id": race_id,

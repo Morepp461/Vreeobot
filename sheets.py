@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
+import urllib.parse
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 import re
 import threading
 import time
@@ -82,6 +87,105 @@ TICKET_LOG_HEADER = [
     "Opened By ID", "Opened By", "Opened At",
     "Closed By ID", "Closed By", "Closed At",
 ]
+
+_SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+_SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+_SUPABASE_BASE = f"{_SUPABASE_URL}/rest/v1" if _SUPABASE_URL and _SUPABASE_KEY else ""
+_SUPABASE_READ_MODE = os.getenv("SUPABASE_READ_MODE", "off").strip().lower()
+
+
+def _supabase_request(method: str, table: str, payload=None, query: str = "", prefer: str | None = None):
+    if not _SUPABASE_BASE:
+        return None
+    body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "apikey": _SUPABASE_KEY,
+        "Authorization": f"Bearer {_SUPABASE_KEY}",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if prefer:
+        headers["Prefer"] = prefer
+    req = Request(f"{_SUPABASE_BASE}/{table}{query}", data=body, method=method, headers=headers)
+    try:
+        with urlopen(req, timeout=30) as response:
+            raw = response.read()
+            return json.loads(raw.decode("utf-8")) if raw else True
+    except (HTTPError, URLError, ValueError) as exc:
+        print(f"Supabase shadow sync failed for {table}: {exc}")
+        return None
+
+
+def supabase_upsert(table: str, rows: list[dict], conflict: str) -> bool:
+    """Best-effort runtime shadow write. Google Sheets remains authoritative until cutover."""
+    if not _SUPABASE_BASE or not rows:
+        return False
+    for start in range(0, len(rows), 250):
+        chunk = rows[start:start + 250]
+        result = _supabase_request(
+            "POST", table, chunk,
+            query=f"?on_conflict={conflict}",
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+        if result is None and _SUPABASE_BASE:
+            return False
+    return True
+
+
+def supabase_delete(table: str, query: str) -> bool:
+    """Best-effort shadow delete. Caller keeps Google Sheets authoritative."""
+    if not _SUPABASE_BASE:
+        return False
+    return _supabase_request("DELETE", table, query=query, prefer="return=minimal") is not None
+
+def supabase_select(table: str, query: str = ""):
+    if not _SUPABASE_BASE:
+        return None
+    return _supabase_request("GET", table, query=query)
+
+
+def supabase_shadow_read_enabled() -> bool:
+    return _SUPABASE_READ_MODE == "shadow"
+
+
+def supabase_read_enabled() -> bool:
+    return _SUPABASE_READ_MODE == "read"
+
+
+def supabase_replace(table: str, parent_column: str, parent_value: str, rows: list[dict]) -> bool:
+    """Replace one event's child rows in the shadow database."""
+    if not _SUPABASE_BASE:
+        return False
+    if not supabase_delete(table, f"?{parent_column}=eq.{urllib.parse.quote(str(parent_value), safe='')}"):
+        return False
+    if not rows:
+        return True
+    for start in range(0, len(rows), 250):
+        chunk = rows[start:start + 250]
+        result = _supabase_request(
+            "POST", table, chunk,
+            prefer="return=minimal",
+        )
+        if result is None:
+            return False
+    return True
+
+
+def supabase_stable_uuid(kind: str, key: str) -> str | None:
+    """Resolve the real migrated UUID by its stable business key; never invent FK IDs."""
+    value = str(key or "").strip()
+    if not value or not _SUPABASE_BASE:
+        return None
+    table, column = (("drivers", "driver_key") if kind == "driver" else ("teams", "team_key"))
+    lookup = _supabase_request(
+        "GET",
+        table,
+        query=f"?{column}=eq.{urllib.parse.quote(value.casefold(), safe='')}&select=id&limit=1",
+    )
+    if isinstance(lookup, list) and lookup and lookup[0].get("id"):
+        return str(lookup[0]["id"])
+    return None
+
 
 _client = None
 _development_write_lock = threading.Lock()
@@ -237,11 +341,13 @@ def get_guild_config(guild_id: str) -> dict | None:
     cached = _cache_get(key)
     if cached is not None:
         return cached
+
     ws = get_config_sheet()
     records = ws.get_all_values()
+    sheet_cfg = None
     for idx, row in enumerate(records[1:], start=2):
         if row and row[0] == guild_id:
-            return _cache_set(key, {
+            sheet_cfg = {
                 "row": idx,
                 "guild_id": row[0],
                 "channel_id": row[1] if len(row) > 1 else "",
@@ -254,8 +360,41 @@ def get_guild_config(guild_id: str) -> dict | None:
                 "highlight_channel_id": row[8] if len(row) > 8 else "",
                 "onboarding_enabled": row[9] if len(row) > 9 else "FALSE",
                 "onboarding_message": row[10] if len(row) > 10 and row[10] else DEFAULT_ONBOARDING_MESSAGE,
-            })
-    return _cache_set(key, None)
+            }
+            break
+
+    if _SUPABASE_READ_MODE in {"shadow", "read"}:
+        sb = supabase_select(
+            "guild_configs",
+            f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&limit=1",
+        )
+        sb_cfg = sb[0] if isinstance(sb, list) and sb else None
+        if sb_cfg:
+            normalized = {
+                "guild_id": sb_cfg.get("guild_id", ""),
+                "channel_id": sb_cfg.get("absen_channel_id") or "",
+                "role_id": sb_cfg.get("target_role_id") or "",
+                "reminder_hour": "" if sb_cfg.get("reminder_hour") is None else str(sb_cfg["reminder_hour"]),
+                "reminder_minute": "" if sb_cfg.get("reminder_minute") is None else str(sb_cfg["reminder_minute"]),
+                "reminder_enabled": "TRUE" if sb_cfg.get("reminder_enabled") else "FALSE",
+                "absen_message": sb_cfg.get("absen_message") or DEFAULT_MESSAGE,
+                "current_round": "" if sb_cfg.get("current_round") is None else str(sb_cfg["current_round"]),
+                "highlight_channel_id": sb_cfg.get("highlight_channel_id") or "",
+                "onboarding_enabled": "TRUE" if sb_cfg.get("onboarding_enabled") else "FALSE",
+                "onboarding_message": sb_cfg.get("onboarding_message") or DEFAULT_ONBOARDING_MESSAGE,
+            }
+            compare_keys = [k for k in normalized if k != "guild_id"]
+            mismatch = [k for k in compare_keys if str((sheet_cfg or {}).get(k, "")) != str(normalized[k])]
+            if mismatch:
+                print(f"Supabase shadow mismatch guild_config {guild_id}: {mismatch}")
+            if _SUPABASE_READ_MODE == "read":
+                return _cache_set(key, {
+                    **normalized,
+                    "row": (sheet_cfg or {}).get("row", 0),
+                })
+        elif _SUPABASE_READ_MODE == "read":
+            print(f"Supabase guild_config missing for {guild_id}; falling back to Sheets.")
+    return _cache_set(key, sheet_cfg)
 
 
 def upsert_guild_config(guild_id: str, **fields):
@@ -290,7 +429,7 @@ def get_autoreact_sheet():
 
 
 def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
-    """Return all auto-react config with a short shared read cache."""
+    """Return auto-react config with optional Supabase shadow/read validation."""
     key = "autoreact_config_all"
     cached = _cache_get(key)
     if cached is not None:
@@ -303,6 +442,23 @@ def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
             continue
         guild_id, channel_id, emojis_str = row[0], row[1], row[2]
         result.setdefault(guild_id, {})[channel_id] = emojis_str.split("|")
+
+    if _SUPABASE_READ_MODE in {"shadow", "read"}:
+        sb = supabase_select("autoreact_configs")
+        sb_result: dict[str, dict[str, list[str]]] = {}
+        if isinstance(sb, list):
+            for row in sb:
+                emojis = row.get("emojis") or []
+                if isinstance(emojis, str):
+                    try:
+                        emojis = json.loads(emojis)
+                    except Exception:
+                        emojis = [item for item in emojis.split("|") if item]
+                sb_result.setdefault(str(row.get("guild_id", "")), {})[str(row.get("channel_id", ""))] = list(emojis)
+        if sb_result != result:
+            print("Supabase shadow mismatch autoreact_configs")
+        if _SUPABASE_READ_MODE == "read" and sb_result:
+            return _cache_set(key, sb_result)
     return _cache_set(key, result)
 
 
