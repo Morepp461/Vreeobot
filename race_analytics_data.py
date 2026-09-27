@@ -68,6 +68,7 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
             "import_hash": row[10] if len(row) > 10 else "",
             "imported_at": row[11] if len(row) > 11 else "",
             "division": row[12] if len(row) > 12 else "",
+            "season": row[13] if len(row) > 13 else "",
         })
     rows.sort(key=lambda r: (_int(r["round"]) if _int(r["round"]) is not None else 9999, str(r["round"])))
     return rows
@@ -92,8 +93,8 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
             "time": row[9] if len(row) > 9 else "",
             "gap": row[10] if len(row) > 10 else "",
             "status": row[11] if len(row) > 11 else "",
-            "tyres": row[12] if len(row) > 12 else "",
-            "division": row[13] if len(row) > 13 else "",
+            "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
+            "season": row[14] if len(row) > 14 else "",
         })
     return rows
 
