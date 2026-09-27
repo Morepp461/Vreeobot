@@ -1119,6 +1119,23 @@ def get_members_sheet():
 
 
 def get_member_by_discord_id(discord_user_id: str) -> dict | None:
+    target_id = re.sub(r"\D", "", str(discord_user_id))
+    if _SUPABASE_READ_MODE == "read" and target_id:
+        sb = supabase_select(
+            "members",
+            f"?discord_user_id=eq.{urllib.parse.quote(target_id, safe='')}&limit=1",
+        )
+        if isinstance(sb, list) and sb:
+            row = sb[0]
+            return {
+                "discord_user_id": target_id,
+                "member_id": str(row.get("member_id") or ""),
+                "name": str(row.get("name") or "").strip(),
+                "role": str(row.get("role") or "").strip(),
+                "team": str(row.get("team_name") or "").strip(),
+                "category": str(row.get("category") or "").strip(),
+                "status": str(row.get("status") or "").strip(),
+            }
     ws = get_members_sheet()
     records = ws.get_all_values()
     target_id = re.sub(r"\D", "", str(discord_user_id))
