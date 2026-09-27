@@ -44,7 +44,6 @@ RACE_RESULTS_HEADER = [
     "Time",
     "Gap",
     "Status",
-    "Tyres",
     "Division",
     "Season",
 ]
