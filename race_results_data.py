@@ -253,10 +253,6 @@ def save_race(
 
 
 def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
-    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
-    sheets.supabase_delete("race_results", f"?race_id=eq.{race_id}")
-    sheets.supabase_delete("races", f"?race_id=eq.{race_id}")
-
     """Delete one imported race and its result rows. Returns deletion summary."""
     race = get_race(race_id)
     if not race:
@@ -326,6 +322,10 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
         invalidate_analytics_cache(guild_id)
     except Exception:
         pass
+
+    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
+    sheets.supabase_delete("race_results", f"?race_id=eq.{race_id}")
+    sheets.supabase_delete("races", f"?race_id=eq.{race_id}")
 
     return {
         "race_id": race_id,
