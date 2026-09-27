@@ -67,7 +67,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 "gp_points": gp,
                 "sprint_points": sprint,
                 "fastest_lap_bonus": fastest,
-                "pole_bonus": pole if pole > 0 else DEFAULT_POLE_BONUS,
+                "pole_bonus": pole,
                 "source": "custom",
             }
 
