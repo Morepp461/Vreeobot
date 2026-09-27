@@ -267,6 +267,10 @@ def delete_session(session_id,guild_id):
     mw=_sheet(SESSION_META_SHEET,SESSION_META_HEADER); rows=mw.get_all_values(); meta=0
     for idx in range(len(rows),1,-1):
         if rows[idx-1] and rows[idx-1][0]==session_id: mw.delete_rows(idx); meta+=1
+    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
+    sheets.supabase_delete("session_results", f"?session_id=eq.{session_id}")
+    sheets.supabase_delete("sessions", f"?session_id=eq.{session_id}")
+
     _invalidate_session_cache(guild_id, session_id)
     try:
         from race_analytics_data import invalidate_analytics_cache
