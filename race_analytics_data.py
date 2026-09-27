@@ -136,8 +136,13 @@ def is_finished(row: dict[str, Any]) -> bool:
 
 
 def is_classified(row: dict[str, Any]) -> bool:
-    """Whether a numeric result is valid for finish/podium analytics."""
+    """Whether a result counts as a valid finish/podium for analytics."""
     return is_finished(row)
+
+
+def is_started(row: dict[str, Any]) -> bool:
+    """DNS did not start; DNF/DSQ/FINISHED did."""
+    return str(row.get("status", "")).strip().upper() != "DNS"
 
 
 def filter_race_division(
@@ -214,7 +219,7 @@ def driver_stats(results: list[dict[str, Any]], name: str) -> dict[str, Any]:
     gains = [g - p for r in classified_rows if (g := race_grid(r)) is not None and (p := race_position(r)) is not None]
     return {
         "name": find_driver(results, name) or name,
-        "starts": len(rows),
+        "starts": sum(is_started(r) for r in rows),
         "wins": sum(p == 1 for p in positions),
         "podiums": sum(p <= 3 for p in positions),
         "top5": sum(p <= 5 for p in positions),
@@ -222,7 +227,7 @@ def driver_stats(results: list[dict[str, Any]], name: str) -> dict[str, Any]:
         "avg_finish": sum(positions) / len(positions) if positions else None,
         "avg_grid": sum(grids) / len(grids) if grids else None,
         "avg_grid_gain": sum(gains) / len(gains) if gains else None,
-        "dnf": sum(not is_finished(r) for r in rows),
+        "dnf": sum(str(r.get("status", "")).strip().upper() == "DNF" for r in rows),
         "fastest_laps": 0,
         "dotd": 0,
         "races": sorted({str(r.get("race_id", "")) for r in rows if r.get("race_id")}),
@@ -245,13 +250,13 @@ def team_stats(results: list[dict[str, Any]], name: str) -> dict[str, Any]:
     podiums = sum(p <= 3 for p in positions)
     return {
         "name": find_team(results, name) or name,
-        "starts": len(rows),
+        "starts": sum(is_started(r) for r in rows),
         "wins": wins,
         "podiums": podiums,
         "top5": sum(p <= 5 for p in positions),
         "best_finish": min(positions) if positions else None,
         "avg_finish": sum(positions) / len(positions) if positions else None,
-        "dnf": sum(not is_finished(r) for r in rows),
+        "dnf": sum(str(r.get("status", "")).strip().upper() == "DNF" for r in rows),
         "drivers": sorted({str(r.get("driver", "")).strip() for r in rows if str(r.get("driver", "")).strip()}, key=str.casefold),
     }
 
@@ -413,8 +418,8 @@ def rivalry_profile(
         return {
             "wins": sum(p == 1 for p in positions),
             "podiums": sum(p <= 3 for p in positions),
-            "dnf": sum(not is_finished(r) for r in rows),
-            "starts": len(positions),
+            "dnf": sum(str(r.get("status", "")).strip().upper() == "DNF" for r in rows),
+            "starts": sum(is_started(r) for r in rows),
             "avg_finish": driver_stats(results, name)["avg_finish"],
         }
 
