@@ -622,6 +622,10 @@ def replace_calendar(guild_id: str, rounds: list[tuple[str, str]]):
     new_rows = [[guild_id, r, c] for r, c in rounds]
     if new_rows:
         ws.append_rows(new_rows)
+    _cache_invalidate(f"calendar:{guild_id}")
+    supabase_delete("calendar", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}")
+    if new_rows:
+        supabase_upsert("calendar", [{"guild_id": guild_id, "round": str(r), "circuit": c} for r, c in rounds], "guild_id,round")
 
 
 def update_calendar_circuit(guild_id: str, round_no: str, new_circuit: str) -> bool:
@@ -631,6 +635,8 @@ def update_calendar_circuit(guild_id: str, round_no: str, new_circuit: str) -> b
     for idx, row in enumerate(records[1:], start=2):
         if len(row) >= 2 and row[0] == guild_id and row[1] == round_no:
             ws.update_cell(idx, 3, new_circuit)
+            _cache_invalidate(f"calendar:{guild_id}")
+            supabase_upsert("calendar", [{"guild_id": guild_id, "round": str(round_no), "circuit": new_circuit}], "guild_id,round")
             return True
     return False
 
@@ -662,6 +668,8 @@ def remove_calendar_round(guild_id: str, round_no: str) -> bool:
     for idx, row in enumerate(records[1:], start=2):
         if len(row) >= 2 and row[0] == guild_id and row[1] == round_no:
             ws.delete_rows(idx)
+            _cache_invalidate(f"calendar:{guild_id}")
+            supabase_delete("calendar", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&round=eq.{urllib.parse.quote(str(round_no), safe='')}")
             return True
     return False
 
@@ -1123,6 +1131,15 @@ def set_development_config(**fields):
             str(values["team_cap"]),
             str(values["driver_cap"]),
         ]])
+        seasons = supabase_select("seasons", "?select=id,season_number&order=season_number.desc&limit=1")
+        if isinstance(seasons, list) and seasons:
+            supabase_upsert("development_configs", [{
+                "season_id": seasons[0].get("id"),
+                "balancing_open": str(values["open"]).strip().upper() == "TRUE" if isinstance(values["open"], str) else bool(values["open"]),
+                "current_period": int(_num(values["period"]) or 1),
+                "team_cap": float(_num(values["team_cap"]) or 80),
+                "driver_cap": float(_num(values["driver_cap"]) or 55),
+            }], "season_id")
 
 
 def get_members_sheet():
@@ -1620,6 +1637,16 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             "valueInputOption": "USER_ENTERED",
             "data": updates,
         })
+        try:
+            _shadow_sync_development_target(
+                sheet_name,
+                scope,
+                ws.get_all_values(value_render_option="UNFORMATTED_VALUE"),
+                dev_point,
+                used + total,
+            )
+        except Exception as exc:
+            print(f"Supabase Development shadow sync error for {sheet_name}: {exc}")
         if scope == "driver":
             try:
                 # Do not depend on the cached/stale formula result in L5 immediately
@@ -1794,6 +1821,54 @@ def _development_sheet_snapshot(ws, scope: str):
     if dev_point is None or used is None:
         raise ValueError("Struktur sheet Development tidak valid.")
     return rows, dev_point, used
+
+def _shadow_sync_development_target(sheet_name: str, scope: str, rows: list[list], dev_point: float, used: float):
+    """Mirror a completed Sheets Development write into the migrated shadow tables."""
+    if not _SUPABASE_URL or not _SUPABASE_KEY:
+        return
+    seasons = supabase_select("seasons", "?select=id,season_number&order=season_number.desc&limit=1")
+    if not isinstance(seasons, list) or not seasons:
+        return
+    season_id = seasons[0].get("id")
+    key = sheet_name.strip().casefold()
+    target_rows = supabase_select(
+        "development_targets",
+        f"?season_id=eq.{urllib.parse.quote(str(season_id), safe='')}&target_type=eq.{scope}&target_key=eq.{urllib.parse.quote(key, safe='')}&select=id,target_name,division,team_name,overall_skill&limit=1",
+    )
+    if not isinstance(target_rows, list) or not target_rows:
+        return
+    target = target_rows[0]
+    target_id = target.get("id")
+    overall = _num(rows[4][11]) if len(rows) > 4 and len(rows[4]) > 11 else None
+    payload = {
+        "id": target_id,
+        "season_id": season_id,
+        "target_type": scope,
+        "target_key": key,
+        "target_name": target.get("target_name") or sheet_name.strip(),
+        "division": target.get("division"),
+        "team_name": target.get("team_name"),
+        "dev_points": dev_point,
+        "used_points": used,
+        "overall_skill": overall,
+        "raw_snapshot": {"sheet": sheet_name.strip(), "rows": rows},
+    }
+    supabase_upsert("development_targets", [payload], "id")
+    if scope == "driver":
+        skills = []
+        for source_row, row in enumerate(rows[4:12], start=5):
+            if len(row) >= 11 and row[0]:
+                skills.append({
+                    "target_id": target_id,
+                    "skill_name": str(row[0]).strip(),
+                    "category": None,
+                    "initial_value": _num(row[1]),
+                    "final_value": _num(row[10]),
+                    "source_row": source_row,
+                })
+        if skills:
+            supabase_upsert("development_skills", skills, "target_id,skill_name")
+
 
 # ---------- Sistem Tiket (thread-based) ----------
 
