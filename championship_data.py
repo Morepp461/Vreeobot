@@ -134,7 +134,7 @@ def race_points(row: dict[str, Any], race: dict[str, Any], scoring: dict[str, An
     status = str(row.get("status", "")).strip().upper()
     if position is None or position < 1:
         return 0
-    if status in {"DSQ", "DQ", "DISQUALIFIED"}:
+    if status in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
         return 0
     return points_for_position(position, scoring["gp_points"])
 
