@@ -131,7 +131,6 @@ def sheet_records(spreadsheet_id, sheet_name, skip=1):
 
 
 def source_snapshot():
-    print(f"Development workbook worksheets: {[ws.title for ws in dev.worksheets()]}")
     """Read all migration-relevant Sheets into memory once."""
     main_id = sheets.SPREADSHEET_ID
     dev_id = sheets.DEVELOPMENT_SPREADSHEET_ID
@@ -141,6 +140,7 @@ def source_snapshot():
 
     main = sheets.get_client().open_by_key(main_id)
     dev = sheets.get_development_spreadsheet()
+    print(f"Development workbook worksheets: {[ws.title for ws in dev.worksheets()]}")
     members = sheets.get_members_sheet()
     license_ws = sheets.get_license_sheet()
     market_ws = sheets.get_market_sheet()
