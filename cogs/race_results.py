@@ -785,7 +785,11 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
     grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
     time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
     gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
-    status = discord.ui.TextInput(label="Status", placeholder="FINISHED, DNF, DNS, atau DSQ", required=False, max_length=8)
+    position = discord.ui.TextInput(label="Posisi / Status", placeholder="Contoh: 1, DNF, DNS, DSQ, atau kosong", required=False, max_length=4)
+    driver_number = discord.ui.TextInput(label="Driver Number", placeholder="Contoh: 44", required=True, max_length=4)
+    grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
+    time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
+    gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
 
     def __init__(self, view: "ManualRaceInputView", row_index: int):
         super().__init__()
@@ -797,7 +801,6 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         self.grid.default = str(row.get("grid", ""))
         self.time.default = str(row.get("time", ""))
         self.gap.default = str(row.get("gap", ""))
-        self.status.default = str(row.get("status", "FINISHED") or "FINISHED")
 
     async def on_submit(self, interaction: discord.Interaction):
         row = self.input_view.parsed.results[self.row_index]
@@ -806,10 +809,14 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         grid = str(self.grid.value).strip()
         raw_time = str(self.time.value).strip()
         raw_gap = str(self.gap.value).strip()
-        status = str(self.status.value).strip().upper() or "FINISHED"
+
+        status = "FINISHED"
+        if position in {"DNF", "DNS", "DSQ"}:
+            status = position
+            position = "" if position in {"DNS", "DSQ"} else "DNF"
 
         if position and position != "DNF" and not re.fullmatch(r"\d+", position):
-            await interaction.response.send_message("❌ Posisi harus angka atau DNF.", ephemeral=True)
+            await interaction.response.send_message("❌ Posisi harus angka, DNF, DNS, atau DSQ.", ephemeral=True)
             return
         if not re.fullmatch(r"\d+", driver_number):
             await interaction.response.send_message("❌ Driver Number harus angka.", ephemeral=True)
