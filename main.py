@@ -48,9 +48,14 @@ async def setup_hook():
 async def on_ready():
     print(f"Bot login sebagai {bot.user} (ID: {bot.user.id})")
     print(f"Aktif di {len(bot.guilds)} server.")
-    repaired = await asyncio.to_thread(sheets.repair_market_value_formulas)
-    if repaired:
-        print(f"Market Value repair: {repaired} legacy formula(s) restored.")
+    try:
+        repaired = await asyncio.to_thread(sheets.repair_market_value_formulas)
+        if repaired:
+            print(f"Market Value repair: {repaired} legacy formula(s) restored.")
+    except Exception as exc:
+        # A temporary Sheets quota/rate-limit must not abort on_ready or prevent
+        # the bot from serving Discord commands.
+        print(f"Market Value repair skipped: {exc}")
     await resume_news_workers(bot)
 
 
