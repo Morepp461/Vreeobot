@@ -427,7 +427,7 @@ def rivalry_profile(
             (
                 row for row in get_session_results(session["session_id"])
                 if _int(row.get("pos")) == 1
-                and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+                and str(row.get("status", "")).strip().upper() not in {"DNF", "DNS", "DSQ", "DQ", "DISQUALIFIED"}
             ),
             None,
         )
@@ -644,7 +644,7 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 (
                     row for row in get_session_results(session["session_id"])
                     if _int(row.get("pos")) == 1
-                    and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+                    and str(row.get("status", "")).strip().upper() not in {"DNF", "DNS", "DSQ", "DQ", "DISQUALIFIED"}
                 ),
                 None,
             )
