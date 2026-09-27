@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import time
+from urllib.parse import quote
 from typing import Any
 
 import sheets
@@ -48,10 +49,16 @@ def invalidate_analytics_cache(guild_id: str | None = None):
             _ANALYTICS_SNAPSHOT_CACHE.pop(key, None)
 
 
+def _current_season() -> int:
+    if sheets.supabase_read_enabled():
+        rows = sheets.supabase_select("seasons", "?select=season_number&order=season_number.desc&limit=1")
+        if isinstance(rows, list) and rows:
+            return _season_key(rows[0].get("season_number"))
+    return _season_key(sheets.get_development_config().get("season", 1))
+
+
 def get_analytics_snapshot(guild_id: str, season: int | str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    season_key = _season_key(
-        season if season is not None else sheets.get_development_config().get("season", 1)
-    )
+    season_key = _season_key(season if season is not None else _current_season())
     key = f"{str(guild_id)}:{season_key}"
     cached = _ANALYTICS_SNAPSHOT_CACHE.get(key)
     now = time.monotonic()
@@ -73,50 +80,82 @@ def get_analytics_snapshot(guild_id: str, season: int | str | None = None) -> tu
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
+    if sheets.supabase_read_enabled():
+        gid = quote(str(guild_id), safe="")
+        rows_sb = sheets.supabase_select(
+            "races",
+            f"?guild_id=eq.{gid}&select=race_id,guild_id,round,circuit,fastest_lap_driver_id,fastest_lap_time,pole_driver_id,pole_time,driver_of_the_day_id,source_filename,import_hash,imported_at,division,season_id&order=round.asc"
+        )
+        if isinstance(rows_sb, list):
+            drivers = sheets.supabase_select("drivers", "?select=id,display_name,driver_name,driver_key")
+            names = {}
+            for d in drivers if isinstance(drivers, list) else []:
+                name = d.get("display_name") or d.get("driver_name") or d.get("driver_key") or ""
+                if d.get("id"):
+                    names[str(d["id"])] = name
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number")
+            season_names = {str(s.get("id")): s.get("season_number") for s in seasons if isinstance(seasons, list) and s.get("id")}
+            rows = []
+            for row in rows_sb:
+                rows.append({
+                    "race_id": row.get("race_id", ""), "guild_id": row.get("guild_id", ""),
+                    "round": row.get("round", ""), "circuit": row.get("circuit", ""),
+                    "fastest_lap_driver": names.get(str(row.get("fastest_lap_driver_id")), ""),
+                    "fastest_lap_time": row.get("fastest_lap_time", ""),
+                    "pole_driver": names.get(str(row.get("pole_driver_id")), ""),
+                    "pole_time": row.get("pole_time", ""),
+                    "driver_of_the_day": names.get(str(row.get("driver_of_the_day_id")), ""),
+                    "source_filename": row.get("source_filename", ""), "import_hash": row.get("import_hash", ""),
+                    "imported_at": row.get("imported_at", ""), "division": row.get("division", ""),
+                    "season": season_names.get(str(row.get("season_id")), ""),
+                })
+            return rows
+
     ws = _sheet("RaceMeta", RACE_META_HEADER)
     rows: list[dict[str, Any]] = []
     for row in ws.get_all_values()[1:]:
         if len(row) < 4 or str(row[1]) != str(guild_id):
             continue
         rows.append({
-            "race_id": row[0],
-            "guild_id": row[1],
-            "round": row[2],
-            "circuit": row[3],
-            "fastest_lap_driver": row[4] if len(row) > 4 else "",
-            "fastest_lap_time": row[5] if len(row) > 5 else "",
-            "pole_driver": row[6] if len(row) > 6 else "",
-            "pole_time": row[7] if len(row) > 7 else "",
-            "driver_of_the_day": row[8] if len(row) > 8 else "",
-            "source_filename": row[9] if len(row) > 9 else "",
-            "import_hash": row[10] if len(row) > 10 else "",
-            "imported_at": row[11] if len(row) > 11 else "",
-            "division": row[12] if len(row) > 12 else "",
-            "season": row[13] if len(row) > 13 else "",
+            "race_id": row[0], "guild_id": row[1], "round": row[2], "circuit": row[3],
+            "fastest_lap_driver": row[4] if len(row) > 4 else "", "fastest_lap_time": row[5] if len(row) > 5 else "",
+            "pole_driver": row[6] if len(row) > 6 else "", "pole_time": row[7] if len(row) > 7 else "",
+            "driver_of_the_day": row[8] if len(row) > 8 else "", "source_filename": row[9] if len(row) > 9 else "",
+            "import_hash": row[10] if len(row) > 10 else "", "imported_at": row[11] if len(row) > 11 else "",
+            "division": row[12] if len(row) > 12 else "", "season": row[13] if len(row) > 13 else "",
         })
     rows.sort(key=lambda r: (_int(r["round"]) if _int(r["round"]) is not None else 9999, str(r["round"])))
     return rows
 
 
 def get_all_results(guild_id: str) -> list[dict[str, Any]]:
+    if sheets.supabase_read_enabled():
+        gid = quote(str(guild_id), safe="")
+        rows_sb = sheets.supabase_select(
+            "race_results",
+            f"?guild_id=eq.{gid}&select=race_id,guild_id,round,circuit,pos,driver_number,driver_name,team_name,grid,time,gap,status,division,season_id&order=id.asc"
+        )
+        if isinstance(rows_sb, list):
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number")
+            season_names = {str(s.get("id")): s.get("season_number") for s in seasons if isinstance(seasons, list) and s.get("id")}
+            return [{
+                "race_id": r.get("race_id", ""), "guild_id": r.get("guild_id", ""), "round": r.get("round", ""),
+                "circuit": r.get("circuit", ""), "pos": r.get("pos"), "driver_number": r.get("driver_number", ""),
+                "driver": r.get("driver_name", ""), "team": r.get("team_name", ""), "grid": r.get("grid"),
+                "time": r.get("time", ""), "gap": r.get("gap", ""), "status": r.get("status", ""),
+                "division": r.get("division", ""), "season": season_names.get(str(r.get("season_id")), ""),
+            } for r in rows_sb]
+
     ws = _sheet("RaceResults", RACE_RESULTS_HEADER)
     rows: list[dict[str, Any]] = []
     for row in ws.get_all_values()[1:]:
         if len(row) < 8 or str(row[1]) != str(guild_id):
             continue
         rows.append({
-            "race_id": row[0],
-            "guild_id": row[1],
-            "round": row[2],
-            "circuit": row[3],
-            "pos": row[4],
-            "driver_number": row[5],
-            "driver": row[6],
-            "team": row[7],
-            "grid": row[8] if len(row) > 8 else "",
-            "time": row[9] if len(row) > 9 else "",
-            "gap": row[10] if len(row) > 10 else "",
-            "status": row[11] if len(row) > 11 else "",
+            "race_id": row[0], "guild_id": row[1], "round": row[2], "circuit": row[3],
+            "pos": row[4], "driver_number": row[5], "driver": row[6], "team": row[7],
+            "grid": row[8] if len(row) > 8 else "", "time": row[9] if len(row) > 9 else "",
+            "gap": row[10] if len(row) > 10 else "", "status": row[11] if len(row) > 11 else "",
             "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
             "season": row[14] if len(row) > 14 else "",
         })
