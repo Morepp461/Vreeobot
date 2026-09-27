@@ -254,10 +254,6 @@ def get_session_results(session_id):
     return list(out)
 
 def delete_session(session_id,guild_id):
-    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
-    sheets.supabase_delete("session_results", f"?session_id=eq.{session_id}")
-    sheets.supabase_delete("sessions", f"?session_id=eq.{session_id}")
-
     session=next((x for x in get_sessions(guild_id) if x["session_id"]==session_id),None)
     if not session: raise ValueError(f"Session ID {session_id} tidak ditemukan.")
     if str(session.get("session_type", "")).upper() == "QUALIFICATION":
@@ -277,4 +273,8 @@ def delete_session(session_id,guild_id):
         invalidate_analytics_cache(guild_id)
     except Exception:
         pass
+    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
+    sheets.supabase_delete("session_results", f"?session_id=eq.{session_id}")
+    sheets.supabase_delete("sessions", f"?session_id=eq.{session_id}")
+
     return {"session_id":session_id,"session_type":session["session_type"],"round":session["round"],"results_deleted":deleted,"meta_deleted":meta}
