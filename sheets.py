@@ -342,6 +342,29 @@ def get_guild_config(guild_id: str) -> dict | None:
     if cached is not None:
         return cached
 
+    if _SUPABASE_READ_MODE == "read":
+        sb = supabase_select(
+            "guild_configs",
+            f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&limit=1",
+        )
+        if isinstance(sb, list) and sb:
+            row = sb[0]
+            return _cache_set(key, {
+                "row": 0,
+                "guild_id": row.get("guild_id", ""),
+                "channel_id": row.get("absen_channel_id") or "",
+                "role_id": row.get("target_role_id") or "",
+                "reminder_hour": "" if row.get("reminder_hour") is None else str(row["reminder_hour"]),
+                "reminder_minute": "" if row.get("reminder_minute") is None else str(row["reminder_minute"]),
+                "reminder_enabled": "TRUE" if row.get("reminder_enabled") else "FALSE",
+                "absen_message": row.get("absen_message") or DEFAULT_MESSAGE,
+                "current_round": "" if row.get("current_round") is None else str(row["current_round"]),
+                "highlight_channel_id": row.get("highlight_channel_id") or "",
+                "onboarding_enabled": "TRUE" if row.get("onboarding_enabled") else "FALSE",
+                "onboarding_message": row.get("onboarding_message") or DEFAULT_ONBOARDING_MESSAGE,
+            })
+        print(f"Supabase guild_config missing/unavailable for {guild_id}; falling back to Sheets.")
+
     ws = get_config_sheet()
     records = ws.get_all_values()
     sheet_cfg = None
@@ -363,15 +386,14 @@ def get_guild_config(guild_id: str) -> dict | None:
             }
             break
 
-    if _SUPABASE_READ_MODE in {"shadow", "read"}:
+    if _SUPABASE_READ_MODE == "shadow":
         sb = supabase_select(
             "guild_configs",
             f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&limit=1",
         )
         sb_cfg = sb[0] if isinstance(sb, list) and sb else None
-        if sb_cfg:
+        if sb_cfg and sheet_cfg:
             normalized = {
-                "guild_id": sb_cfg.get("guild_id", ""),
                 "channel_id": sb_cfg.get("absen_channel_id") or "",
                 "role_id": sb_cfg.get("target_role_id") or "",
                 "reminder_hour": "" if sb_cfg.get("reminder_hour") is None else str(sb_cfg["reminder_hour"]),
@@ -383,43 +405,79 @@ def get_guild_config(guild_id: str) -> dict | None:
                 "onboarding_enabled": "TRUE" if sb_cfg.get("onboarding_enabled") else "FALSE",
                 "onboarding_message": sb_cfg.get("onboarding_message") or DEFAULT_ONBOARDING_MESSAGE,
             }
-            compare_keys = [k for k in normalized if k != "guild_id"]
-            mismatch = [k for k in compare_keys if str((sheet_cfg or {}).get(k, "")) != str(normalized[k])]
+            mismatch = [k for k in normalized if str(sheet_cfg.get(k, "")) != str(normalized[k])]
             if mismatch:
                 print(f"Supabase shadow mismatch guild_config {guild_id}: {mismatch}")
-            if _SUPABASE_READ_MODE == "read":
-                return _cache_set(key, {
-                    **normalized,
-                    "row": (sheet_cfg or {}).get("row", 0),
-                })
-        elif _SUPABASE_READ_MODE == "read":
-            print(f"Supabase guild_config missing for {guild_id}; falling back to Sheets.")
     return _cache_set(key, sheet_cfg)
 
 
 def upsert_guild_config(guild_id: str, **fields):
     _cache_invalidate(f"guild_config:{guild_id}")
     ws = get_config_sheet()
-    cfg = get_guild_config(guild_id)
+    records = ws.get_all_values()
+    cfg = None
+    for idx, row in enumerate(records[1:], start=2):
+        if row and row[0] == guild_id:
+            cfg = {
+                "row": idx,
+                "guild_id": row[0],
+                "channel_id": row[1] if len(row) > 1 else "",
+                "role_id": row[2] if len(row) > 2 else "",
+                "reminder_hour": row[3] if len(row) > 3 else "",
+                "reminder_minute": row[4] if len(row) > 4 else "",
+                "reminder_enabled": row[5] if len(row) > 5 else "FALSE",
+                "absen_message": row[6] if len(row) > 6 and row[6] else DEFAULT_MESSAGE,
+                "current_round": row[7] if len(row) > 7 else "",
+                "highlight_channel_id": row[8] if len(row) > 8 else "",
+                "onboarding_enabled": row[9] if len(row) > 9 else "FALSE",
+                "onboarding_message": row[10] if len(row) > 10 and row[10] else DEFAULT_ONBOARDING_MESSAGE,
+            }
+            break
     if cfg is None:
         ws.append_row([guild_id, "", "", "", "", "FALSE", "", "", "", "FALSE", ""])
-        cfg = get_guild_config(guild_id)
+        records = ws.get_all_values()
+        cfg = {
+            "row": len(records),
+            "guild_id": guild_id,
+            "channel_id": "",
+            "role_id": "",
+            "reminder_hour": "",
+            "reminder_minute": "",
+            "reminder_enabled": "FALSE",
+            "absen_message": DEFAULT_MESSAGE,
+            "current_round": "",
+            "highlight_channel_id": "",
+            "onboarding_enabled": "FALSE",
+            "onboarding_message": DEFAULT_ONBOARDING_MESSAGE,
+        }
 
     col_map = {
-        "channel_id": 2,
-        "role_id": 3,
-        "reminder_hour": 4,
-        "reminder_minute": 5,
-        "reminder_enabled": 6,
-        "absen_message": 7,
-        "current_round": 8,
-        "highlight_channel_id": 9,
-        "onboarding_enabled": 10,
-        "onboarding_message": 11,
+        "channel_id": 2, "role_id": 3, "reminder_hour": 4, "reminder_minute": 5,
+        "reminder_enabled": 6, "absen_message": 7, "current_round": 8,
+        "highlight_channel_id": 9, "onboarding_enabled": 10, "onboarding_message": 11,
     }
+    merged = dict(cfg)
     for key, value in fields.items():
         if key in col_map:
             ws.update_cell(cfg["row"], col_map[key], str(value))
+            merged[key] = str(value)
+
+    sheets_bool = lambda v: str(v).strip().upper() == "TRUE"
+    sheets_int = lambda v: int(float(v)) if str(v).strip() else None
+    sheets_payload = {
+        "guild_id": guild_id,
+        "absen_channel_id": merged.get("channel_id") or None,
+        "target_role_id": merged.get("role_id") or None,
+        "reminder_hour": sheets_int(merged.get("reminder_hour", "")),
+        "reminder_minute": sheets_int(merged.get("reminder_minute", "")),
+        "reminder_enabled": sheets_bool(merged.get("reminder_enabled", "FALSE")),
+        "absen_message": merged.get("absen_message") or DEFAULT_MESSAGE,
+        "current_round": sheets_int(merged.get("current_round", "")),
+        "highlight_channel_id": merged.get("highlight_channel_id") or None,
+        "onboarding_enabled": sheets_bool(merged.get("onboarding_enabled", "FALSE")),
+        "onboarding_message": merged.get("onboarding_message") or DEFAULT_ONBOARDING_MESSAGE,
+    }
+    supabase_upsert("guild_configs", [sheets_payload], "guild_id")
 
 
 # ---------- Auto-react per channel ----------
