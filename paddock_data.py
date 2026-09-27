@@ -298,6 +298,35 @@ def get_last_published_article(guild_id: str) -> dict[str, str] | None:
     """Return the most recently published Paddock article across source and race news."""
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     latest = None
+
+    if sheets.supabase_read_enabled():
+        gid = urllib.parse.quote(str(guild_id), safe="")
+        day_start = urllib.parse.quote(f"{today}T00:00:00+07:00", safe="")
+        day_end = urllib.parse.quote(f"{today}T23:59:59.999999+07:00", safe="")
+        stories = sheets.supabase_select(
+            "paddock_stories",
+            f"?guild_id=eq.{gid}&status=eq.PUBLISHED&published_at=gte.{day_start}&published_at=lte.{day_end}&select=title,source_type,published_at&order=published_at.desc&limit=1",
+        )
+        news = sheets.supabase_select(
+            "race_news_logs",
+            f"?guild_id=eq.{gid}&published_at=gte.{day_start}&published_at=lte.{day_end}&select=race_id,story_type,published_at&order=published_at.desc&limit=1",
+        )
+        candidates = []
+        if isinstance(stories, list):
+            candidates.extend({
+                "title": str(x.get("title") or ""),
+                "type": str(x.get("source_type") or ""),
+                "published_at": str(x.get("published_at") or ""),
+            } for x in stories)
+        if isinstance(news, list):
+            candidates.extend({
+                "title": f"Race {x.get('race_id', '')}",
+                "type": str(x.get("story_type") or ""),
+                "published_at": str(x.get("published_at") or ""),
+            } for x in news)
+        if candidates:
+            return max(candidates, key=lambda x: x.get("published_at", ""))
+
     story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
     for row in story_ws.get_all_values()[1:]:
         if len(row) >= 12 and row[1] == guild_id and row[9].strip().upper() == "PUBLISHED" and row[11]:
@@ -327,6 +356,24 @@ def get_last_published_article(guild_id: str) -> dict[str, str] | None:
 def get_published_story_types_today(guild_id: str) -> list[str]:
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     types: set[str] = set()
+    if sheets.supabase_read_enabled():
+        gid = urllib.parse.quote(str(guild_id), safe="")
+        day_start = urllib.parse.quote(f"{today}T00:00:00+07:00", safe="")
+        day_end = urllib.parse.quote(f"{today}T23:59:59.999999+07:00", safe="")
+        stories = sheets.supabase_select(
+            "paddock_stories",
+            f"?guild_id=eq.{gid}&status=eq.PUBLISHED&published_at=gte.{day_start}&published_at=lte.{day_end}&select=source_type",
+        )
+        news = sheets.supabase_select(
+            "race_news_logs",
+            f"?guild_id=eq.{gid}&published_at=gte.{day_start}&published_at=lte.{day_end}&select=story_type",
+        )
+        if isinstance(stories, list):
+            types.update(str(x.get("source_type") or "") for x in stories if x.get("source_type"))
+        if isinstance(news, list):
+            types.update(str(x.get("story_type") or "") for x in news if x.get("story_type"))
+        return sorted(types, key=str.casefold)
+
     story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
     for row in story_ws.get_all_values()[1:]:
         if len(row) >= 12 and row[1] == guild_id and row[9].strip().upper() == "PUBLISHED" and row[11].startswith(today):
