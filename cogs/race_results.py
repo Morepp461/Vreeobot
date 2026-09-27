@@ -715,8 +715,6 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
     if view.session_type == "RACE":
         if not view.parsed.fastest_lap_driver or not view.parsed.fastest_lap_time:
             errors.append("Race Meta: Fastest Lap belum lengkap.")
-        if not view.parsed.pole_driver or not view.parsed.pole_time:
-            errors.append("Race Meta: Pole belum lengkap.")
         if not view.parsed.driver_of_the_day:
             errors.append("Race Meta: Driver of the Day belum diisi.")
 
@@ -735,7 +733,6 @@ def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
         description += (
             f"\n**Fastest Lap:** {view.parsed.fastest_lap_driver or '?'} — "
             f"{view.parsed.fastest_lap_time or '?'}"
-            f"\n**Pole:** {view.parsed.pole_driver or '?'} — {view.parsed.pole_time or '?'}"
             f"\n**Driver of the Day:** {view.parsed.driver_of_the_day or '?'}"
         )
 
@@ -849,8 +846,6 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
 class ManualRaceMetaModal(discord.ui.Modal, title="Race Meta"):
     fastest_driver = discord.ui.TextInput(label="Fastest Lap Driver", required=True, max_length=100)
     fastest_time = discord.ui.TextInput(label="Fastest Lap Time", placeholder="Contoh: 1:41.516", required=True, max_length=20)
-    pole_driver = discord.ui.TextInput(label="Pole Driver", required=True, max_length=100)
-    pole_time = discord.ui.TextInput(label="Pole Time", placeholder="Contoh: 1:37.377", required=True, max_length=20)
     dotd = discord.ui.TextInput(label="Driver of the Day", required=True, max_length=100)
 
     def __init__(self, view: "ManualRaceInputView"):
@@ -858,19 +853,15 @@ class ManualRaceMetaModal(discord.ui.Modal, title="Race Meta"):
         self.input_view = view
         self.fastest_driver.default = view.parsed.fastest_lap_driver
         self.fastest_time.default = view.parsed.fastest_lap_time
-        self.pole_driver.default = view.parsed.pole_driver
-        self.pole_time.default = view.parsed.pole_time
         self.dotd.default = view.parsed.driver_of_the_day
 
     async def on_submit(self, interaction: discord.Interaction):
         values = {
             "fastest_lap_driver": str(self.fastest_driver.value).strip(),
             "fastest_lap_time": str(self.fastest_time.value).strip(),
-            "pole_driver": str(self.pole_driver.value).strip(),
-            "pole_time": str(self.pole_time.value).strip(),
             "driver_of_the_day": str(self.dotd.value).strip(),
         }
-        for field in ("fastest_lap_driver", "pole_driver", "driver_of_the_day"):
+        for field in ("fastest_lap_driver", "driver_of_the_day"):
             canonical = _canonicalize(values[field], self.input_view.known_drivers, threshold=0.94)
             if not canonical:
                 await interaction.response.send_message(
@@ -879,15 +870,14 @@ class ManualRaceMetaModal(discord.ui.Modal, title="Race Meta"):
                 )
                 return
             values[field] = canonical
-        for field in ("fastest_lap_time", "pole_time"):
-            normalized = _normalize_time(values[field])
-            if not normalized:
-                await interaction.response.send_message("❌ Format waktu Race Meta tidak valid.", ephemeral=True)
-                return
-            values[field] = normalized
+        normalized = _normalize_time(values["fastest_lap_time"])
+        if not normalized:
+            await interaction.response.send_message("❌ Format waktu Fastest Lap tidak valid.", ephemeral=True)
+            return
+        values["fastest_lap_time"] = normalized
         for field, value in values.items():
             setattr(self.input_view.parsed, field, value)
-        await interaction.response.send_message("✅ Race Meta diperbarui.", ephemeral=True)
+        await interaction.response.send_message("✅ Race Meta diperbarui. Pole diambil dari P1 Qualification.", ephemeral=True)
         await self.input_view.refresh_message()
 
 
@@ -1010,7 +1000,7 @@ class ManualRaceInputView(discord.ui.View):
                     save_race,
                     self.guild_id, self.round_no, self.parsed.circuit, self.division,
                     self.parsed.fastest_lap_driver, self.parsed.fastest_lap_time,
-                    self.parsed.pole_driver, self.parsed.pole_time,
+                    "", "",
                     self.parsed.driver_of_the_day, source_filename,
                     import_hash, self.parsed.results,
                 )
