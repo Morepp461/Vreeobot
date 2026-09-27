@@ -285,6 +285,10 @@ def _append_hall_rows(entries: list[dict], source: str):
         existing_keys.add(key)
     if rows:
         ws.append_rows(rows)
+    try:
+        _sync_hall_sheet()
+    except Exception as exc:
+        print(f"Supabase Hall of Fame shadow sync error: {exc}")
 
 
 def add_hall_of_fame_entry(
@@ -322,6 +326,11 @@ def add_hall_of_fame_entry(
         team.strip() or driver.strip(),
         f"Season {season} • Rank {rank} • {total:g}",
     ])
+    try:
+        _sync_audit_sheet()
+        _sync_hall_sheet()
+    except Exception as exc:
+        print(f"Supabase Hall of Fame shadow sync error: {exc}")
 
 
 def archive_current_season() -> dict:
@@ -399,6 +408,11 @@ def archive_current_season() -> dict:
             "valueInputOption": "USER_ENTERED",
             "data": values,
         })
+    try:
+        _sync_archive_sheet()
+        _sync_hall_sheet()
+    except Exception as exc:
+        print(f"Supabase archive shadow sync error: {exc}")
     return {
         "season": cfg["season"],
         "teams": len(data.get("teams", [])),
@@ -422,3 +436,8 @@ def rollback_current_season_archive(season: int) -> None:
         archive.delete_rows(idx)
     for idx in reversed(delete_hall):
         hall.delete_rows(idx)
+    try:
+        _sync_archive_sheet()
+        _sync_hall_sheet()
+    except Exception as exc:
+        print(f"Supabase archive rollback shadow sync error: {exc}")
