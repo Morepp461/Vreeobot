@@ -136,6 +136,15 @@ def save_race(
             f"Race {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['race_id']}."
         )
 
+    # Qualification is mandatory for an event; Sprint remains optional.
+    from race_sessions_data import find_session_by_event
+    qualification = find_session_by_event(guild_id, season, round_no, "QUALIFICATION", division)
+    if not qualification:
+        raise ValueError(
+            f"Qualification {division} Round {round_no} Season {season} belum tersimpan. "
+            "Input Qualification terlebih dahulu sebelum Race."
+        )
+
     race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
     meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
