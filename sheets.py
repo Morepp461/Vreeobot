@@ -311,6 +311,7 @@ def already_absen(guild_id: str, user_id: str, absen_day: str) -> bool:
 
 def record_absen(guild_id: str, absen_day: str, nickname: str, username: str, user_id: str, role_name: str):
     now = datetime.now(WIB)
+    _cache_invalidate(f"absen:{guild_id}:{absen_day}")
     ws = get_absen_sheet()
     ws.append_row([
         guild_id,
