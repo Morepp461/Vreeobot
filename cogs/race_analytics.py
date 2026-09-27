@@ -70,6 +70,9 @@ class RaceAnalytics(commands.Cog):
             raise RuntimeError(
                 "Race Analytics terlalu lama membaca Race Result. Proses Sheets yang sedang berjalan dibiarkan selesai agar request berikutnya tidak menumpuk."
             ) from exc
+        except asyncio.CancelledError:
+            task.add_done_callback(lambda _: self._analytics_slot.release())
+            raise
         except Exception:
             self._analytics_slot.release()
             raise
