@@ -4,6 +4,8 @@ from collections import defaultdict
 import time
 from typing import Any
 
+import sheets
+
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
 from championship_data import get_scoring, race_points, points_for_position
 from race_sessions_data import get_sessions, get_session_results
@@ -29,23 +31,45 @@ _ANALYTICS_SNAPSHOT_CACHE: dict[str, tuple[float, tuple[list[dict[str, Any]], li
 _ANALYTICS_CACHE_TTL = 120.0
 
 
+def _season_key(value: Any) -> int:
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return 1
+
+
 def invalidate_analytics_cache(guild_id: str | None = None):
     if guild_id is None:
         _ANALYTICS_SNAPSHOT_CACHE.clear()
-    else:
-        _ANALYTICS_SNAPSHOT_CACHE.pop(str(guild_id), None)
+        return
+    prefix = f"{str(guild_id)}:"
+    for key in list(_ANALYTICS_SNAPSHOT_CACHE):
+        if key.startswith(prefix):
+            _ANALYTICS_SNAPSHOT_CACHE.pop(key, None)
 
 
-def get_analytics_snapshot(guild_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    key = str(guild_id)
+def get_analytics_snapshot(guild_id: str, season: int | str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    season_key = _season_key(
+        season if season is not None else sheets.get_development_config().get("season", 1)
+    )
+    key = f"{str(guild_id)}:{season_key}"
     cached = _ANALYTICS_SNAPSHOT_CACHE.get(key)
     now = time.monotonic()
     if cached and now - cached[0] < _ANALYTICS_CACHE_TTL:
         races, results = cached[1]
         return list(races), list(results)
-    snapshot = (get_all_races(key), get_all_results(key))
+
+    all_races = get_all_races(str(guild_id))
+    all_results = get_all_results(str(guild_id))
+    races = [r for r in all_races if _season_key(r.get("season")) == season_key]
+    race_ids = {str(r.get("race_id", "")) for r in races}
+    results = [
+        r for r in all_results
+        if _season_key(r.get("season")) == season_key and str(r.get("race_id", "")) in race_ids
+    ]
+    snapshot = (races, results)
     _ANALYTICS_SNAPSHOT_CACHE[key] = (now, snapshot)
-    return list(snapshot[0]), list(snapshot[1])
+    return list(races), list(results)
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
