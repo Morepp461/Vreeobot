@@ -213,6 +213,11 @@ def get_session_results(session_id):
 def delete_session(session_id,guild_id):
     session=next((x for x in get_sessions(guild_id) if x["session_id"]==session_id),None)
     if not session: raise ValueError(f"Session ID {session_id} tidak ditemukan.")
+    if str(session.get("session_type", "")).upper() == "QUALIFICATION":
+        from race_results_data import find_race_by_event
+        season = session.get("season") or 1
+        if find_race_by_event(guild_id, season, session["round"], session["division"]):
+            raise ValueError("Qualification tidak boleh direset sebelum Race pada event/divisi tersebut direset.")
     rw=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER); rows=rw.get_all_values(); deleted=0
     for idx in range(len(rows),1,-1):
         if rows[idx-1] and rows[idx-1][0]==session_id: rw.delete_rows(idx); deleted+=1
