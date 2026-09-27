@@ -250,6 +250,31 @@ def mark_story_published(story_id: str):
 def get_article_count_today(guild_id: str) -> int:
     """Count all published Vreeo Paddock articles for the current WIB day."""
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
+
+    # In Supabase read mode, avoid Sheets reads for the quota gate. The
+    # migrated tables contain both legacy Paddock stories and race/session
+    # news logs.
+    if sheets.supabase_read_enabled():
+        day_start = f"{today}T00:00:00+07:00"
+        day_end = f"{today}T23:59:59.999999+07:00"
+        q1 = (
+            f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}"
+            f"&status=eq.PUBLISHED"
+            f"&published_at=gte.{urllib.parse.quote(day_start, safe='')}"
+            f"&published_at=lte.{urllib.parse.quote(day_end, safe='')}"
+            "&select=story_id"
+        )
+        stories = sheets.supabase_select("paddock_stories", q1)
+        q2 = (
+            f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}"
+            f"&published_at=gte.{urllib.parse.quote(day_start, safe='')}"
+            f"&published_at=lte.{urllib.parse.quote(day_end, safe='')}"
+            "&select=id"
+        )
+        news = sheets.supabase_select("race_news_logs", q2)
+        if isinstance(stories, list) and isinstance(news, list):
+            return len(stories) + len(news)
+
     total = 0
     story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
     for row in story_ws.get_all_values()[1:]:
