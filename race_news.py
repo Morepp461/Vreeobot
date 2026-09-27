@@ -72,15 +72,32 @@ def _published(guild_id, race_id, story_type):
 def _mark(guild_id, race_id, story_type, deliveries=None):
     import sheets
     deliveries = deliveries or []
-    message_ids = ",".join(str(message_id) for _, message_id in deliveries)
-    channel_ids = ",".join(str(channel_id) for channel_id, _ in deliveries)
+    message_ids = [str(message_id) for _, message_id in deliveries]
+    channel_ids = [str(channel_id) for channel_id, _ in deliveries]
+    published_at = datetime.now(sheets.WIB).isoformat()
+    if sheets.supabase_read_enabled():
+        sheets.supabase_upsert(
+            "race_news_logs",
+            [{
+                "guild_id": str(guild_id),
+                "race_id": str(race_id),
+                "session_id": str(race_id),
+                "story_type": str(story_type),
+                "published_at": published_at,
+                "message_ids": message_ids,
+                "channel_ids": channel_ids,
+            }],
+            "guild_id,race_id,story_type",
+        )
+        return
+
     _sheet().append_row([
         guild_id,
         race_id,
         story_type,
         datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S"),
-        message_ids,
-        channel_ids,
+        ",".join(message_ids),
+        ",".join(channel_ids),
     ])
 
 
