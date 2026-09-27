@@ -571,6 +571,28 @@ MARKET_MAX_DECLINE_RATE = 0.10
 MARKET_ADJUSTMENT_COL = 15  # O
 
 
+def _ensure_market_value_protection_formula(ws, row_no: int) -> None:
+    """Cap the total MV decline to 10% per update and enforce the 10k floor.
+
+    The guard wraps the existing Market Value formula, so the cap applies to the
+    combined effect of all scoring factors rather than to each factor separately.
+    Previous MV is read from column M; when unavailable, only the floor applies.
+    """
+    formula = ws.cell(row_no, 12, value_render_option="FORMULA").value
+    if not formula or not str(formula).startswith("="):
+        return
+    formula = str(formula)
+    marker = f"M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})"
+    if marker in formula:
+        return
+    base_formula = formula[1:]
+    ws.update_cell(
+        row_no,
+        12,
+        f'=IF(({base_formula})="","",IF(M{row_no}="",MAX({MARKET_DECLINE_FLOOR},({base_formula})),MAX({MARKET_DECLINE_FLOOR},MAX(({base_formula}),M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})))))',
+    )
+
+
 def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
     """Wrap the existing MV Score formula with the bot-owned adjustment input in O."""
     formula = ws.cell(row_no, 11, value_render_option="FORMULA").value
@@ -650,6 +672,17 @@ def _sync_market_race_scores_once(
     if adjustment_column_owned:
         for row_no in adjustment_rows:
             _ensure_market_adjustment_formula(ws, row_no)
+
+    # Enforce the floor and the 10% total-decline cap on the final Market Value,
+    # after all weighted factors and the race adjustment have been combined.
+    for idx, row in enumerate(value_records[6:], start=7):
+        if not row or not row[0]:
+            continue
+        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+            break
+        if len(row) < 2 or str(row[1]).strip().casefold() != "driver":
+            continue
+        _ensure_market_value_protection_formula(ws, idx)
 
     _invalidate_market_cache()
 
