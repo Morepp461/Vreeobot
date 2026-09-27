@@ -5,7 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
-from premium_data import archive_current_season
+from premium_data import archive_current_season, rollback_current_season_archive
 
 
 class Tutup(commands.GroupCog, name="tutup"):
@@ -32,12 +32,22 @@ class Tutup(commands.GroupCog, name="tutup"):
 
             # Archive the season before rollover. If archiving fails, the rollover
             # is aborted so historical records are never silently lost.
-            await asyncio.to_thread(archive_current_season)
+            archive_result = await asyncio.to_thread(archive_current_season)
             result = await asyncio.to_thread(sheets.close_development_season)
         except ValueError as e:
+            if "archive_result" in locals() and not archive_result.get("already_archived", True):
+                try:
+                    await asyncio.to_thread(rollback_current_season_archive, int(archive_result["season"]))
+                except Exception as rollback_exc:
+                    print(f"Season archive rollback failed: {rollback_exc}")
             await interaction.followup.send(str(e), ephemeral=True)
             return
         except Exception:
+            if "archive_result" in locals() and not archive_result.get("already_archived", True):
+                try:
+                    await asyncio.to_thread(rollback_current_season_archive, int(archive_result["season"]))
+                except Exception as rollback_exc:
+                    print(f"Season archive rollback failed: {rollback_exc}")
             await interaction.followup.send(
                 "Rollover season gagal. Tidak ada perubahan yang boleh dianggap berhasil.",
                 ephemeral=True,
