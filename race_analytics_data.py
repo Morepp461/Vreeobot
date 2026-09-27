@@ -756,7 +756,7 @@ def market_value_adjustments(
             and str(r.get("race_id", "")) in {str(x.get("race_id", "")) for x in ordered}
         ]
         rows.sort(key=lambda r: _int(r.get("round")) if _int(r.get("round")) is not None else 9999)
-        dnf_rows = [r for r in rows[-3:] if not is_finished(r)]
+        dnf_rows = [r for r in rows[-3:] if str(r.get("status", "")).strip().upper() == "DNF"]
         # One isolated DNF is the grace-period case; repeated DNF starts the penalty.
         if len(dnf_rows) >= 2:
             adjustments[name_key] -= min(1.5, 0.75 * (len(dnf_rows) - 1))
