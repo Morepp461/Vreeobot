@@ -622,7 +622,7 @@ class RaceAnalytics(commands.Cog):
         embed.add_field(name="Drivers Championship", value=_field_lines(d_lines), inline=False)
         embed.add_field(name="Teams Championship", value=_field_lines(t_lines), inline=False)
         scoring = standings["scoring"]
-        embed.set_footer(text=f"GP points: {scoring['gp_points']} • Sprint table configurable • FL bonus: {scoring['fastest_lap_bonus']}")
+        embed.set_footer(text=f"GP points: {scoring['gp_points']} • Sprint table configurable • Pole bonus: {scoring['pole_bonus']} • Fastest Lap: info only")
         await interaction.followup.send(embed=embed)
 
 
