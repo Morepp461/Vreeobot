@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from itertools import combinations
 from math import ceil
@@ -26,7 +27,7 @@ from race_analytics_data import (
 from race_sessions_data import get_sessions, get_session_results
 
 NEWS_SHEET = "RaceNewsLog"
-NEWS_HEADER = ["Guild ID", "Race ID", "Story Type", "Published At"]
+NEWS_HEADER = ["Guild ID", "Race ID", "Story Type", "Published At", "Message IDs", "Channel IDs"]
 MEDIA_NAME = "VREEO PADDOCK"
 
 
@@ -53,27 +54,60 @@ def _published(guild_id, race_id, story_type):
     )
 
 
-def _mark(guild_id, race_id, story_type):
+def _mark(guild_id, race_id, story_type, deliveries=None):
     import sheets
+    deliveries = deliveries or []
+    message_ids = ",".join(str(message_id) for _, message_id in deliveries)
+    channel_ids = ",".join(str(channel_id) for channel_id, _ in deliveries)
     _sheet().append_row([
         guild_id,
         race_id,
         story_type,
         datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S"),
+        message_ids,
+        channel_ids,
     ])
 
 
 def delete_race_news(guild_id, race_id):
     ws = _sheet()
     rows = ws.get_all_values()
+    deliveries = []
     for idx in range(len(rows) - 1, 0, -1):
-        if len(rows[idx]) >= 2 and rows[idx][0] == guild_id and rows[idx][1] == race_id:
+        row = rows[idx]
+        if len(row) >= 2 and row[0] == guild_id and row[1] == race_id:
+            if len(row) >= 6 and row[4] and row[5]:
+                for channel_id, message_id in zip(row[5].split(","), row[4].split(",")):
+                    if channel_id.strip() and message_id.strip():
+                        deliveries.append((channel_id.strip(), message_id.strip()))
             ws.delete_rows(idx + 1)
-    queue = _NEWS_QUEUES.get(guild_id, [])
-    if queue:
-        _NEWS_QUEUES[guild_id] = [
-            item for item in queue if item[0] != race_id
-        ]
+
+    qws = _queue_sheet()
+    qrows = qws.get_all_values()
+    for idx in range(len(qrows) - 1, 0, -1):
+        if len(qrows[idx]) >= 2 and qrows[idx][0] == guild_id and qrows[idx][1] == race_id:
+            qws.delete_rows(idx + 1)
+    return deliveries
+
+
+async def retract_race_news(bot, deliveries):
+    for channel_id, message_id in deliveries or []:
+        channel = bot.get_channel(int(channel_id))
+        if channel is None:
+            try:
+                channel = await bot.fetch_channel(int(channel_id))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException, ValueError) as exc:
+                print(f"Race news channel fetch error for {channel_id}: {exc}")
+                continue
+        try:
+            message = await channel.fetch_message(int(message_id))
+            await message.delete()
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException, ValueError) as exc:
+            print(f"Race news retract error for {channel_id}/{message_id}: {exc}")
+
+
+def delete_session_news(guild_id, session_id):
+    return delete_race_news(guild_id, session_id)
 
 
 def _int(value):
@@ -209,8 +243,43 @@ def build_session_news(guild_id, session_id):
     return stories
 
 
-_NEWS_QUEUES: dict[str, list[tuple[str, str, dict]]] = {}
+NEWS_QUEUE_SHEET = "RaceNewsQueue"
+NEWS_QUEUE_HEADER = ["Guild ID", "Source ID", "Story Type", "Article JSON", "Queued At"]
 _NEWS_WORKERS: dict[str, asyncio.Task] = {}
+
+
+def _queue_sheet():
+    import gspread
+    import sheets
+    from config import SPREADSHEET_ID
+    sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
+    try:
+        ws = sh.worksheet(NEWS_QUEUE_SHEET)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=NEWS_QUEUE_SHEET, rows=2000, cols=len(NEWS_QUEUE_HEADER))
+        ws.append_row(NEWS_QUEUE_HEADER)
+        return ws
+    if len(ws.row_values(1)) < len(NEWS_QUEUE_HEADER):
+        ws.update("A1", [NEWS_QUEUE_HEADER])
+    return ws
+
+
+def _queued_items(guild_id: str) -> list[tuple[str, str, dict, int]]:
+    rows = _queue_sheet().get_all_values()
+    out = []
+    for idx, row in enumerate(rows[1:], start=2):
+        if len(row) < 4 or row[0] != str(guild_id):
+            continue
+        try:
+            article = json.loads(row[3])
+        except (TypeError, ValueError):
+            continue
+        out.append((row[1], row[2], article, idx))
+    return out
+
+
+def _remove_queued_row(row_index: int):
+    _queue_sheet().delete_rows(row_index)
 _MIN_NEWS_COOLDOWN_MINUTES = 10
 _DAILY_NEWS_WINDOW_MINUTES = 24 * 60
 
@@ -222,19 +291,28 @@ def _news_cooldown_minutes(planned_total: int) -> int:
 
 
 def _queue_news(guild_id: str, source_id: str, stories: list[tuple[str, dict]]) -> int:
-    queue = _NEWS_QUEUES.setdefault(guild_id, [])
-    existing = {(source_id, story_type) for story_type, _, _ in queue}
+    queue = _queued_items(guild_id)
+    existing = {(item[0], item[1]) for item in queue}
     daily_limit = get_daily_article_limit()
     current_count = get_article_count_today(guild_id)
     available = max(0, daily_limit - current_count - len(queue))
+    ws = _queue_sheet()
     added = 0
+    import sheets
+    queued_at = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
     for story_type, article in stories:
         if added >= available:
             break
         key = (source_id, story_type)
         if key in existing or _published(guild_id, source_id, story_type):
             continue
-        queue.append((source_id, story_type, article))
+        ws.append_row([
+            guild_id,
+            source_id,
+            story_type,
+            json.dumps(article, ensure_ascii=False),
+            queued_at,
+        ])
         existing.add(key)
         added += 1
     return added
@@ -256,7 +334,7 @@ def _last_published_at(guild_id: str) -> datetime | None:
 async def _news_worker(bot, guild_id: str):
     try:
         while True:
-            queue = _NEWS_QUEUES.get(guild_id, [])
+            queue = await asyncio.to_thread(_queued_items, guild_id)
             if not queue:
                 return
 
@@ -277,30 +355,34 @@ async def _news_worker(bot, guild_id: str):
                     await asyncio.sleep(min(remaining, 300))
                     continue
 
-            source_id, story_type, article = queue[0]
+            source_id, story_type, article, row_index = queue[0]
+            if await asyncio.to_thread(_published, guild_id, source_id, story_type):
+                await asyncio.to_thread(_remove_queued_row, row_index)
+                continue
+
             cfg = await asyncio.to_thread(get_paddock_config, guild_id)
             outputs = [item["channel_id"] for item in cfg["output_channels"]]
             if not outputs:
                 return
 
             embed = _embed(article)
-            sent = False
+            deliveries = []
             for channel_id in outputs:
                 channel = bot.get_channel(int(channel_id))
                 if channel is None:
                     continue
                 try:
-                    await channel.send(
+                    message = await channel.send(
                         embed=embed,
                         allowed_mentions=discord.AllowedMentions.none(),
                     )
-                    sent = True
+                    deliveries.append((channel_id, message.id))
                 except (discord.Forbidden, discord.HTTPException) as exc:
                     print(f"News output error in channel {channel_id}: {exc}")
 
-            if sent:
-                await asyncio.to_thread(_mark, guild_id, source_id, story_type)
-                queue.pop(0)
+            if deliveries:
+                await asyncio.to_thread(_mark, guild_id, source_id, story_type, deliveries)
+                await asyncio.to_thread(_remove_queued_row, row_index)
             else:
                 await asyncio.sleep(60)
     except asyncio.CancelledError:
@@ -310,7 +392,14 @@ async def _news_worker(bot, guild_id: str):
 
 
 def get_news_queue_length(guild_id: str) -> int:
-    return len(_NEWS_QUEUES.get(guild_id, []))
+    return len(_queued_items(guild_id))
+
+
+async def resume_news_workers(bot) -> None:
+    rows = await asyncio.to_thread(lambda: _queue_sheet().get_all_values())
+    guild_ids = {item[0] for item in rows[1:] if item and item[0]}
+    for guild_id in guild_ids:
+        _start_news_worker(bot, guild_id)
 
 
 def _start_news_worker(bot, guild_id: str):
@@ -336,19 +425,19 @@ async def _publish_immediate_story(bot, guild_id, source_id, story_type, article
     if not outputs:
         return False
     embed = _embed(article)
-    sent = False
+    deliveries = []
     for channel_id in outputs:
         channel = bot.get_channel(int(channel_id))
         if channel is None:
             continue
         try:
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-            sent = True
+            message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            deliveries.append((channel_id, message.id))
         except (discord.Forbidden, discord.HTTPException) as exc:
             print(f"Immediate news output error in channel {channel_id}: {exc}")
-    if sent:
-        await asyncio.to_thread(_mark, guild_id, source_id, story_type)
-    return sent
+    if deliveries:
+        await asyncio.to_thread(_mark, guild_id, source_id, story_type, deliveries)
+    return bool(deliveries)
 
 
 async def publish_session_news(bot, guild_id, session_id):
@@ -362,21 +451,19 @@ async def publish_session_news(bot, guild_id, session_id):
 
     # Confirmed Qualification/Sprint result is the priority update:
     # publish its main report immediately, independent of queue/cooldown.
-    published = 1 if await _publish_immediate_story(
-        bot, guild_id, session_id, stories[0][0], stories[0][1]
-    ) else 0
-    queued_stories = stories[1:]
+    try:
+        published = 1 if await _publish_immediate_story(
+            bot, guild_id, session_id, stories[0][0], stories[0][1]
+        ) else 0
+    except Exception as exc:
+        print(f"Immediate session news error: {exc}")
+        published = 0
+    queued_stories = stories[1:] if published else stories
     added = await asyncio.to_thread(_queue_news, guild_id, session_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
     skipped = max(0, len(queued_stories) - added)
     return {"published": published, "queued": added, "skipped": skipped}
-
-
-
-
-def delete_session_news(guild_id, session_id):
-    delete_race_news(guild_id, session_id)
 
 
 def _article(headline: str, lead: str, body: list[str], facts: list[str], category: str) -> dict:
@@ -764,6 +851,39 @@ def build_race_news(guild_id, race_id):
         return []
 
     rows = _rows(results, race_id)
+
+    # Pole is sourced once from Qualification P1; RaceMeta is legacy-only.
+    if not race.get("pole_driver"):
+        try:
+            import sheets
+            season = int(float(sheets.get_development_config().get("season", 1)))
+            for session in get_sessions(guild_id, "QUALIFICATION"):
+                try:
+                    session_season = int(float(session.get("season") or 1))
+                except (TypeError, ValueError):
+                    session_season = 1
+                if (
+                    session_season != season
+                    or str(session.get("round", "")) != str(race.get("round", ""))
+                    or str(session.get("division", "")).strip().casefold() != str(race.get("division", "")).strip().casefold()
+                ):
+                    continue
+                pole_row = next(
+                    (
+                        row for row in get_session_results(session["session_id"])
+                        if _int(row.get("pos")) == 1
+                        and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+                    ),
+                    None,
+                )
+                if pole_row:
+                    race = dict(race)
+                    race["pole_driver"] = str(pole_row.get("driver", "")).strip()
+                    race["pole_time"] = str(pole_row.get("time", "")).strip()
+                break
+        except Exception:
+            pass
+
     stories = [("race_result", _race_article(race, rows))]
 
     # Build a small set of evidence-backed secondary angles so the Paddock
@@ -910,10 +1030,14 @@ async def publish_race_news(bot, guild_id, race_id):
 
     # Confirmed Race result is the priority update:
     # publish the main race report immediately, independent of queue/cooldown.
-    published = 1 if await _publish_immediate_story(
-        bot, guild_id, race_id, stories[0][0], stories[0][1]
-    ) else 0
-    queued_stories = stories[1:]
+    try:
+        published = 1 if await _publish_immediate_story(
+            bot, guild_id, race_id, stories[0][0], stories[0][1]
+        ) else 0
+    except Exception as exc:
+        print(f"Immediate race news error: {exc}")
+        published = 0
+    queued_stories = stories[1:] if published else stories
     added = await asyncio.to_thread(_queue_news, guild_id, race_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)

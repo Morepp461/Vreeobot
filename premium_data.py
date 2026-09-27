@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Iterable
+import threading
 
 import sheets
 
@@ -23,6 +24,8 @@ ARCHIVE_HEADER = [
 HALL_HEADER = [
     "Season", "Type", "Rank", "Team", "Driver", "Total Upgrade", "Source", "Recorded At",
 ]
+
+_DEVELOPMENT_EVENT_LOCK = threading.Lock()
 
 
 def _sheet(name: str, header: list[str]):
@@ -76,12 +79,32 @@ def record_development_event(
         ])
         detail.append(f"{name} +{int(amount)}")
 
-    if history_rows:
-        history.append_rows(history_rows)
-    audit.append_row([
-        timestamp, "DEVELOPMENT_UPGRADE", str(user_id), user_name,
-        scope, target, "; ".join(detail),
-    ])
+    with _DEVELOPMENT_EVENT_LOCK:
+        history_rows_existing = history.get_all_values()
+        audit_rows_existing = audit.get_all_values()
+        data = []
+
+        if history_rows:
+            history_start = len(history_rows_existing) + 1
+            history_end = history_start + len(history_rows) - 1
+            data.append({
+                "range": f"'{HISTORY_SHEET}'!A{history_start}:L{history_end}",
+                "values": history_rows,
+            })
+
+        audit_row = len(audit_rows_existing) + 1
+        data.append({
+            "range": f"'{AUDIT_SHEET}'!A{audit_row}:G{audit_row}",
+            "values": [[
+                timestamp, "DEVELOPMENT_UPGRADE", str(user_id), user_name,
+                scope, target, "; ".join(detail),
+            ]],
+        })
+        sheets.get_development_spreadsheet().values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
+
 
 
 def get_history_count() -> int:
@@ -189,18 +212,19 @@ def add_hall_of_fame_entry(
 def archive_current_season() -> dict:
     cfg = sheets.get_development_config()
     archive = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
-    existing = archive.get_all_values()
+    hall = _sheet(HALL_SHEET, HALL_HEADER)
+    existing_archive = archive.get_all_values()
     season_key = str(cfg["season"])
-    if any(len(row) >= 3 and row[0].strip() == season_key for row in existing[1:]):
+    if any(len(row) >= 3 and row[0].strip() == season_key for row in existing_archive[1:]):
         return {"season": cfg["season"], "teams": 0, "drivers": 0, "already_archived": True}
 
     data = sheets.get_leaderboard_data()
     timestamp = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
-    rows = []
+    archive_rows = []
     hall_entries = []
 
     for rank, item in enumerate(data.get("teams", []), start=1):
-        rows.append([
+        archive_rows.append([
             season_key, timestamp, "TEAM", str(rank),
             item["team"], "", str(item["total_upgrade"]),
         ])
@@ -211,7 +235,7 @@ def archive_current_season() -> dict:
             })
 
     for rank, item in enumerate(data.get("drivers", []), start=1):
-        rows.append([
+        archive_rows.append([
             season_key, timestamp, "DRIVER", str(rank),
             item["team"], item["driver"], str(item["total_upgrade"]),
         ])
@@ -221,33 +245,65 @@ def archive_current_season() -> dict:
                 "team": item["team"], "driver": item["driver"], "total": item["total_upgrade"],
             })
 
-    if rows:
-        archive.append_rows(rows)
-    _append_hall_rows(hall_entries, "AUTO_ARCHIVE")
+    existing_hall = hall.get_all_values()
+    existing_keys = {
+        (str(row[0]).strip(), str(row[1]).strip().upper(), str(row[2]).strip(),
+         str(row[3]).strip().casefold(), str(row[4]).strip().casefold())
+        for row in existing_hall[1:] if len(row) >= 5
+    }
+    hall_rows = []
+    for entry in hall_entries:
+        key = (
+            str(entry["season"]), str(entry["type"]).upper(), str(entry["rank"]),
+            str(entry.get("team", "")).strip().casefold(),
+            str(entry.get("driver", "")).strip().casefold(),
+        )
+        if key in existing_keys:
+            continue
+        hall_rows.append([
+            str(entry["season"]), str(entry["type"]).upper(), str(entry["rank"]),
+            entry.get("team", ""), entry.get("driver", ""), str(entry["total"]),
+            "AUTO_ARCHIVE", timestamp,
+        ])
+
+    values = []
+    if archive_rows:
+        start = len(existing_archive) + 1
+        values.append({
+            "range": f"'{ARCHIVE_SHEET}'!A{start}:G{start + len(archive_rows) - 1}",
+            "values": archive_rows,
+        })
+    if hall_rows:
+        start = len(existing_hall) + 1
+        values.append({
+            "range": f"'{HALL_SHEET}'!A{start}:H{start + len(hall_rows) - 1}",
+            "values": hall_rows,
+        })
+    if values:
+        sheets.get_development_spreadsheet().values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": values,
+        })
     return {
         "season": cfg["season"],
         "teams": len(data.get("teams", [])),
         "drivers": len(data.get("drivers", [])),
+        "already_archived": False,
     }
 
 
-def get_hall_of_fame() -> list[dict]:
-    ws = _sheet(HALL_SHEET, HALL_HEADER)
-    records = ws.get_all_values()
-    rows = []
-    for row in records[1:]:
-        if len(row) < 6:
-            continue
-        try:
-            season = int(float(row[0]))
-            rank = int(float(row[2]))
-            total = float(row[5])
-        except (TypeError, ValueError):
-            continue
-        rows.append({
-            "season": str(season), "type": row[1].strip().upper(), "rank": rank,
-            "team": row[3].strip(), "driver": row[4].strip(), "total": total,
-            "source": row[6].strip() if len(row) > 6 else "",
-        })
-    rows.sort(key=lambda r: (int(r["season"]), r["type"], r["rank"]), reverse=True)
-    return rows
+def rollback_current_season_archive(season: int) -> None:
+    season_key = str(season)
+    archive = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    hall = _sheet(HALL_SHEET, HALL_HEADER)
+    archive_rows = archive.get_all_values()
+    hall_rows = hall.get_all_values()
+    delete_archive = [idx for idx, row in enumerate(archive_rows[1:], start=2) if row and str(row[0]).strip() == season_key]
+    delete_hall = [
+        idx for idx, row in enumerate(hall_rows[1:], start=2)
+        if len(row) >= 7 and str(row[0]).strip() == season_key and str(row[6]).strip().upper() == "AUTO_ARCHIVE"
+    ]
+    for idx in reversed(delete_archive):
+        archive.delete_rows(idx)
+    for idx in reversed(delete_hall):
+        hall.delete_rows(idx)

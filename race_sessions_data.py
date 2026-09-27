@@ -1,6 +1,8 @@
 from __future__ import annotations
 import uuid
+import threading
 from datetime import datetime
+import time
 from typing import Any
 import gspread
 import sheets
@@ -8,15 +10,21 @@ from config import SPREADSHEET_ID
 
 SESSION_META_SHEET="RaceSessionMeta"
 SESSION_RESULTS_SHEET="RaceSessionResults"
-SESSION_META_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Fastest Lap Driver","Fastest Lap Time","Pole Driver","Pole Time","Source Filename","Import Hash","Imported At"]
-SESSION_RESULTS_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Pos","Driver Number","Driver","Team","Grid","Time","Gap","Status","Tyres"]
+SESSION_META_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Fastest Lap Driver","Fastest Lap Time","Pole Driver","Pole Time","Source Filename","Import Hash","Imported At","Season"]
+SESSION_RESULTS_HEADER=["Session ID","Guild ID","Round","Circuit","Session Type","Division","Pos","Driver Number","Driver","Team","Grid","Time","Gap","Status","Tyres","Season"]
+
+_SESSION_WRITE_LOCK = threading.Lock()
 
 # Analytics commands can request the same session data many times (dashboard,
 # records, period, championship). Cache the read-only snapshots and invalidate
 # them whenever a session is written/deleted.
 _SESSION_META_CACHE: dict[str, list[dict[str, Any]]] = {}
+_SESSION_META_CACHE_TS: dict[str, float] = {}
 _SESSION_RESULTS_CACHE: dict[str, list[dict[str, Any]]] = {}
+_SESSION_RESULTS_CACHE_TS: dict[str, float] = {}
 _SESSION_RESULTS_SNAPSHOT: dict[str, list[dict[str, Any]]] | None = None
+_SESSION_RESULTS_SNAPSHOT_TS = 0.0
+_SESSION_CACHE_TTL = 120.0
 
 def _sheet(name, header):
     sh=sheets.get_client().open_by_key(SPREADSHEET_ID)
@@ -28,13 +36,18 @@ def _sheet(name, header):
     return ws
 
 def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
-    _SESSION_META_CACHE.pop(str(guild_id), None)
+    guild_key = str(guild_id)
+    _SESSION_META_CACHE.pop(guild_key, None)
+    _SESSION_META_CACHE_TS.pop(guild_key, None)
     if session_id:
         _SESSION_RESULTS_CACHE.pop(str(session_id), None)
+        _SESSION_RESULTS_CACHE_TS.pop(str(session_id), None)
     else:
         _SESSION_RESULTS_CACHE.clear()
-    global _SESSION_RESULTS_SNAPSHOT
+        _SESSION_RESULTS_CACHE_TS.clear()
+    global _SESSION_RESULTS_SNAPSHOT, _SESSION_RESULTS_SNAPSHOT_TS
     _SESSION_RESULTS_SNAPSHOT = None
+    _SESSION_RESULTS_SNAPSHOT_TS = 0.0
 
 def find_session_by_hash(import_hash):
     for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
@@ -45,18 +58,105 @@ def find_session_by_hash(import_hash):
         else:
             stored_hash = ""
         if stored_hash == import_hash:
-            return {"session_id":row[0],"round":row[2],"circuit":row[3],"session_type":row[4]}
+            return {
+                "session_id": row[0],
+                "round": row[2],
+                "circuit": row[3],
+                "session_type": row[4],
+                "division": row[5] if len(row) > 5 else "",
+                "season": row[13] if len(row) > 13 else "",
+            }
+    return None
+
+
+def find_session_by_event(guild_id, season, round_no, session_type, division):
+    season_key = str(int(float(season)))
+    session_key = str(session_type).strip().upper()
+    division_key = str(division).strip().casefold()
+    for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
+        if len(row) < 14:
+            continue
+        if (
+            str(row[1]).strip() == str(guild_id).strip()
+            and str(row[2]).strip() == str(round_no).strip()
+            and str(row[4]).strip().upper() == session_key
+            and str(row[5]).strip().casefold() == division_key
+            and str(row[13]).strip() == season_key
+        ):
+            return {"session_id": row[0], "round": row[2], "session_type": row[4], "division": row[5], "season": row[13]}
     return None
 
 def save_session(guild_id,round_no,circuit,session_type,division,source_filename,import_hash,results,fastest_lap_driver="",fastest_lap_time="",pole_driver="",pole_time=""):
-    if session_type not in {"QUALIFICATION","SPRINT"}: raise ValueError("Session type tidak valid.")
-    if find_session_by_hash(import_hash): raise ValueError("Screenshot session ini sudah pernah diimport.")
-    sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
-    now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
-    _sheet(SESSION_META_SHEET,SESSION_META_HEADER).append_row([sid,guild_id,round_no,circuit,session_type,division,fastest_lap_driver,fastest_lap_time,pole_driver,pole_time,source_filename,import_hash,now])
-    rows=[[sid,guild_id,round_no,circuit,session_type,division,r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),r.get("tyres","")] for r in results]
-    if rows: _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).append_rows(rows)
-    _invalidate_session_cache(guild_id, sid)
+    if session_type not in {"QUALIFICATION","SPRINT"}:
+        raise ValueError("Session type tidak valid.")
+    season = int(float(sheets.get_development_config().get("season", 1)))
+    cfg = sheets.get_guild_config(guild_id)
+    current_round = str(cfg.get("current_round", "")).strip() if cfg else ""
+    if not current_round:
+        raise ValueError("Calendar Current belum dikonfigurasi.")
+    if str(round_no).strip() != current_round:
+        raise ValueError(
+            f"Session hanya boleh disimpan untuk Calendar Current (Round {current_round}), bukan Round {round_no}."
+        )
+
+    if session_type == "QUALIFICATION":
+        pole_row = next(
+            (item for item in results if str(item.get("pos", "")).strip() == "1"),
+            None,
+        )
+        if pole_row:
+            pole_driver = str(pole_row.get("driver", "")).strip()
+            pole_time = str(pole_row.get("time", "")).strip()
+        else:
+            pole_driver = ""
+            pole_time = ""
+
+    with _SESSION_WRITE_LOCK:
+        if find_session_by_hash(import_hash):
+            raise ValueError("Session ini sudah pernah diimport.")
+        existing_event = find_session_by_event(guild_id, season, round_no, session_type, division)
+        if existing_event:
+            raise ValueError(
+                f"{session_type.title()} {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['session_id']}."
+            )
+
+        sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+        now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+        meta_ws=_sheet(SESSION_META_SHEET,SESSION_META_HEADER)
+        result_ws=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER)
+        meta_records=meta_ws.get_all_values()
+        result_records=result_ws.get_all_values()
+        meta_row=len(meta_records)+1
+        result_row=len(result_records)+1
+        if meta_row > meta_ws.row_count:
+            meta_ws.resize(rows=meta_row + 100)
+        if results:
+            result_end_row = result_row + len(results) - 1
+            if result_end_row > result_ws.row_count:
+                result_ws.resize(rows=result_end_row + 100)
+        rows=[[
+            sid,guild_id,round_no,circuit,session_type,division,
+            r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),
+            r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),"",str(season)
+        ] for r in results]
+        data=[{
+            "range": f"'{SESSION_META_SHEET}'!A{meta_row}:N{meta_row}",
+            "values": [[
+                sid,guild_id,round_no,circuit,session_type,division,
+                fastest_lap_driver,fastest_lap_time,pole_driver,pole_time,
+                source_filename,import_hash,now,str(season)
+            ]],
+        }]
+        if rows:
+            data.append({
+                "range": f"'{SESSION_RESULTS_SHEET}'!A{result_row}:P{result_row + len(rows) - 1}",
+                "values": rows,
+            })
+        sheets.get_client().open_by_key(SPREADSHEET_ID).values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
+    _invalidate_session_cache(guild_id,sid)
     try:
         from race_analytics_data import invalidate_analytics_cache
         invalidate_analytics_cache(guild_id)
@@ -66,15 +166,17 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
 
 def get_sessions(guild_id,session_type=None):
     guild_key = str(guild_id)
-    if guild_key not in _SESSION_META_CACHE:
+    now = time.monotonic()
+    if guild_key not in _SESSION_META_CACHE or now - _SESSION_META_CACHE_TS.get(guild_key, 0.0) >= _SESSION_CACHE_TTL:
         out=[]
         for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
             if len(row)<6 or row[1]!=guild_key: continue
-            if len(row) >= 13:
-                out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":row[6],"fastest_lap_time":row[7],"pole_driver":row[8],"pole_time":row[9],"source_filename":row[10],"import_hash":row[11],"imported_at":row[12]})
+            if len(row) >= 14:
+                out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":row[6],"fastest_lap_time":row[7],"pole_driver":row[8],"pole_time":row[9],"source_filename":row[10],"import_hash":row[11],"imported_at":row[12],"season":row[13]})
             else:
-                out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":"","fastest_lap_time":"","pole_driver":"","pole_time":"","source_filename":row[6] if len(row)>6 else "","import_hash":row[7] if len(row)>7 else "","imported_at":row[8] if len(row)>8 else ""})
+                out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":"","fastest_lap_time":"","pole_driver":"","pole_time":"","source_filename":row[6] if len(row)>6 else "","import_hash":row[7] if len(row)>7 else "","imported_at":row[8] if len(row)>8 else "","season":row[13] if len(row)>13 else ""})
         _SESSION_META_CACHE[guild_key] = out
+        _SESSION_META_CACHE_TS[guild_key] = now
     out = _SESSION_META_CACHE[guild_key]
     if session_type:
         return [item for item in out if item.get("session_type") == session_type]
@@ -82,12 +184,13 @@ def get_sessions(guild_id,session_type=None):
 
 def get_session_results(session_id):
     session_key = str(session_id)
+    now = time.monotonic()
     cached = _SESSION_RESULTS_CACHE.get(session_key)
-    if cached is not None:
+    if cached is not None and now - _SESSION_RESULTS_CACHE_TS.get(session_key, 0.0) < _SESSION_CACHE_TTL:
         return list(cached)
 
-    global _SESSION_RESULTS_SNAPSHOT
-    if _SESSION_RESULTS_SNAPSHOT is None:
+    global _SESSION_RESULTS_SNAPSHOT, _SESSION_RESULTS_SNAPSHOT_TS
+    if _SESSION_RESULTS_SNAPSHOT is None or now - _SESSION_RESULTS_SNAPSHOT_TS >= _SESSION_CACHE_TTL:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for row in _sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER).get_all_values()[1:]:
             if not row:
@@ -96,18 +199,25 @@ def get_session_results(session_id):
                 "session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],
                 "session_type":row[4],"division":row[5],"pos":row[6],"driver_number":row[7],
                 "driver":row[8],"team":row[9],"grid":row[10],"time":row[11],"gap":row[12],
-                "status":row[13],"tyres":row[14] if len(row)>14 else "",
+                "status":row[13],"season":row[15] if len(row)>15 else "",
             }
             grouped.setdefault(str(row[0]), []).append(item)
         _SESSION_RESULTS_SNAPSHOT = grouped
+        _SESSION_RESULTS_SNAPSHOT_TS = now
 
     out = _SESSION_RESULTS_SNAPSHOT.get(session_key, [])
     _SESSION_RESULTS_CACHE[session_key] = out
+    _SESSION_RESULTS_CACHE_TS[session_key] = now
     return list(out)
 
 def delete_session(session_id,guild_id):
     session=next((x for x in get_sessions(guild_id) if x["session_id"]==session_id),None)
     if not session: raise ValueError(f"Session ID {session_id} tidak ditemukan.")
+    if str(session.get("session_type", "")).upper() == "QUALIFICATION":
+        from race_results_data import find_race_by_event
+        season = session.get("season") or 1
+        if find_race_by_event(guild_id, season, session["round"], session["division"]):
+            raise ValueError("Qualification tidak boleh direset sebelum Race pada event/divisi tersebut direset.")
     rw=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER); rows=rw.get_all_values(); deleted=0
     for idx in range(len(rows),1,-1):
         if rows[idx-1] and rows[idx-1][0]==session_id: rw.delete_rows(idx); deleted+=1

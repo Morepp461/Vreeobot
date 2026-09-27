@@ -53,6 +53,7 @@ def _field_lines(items: list[str], empty: str = "—") -> str:
 class RaceAnalytics(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._analytics_slot = asyncio.Semaphore(1)
 
     group = app_commands.Group(
         name="race-analytics",
@@ -60,15 +61,23 @@ class RaceAnalytics(commands.Cog):
     )
 
     async def _load(self, guild_id: str):
+        await self._analytics_slot.acquire()
+        task = asyncio.create_task(asyncio.to_thread(get_analytics_snapshot, guild_id))
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(get_analytics_snapshot, guild_id),
-                timeout=20.0,
-            )
+            return await asyncio.wait_for(asyncio.shield(task), timeout=20.0)
         except asyncio.TimeoutError as exc:
+            task.add_done_callback(lambda _: self._analytics_slot.release())
             raise RuntimeError(
-                "Race Analytics terlalu lama membaca Race Result. Coba lagi setelah beberapa detik."
+                "Race Analytics terlalu lama membaca Race Result. Proses Sheets yang sedang berjalan dibiarkan selesai agar request berikutnya tidak menumpuk."
             ) from exc
+        except asyncio.CancelledError:
+            task.add_done_callback(lambda _: self._analytics_slot.release())
+            raise
+        except Exception:
+            self._analytics_slot.release()
+            raise
+        else:
+            self._analytics_slot.release()
 
     async def cog_app_command_error(
         self,
@@ -523,7 +532,7 @@ class RaceAnalytics(commands.Cog):
         classification = [
             f"**P{row.get('pos','—')}** {row.get('driver','—')} — {row.get('team','—')} • "
             f"G{row.get('grid','—')} • {row.get('time') or row.get('gap') or '—'} • "
-            f"{row.get('tyres') or 'Tyre —'} • {row.get('status') or 'FINISHED'}"
+            f"{row.get('status') or 'FINISHED'}"
             for row in rows
         ]
         chunks, current, current_len = [], [], 0
@@ -622,7 +631,7 @@ class RaceAnalytics(commands.Cog):
         embed.add_field(name="Drivers Championship", value=_field_lines(d_lines), inline=False)
         embed.add_field(name="Teams Championship", value=_field_lines(t_lines), inline=False)
         scoring = standings["scoring"]
-        embed.set_footer(text=f"GP points: {scoring['gp_points']} • Sprint table configurable • FL bonus: {scoring['fastest_lap_bonus']}")
+        embed.set_footer(text=f"GP points: {scoring['gp_points']} • Sprint table configurable • Pole bonus: {scoring['pole_bonus']} • Fastest Lap: info only")
         await interaction.followup.send(embed=embed)
 
 

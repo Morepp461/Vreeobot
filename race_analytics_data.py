@@ -4,6 +4,8 @@ from collections import defaultdict
 import time
 from typing import Any
 
+import sheets
+
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
 from championship_data import get_scoring, race_points, points_for_position
 from race_sessions_data import get_sessions, get_session_results
@@ -29,23 +31,45 @@ _ANALYTICS_SNAPSHOT_CACHE: dict[str, tuple[float, tuple[list[dict[str, Any]], li
 _ANALYTICS_CACHE_TTL = 120.0
 
 
+def _season_key(value: Any) -> int:
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return 1
+
+
 def invalidate_analytics_cache(guild_id: str | None = None):
     if guild_id is None:
         _ANALYTICS_SNAPSHOT_CACHE.clear()
-    else:
-        _ANALYTICS_SNAPSHOT_CACHE.pop(str(guild_id), None)
+        return
+    prefix = f"{str(guild_id)}:"
+    for key in list(_ANALYTICS_SNAPSHOT_CACHE):
+        if key.startswith(prefix):
+            _ANALYTICS_SNAPSHOT_CACHE.pop(key, None)
 
 
-def get_analytics_snapshot(guild_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    key = str(guild_id)
+def get_analytics_snapshot(guild_id: str, season: int | str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    season_key = _season_key(
+        season if season is not None else sheets.get_development_config().get("season", 1)
+    )
+    key = f"{str(guild_id)}:{season_key}"
     cached = _ANALYTICS_SNAPSHOT_CACHE.get(key)
     now = time.monotonic()
     if cached and now - cached[0] < _ANALYTICS_CACHE_TTL:
         races, results = cached[1]
         return list(races), list(results)
-    snapshot = (get_all_races(key), get_all_results(key))
+
+    all_races = get_all_races(str(guild_id))
+    all_results = get_all_results(str(guild_id))
+    races = [r for r in all_races if _season_key(r.get("season")) == season_key]
+    race_ids = {str(r.get("race_id", "")) for r in races}
+    results = [
+        r for r in all_results
+        if _season_key(r.get("season")) == season_key and str(r.get("race_id", "")) in race_ids
+    ]
+    snapshot = (races, results)
     _ANALYTICS_SNAPSHOT_CACHE[key] = (now, snapshot)
-    return list(snapshot[0]), list(snapshot[1])
+    return list(races), list(results)
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
@@ -68,6 +92,7 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
             "import_hash": row[10] if len(row) > 10 else "",
             "imported_at": row[11] if len(row) > 11 else "",
             "division": row[12] if len(row) > 12 else "",
+            "season": row[13] if len(row) > 13 else "",
         })
     rows.sort(key=lambda r: (_int(r["round"]) if _int(r["round"]) is not None else 9999, str(r["round"])))
     return rows
@@ -92,8 +117,8 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
             "time": row[9] if len(row) > 9 else "",
             "gap": row[10] if len(row) > 10 else "",
             "status": row[11] if len(row) > 11 else "",
-            "tyres": row[12] if len(row) > 12 else "",
-            "division": row[13] if len(row) > 13 else "",
+            "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
+            "season": row[14] if len(row) > 14 else "",
         })
     return rows
 
@@ -316,6 +341,8 @@ def rivalry_profile(
     race = pair_battle(results, "race_id")
     sprint_rows, qualifying_rows = [], []
     for session in get_sessions(guild_id):
+        if _season_key(session.get("season")) != _season_key(season):
+            continue
         session_rows = get_session_results(session["session_id"])
         session_type = str(session.get("session_type", "")).upper()
         if session_type == "SPRINT":
@@ -384,8 +411,24 @@ def rivalry_profile(
         }
 
     sa, sb = race_driver_stat(a), race_driver_stat(b)
-    pole_a = sum(_key(r.get("pole_driver", "")) == ak for r in races)
-    pole_b = sum(_key(r.get("pole_driver", "")) == bk for r in races)
+    pole_a = pole_b = 0
+    for session in get_sessions(guild_id, "QUALIFICATION"):
+        if _season_key(session.get("season")) != _season_key(season):
+            continue
+        pole_row = next(
+            (
+                row for row in get_session_results(session["session_id"])
+                if _int(row.get("pos")) == 1
+                and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+            ),
+            None,
+        )
+        if pole_row:
+            pole_name = _key(pole_row.get("driver", ""))
+            if pole_name == ak:
+                pole_a += 1
+            elif pole_name == bk:
+                pole_b += 1
     fl_a = sum(_key(r.get("fastest_lap_driver", "")) == ak for r in races)
     fl_b = sum(_key(r.get("fastest_lap_driver", "")) == bk for r in races)
     dotd_a = sum(_key(r.get("driver_of_the_day", "")) == ak for r in races)
@@ -493,15 +536,29 @@ def milestone_stats(stats: dict[str, Any]) -> list[str]:
 
 
 def championship_standings(results: list[dict[str, Any]], races: list[dict[str, Any]], season: int | str) -> dict[str, list[dict[str, Any]]]:
-    scoring = get_scoring(season)
+    season_key = _season_key(season)
+    scoring = get_scoring(season_key)
+    races = [r for r in races if _season_key(r.get("season")) == season_key]
+    race_ids = {str(r.get("race_id", "")) for r in races}
+    results = [
+        r for r in results
+        if _season_key(r.get("season")) == season_key
+        and str(r.get("race_id", "")) in race_ids
+    ]
     race_map = {str(r["race_id"]): r for r in races}
     drivers: dict[str, dict[str, Any]] = {}
     teams: dict[str, dict[str, Any]] = {}
 
     def ensure(driver, team=""):
-        d = drivers.setdefault(driver.casefold(), {"name": driver, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
+        d = drivers.setdefault(driver.casefold(), {
+            "name": driver, "points": 0, "wins": 0, "podiums": 0,
+            "sprint_wins": 0, "finishes": {}, "starts": 0,
+        })
         if team:
-            teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
+            teams.setdefault(team.casefold(), {
+                "name": team, "points": 0, "wins": 0, "podiums": 0,
+                "sprint_wins": 0, "finishes": {}, "starts": 0,
+            })
         return d
 
     for row in results:
@@ -528,69 +585,81 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
                 t["wins"] += pos == 1
                 t["podiums"] += pos <= 3
 
-    # Sprint points come from imported Sprint sessions.
-    # Qualification contributes only the Pole bonus stored on RaceMeta.
     race_keys = {
         (str(r.get("round", "")), str(r.get("division", "")).strip().casefold())
         for r in races
     }
     guild_ids = {
         str(r.get("guild_id", ""))
-        for r in races + results
+        for r in races
         if r.get("guild_id")
     }
 
     for guild_id in guild_ids:
         for session in get_sessions(guild_id, "SPRINT"):
-            session_key = (str(session.get("round", "")), str(session.get("division", "")).strip().casefold())
+            if _season_key(session.get("season")) != season_key:
+                continue
+            session_key = (
+                str(session.get("round", "")),
+                str(session.get("division", "")).strip().casefold(),
+            )
             if session_key not in race_keys:
                 continue
             for row in get_session_results(session["session_id"]):
                 driver = str(row.get("driver", "")).strip()
                 team = str(row.get("team", "")).strip()
                 pos = _int(row.get("pos"))
+                status = str(row.get("status", "")).strip().upper()
                 if not driver:
                     continue
                 d = ensure(driver, team)
-                pts = points_for_position(pos, scoring["sprint_points"])
+                pts = 0 if status in {"DNF", "DSQ", "DQ", "DISQUALIFIED"} else points_for_position(pos, scoring["sprint_points"])
                 d["points"] += pts
-                # Sprint Winner is taken directly from the imported final
-                # Sprint classification: only P1 counts as a Sprint win.
-                if pos == 1:
+                if pos == 1 and status not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
                     d["sprint_wins"] += 1
                 if team:
                     teams[team.casefold()]["points"] += pts
-                    if pos == 1:
+                    if pos == 1 and status not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}:
                         teams[team.casefold()]["sprint_wins"] += 1
 
-    # Pole bonus is the only qualifying/race-metadata bonus in the league
-    # rules: P1 in Qualification earns 2 championship points. Fastest Lap is
-    # informational only and never contributes championship points.
-    for race in races:
-        pole_driver = str(race.get("pole_driver", "")).strip()
-        pole_bonus = 2
-
-        if pole_driver:
-            d = ensure(pole_driver, "")
-            d["points"] += pole_bonus
-            for row in results:
-                if (
-                    str(row.get("race_id", "")) == str(race.get("race_id", ""))
-                    and _key(row.get("driver", "")) == _key(pole_driver)
-                ):
-                    team = str(row.get("team", "")).strip()
-                    if team:
-                        teams.setdefault(team.casefold(), {"name": team, "points": 0, "wins": 0, "podiums": 0, "sprint_wins": 0, "finishes": {}, "starts": 0})
-                        teams[team.casefold()]["points"] += pole_bonus
-                    break
-
+        # Pole is derived exactly once from P1 of Qualification.
+        for session in get_sessions(guild_id, "QUALIFICATION"):
+            if _season_key(session.get("season")) != season_key:
+                continue
+            session_key = (
+                str(session.get("round", "")),
+                str(session.get("division", "")).strip().casefold(),
+            )
+            if session_key not in race_keys:
+                continue
+            pole_row = next(
+                (
+                    row for row in get_session_results(session["session_id"])
+                    if _int(row.get("pos")) == 1
+                    and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+                ),
+                None,
+            )
+            if not pole_row:
+                continue
+            pole_driver = str(pole_row.get("driver", "")).strip()
+            pole_team = str(pole_row.get("team", "")).strip()
+            if not pole_driver:
+                continue
+            d = ensure(pole_driver, pole_team)
+            d["points"] += int(scoring["pole_bonus"])
+            if pole_team:
+                teams[pole_team.casefold()]["points"] += int(scoring["pole_bonus"])
 
     def sort_key(item):
         finish_key = tuple(-item["finishes"].get(pos, 0) for pos in range(1, 51))
         return (-item["points"], finish_key, -item["starts"], item["name"].casefold())
 
-    return {"drivers": sorted(drivers.values(), key=sort_key), "teams": sorted(teams.values(), key=sort_key), "scoring": scoring}
-
+    return {
+        "drivers": sorted(drivers.values(), key=sort_key),
+        "teams": sorted(teams.values(), key=sort_key),
+        "scoring": scoring,
+    }
 
 
 def market_value_scores(
@@ -767,12 +836,8 @@ def season_records_after_race(results: list[dict[str, Any]], races: list[dict[st
     before = [r for r in results if r.get("race_id") in before_ids]
     current_ids = {r["race_id"] for r in ordered[:target_idx + 1]}
     current = [r for r in results if r.get("race_id") in current_ids]
-    season = 1
-    try:
-        import sheets as _sheets
-        season = _sheets.get_development_config().get("season", 1)
-    except Exception:
-        pass
+    target_race = ordered[target_idx]
+    season = _season_key(target_race.get("season"))
     before_rank = championship_standings(before, before_races, season)
     current_rank = championship_standings(current, ordered[:target_idx + 1], season)
     before_driver = {x["name"].casefold(): x for x in before_rank["drivers"]}

@@ -587,7 +587,7 @@ def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
         f'=IF(({base_formula})="","",({base_formula})+O{row_no})',
     )
 
-def sync_market_race_scores(
+def _sync_market_race_scores_once(
     performance: dict[str, float],
     achievement: dict[str, float],
     adjustments: dict[str, float] | None = None,
@@ -1068,27 +1068,36 @@ def read_driver_development(sheet_name: str) -> dict:
 
 
 def sync_driver_overall_to_market(nickname: str, overall: float | None) -> bool:
-    """Sync Driver Sheet L5 (Overall Skill) into Market Value column F."""
+    """Sync Driver Sheet L5 (Overall Skill) into Market Value column F with retries."""
     if overall is None:
         return False
-    try:
-        ws = get_market_sheet()
-        records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-        target = nickname.strip().casefold()
-        for idx, row in enumerate(records[6:], start=7):
-            if not row or not row[0]:
-                continue
-            if str(row[0]).strip().casefold() != target:
-                continue
-            if len(row) < 6:
-                ws.resize(cols=max(ws.col_count, 6))
-            ws.update_cell(idx, 6, overall)
-            global _MARKET_SYNC_AT
-            _MARKET_SYNC_AT = 0.0
-            _invalidate_market_cache()
-            return True
-    except Exception:
-        return False
+    target = nickname.strip().casefold()
+    last_error = None
+    for attempt in range(4):
+        try:
+            ws = get_market_sheet()
+            records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+            for idx, row in enumerate(records[6:], start=7):
+                if not row or not row[0]:
+                    continue
+                if str(row[0]).strip().casefold() != target:
+                    continue
+                if len(row) < 6:
+                    ws.resize(cols=max(ws.col_count, 6))
+                # Setting the same cell to the same value is idempotent, so
+                # transient Sheets failures can safely be retried.
+                ws.update_cell(idx, 6, overall)
+                global _MARKET_SYNC_AT
+                _MARKET_SYNC_AT = 0.0
+                _invalidate_market_cache()
+                return True
+            return False
+        except Exception as exc:
+            last_error = exc
+            if attempt < 3:
+                time.sleep(2 ** attempt)
+    if last_error:
+        print(f"Market Overall Skill sync failed after retries for {nickname}: {last_error}")
     return False
 
 
@@ -1189,6 +1198,24 @@ def add_development_points(sheet_name: str, scope: str, amount: int) -> dict:
             "used_dp": used,
             "available_dp": dev_point + amount - used,
         }
+
+def sync_market_race_scores(
+    performance: dict[str, float],
+    achievement: dict[str, float],
+    adjustments: dict[str, float] | None = None,
+) -> None:
+    """Sync race-derived Market Value inputs with idempotent retries."""
+    last_error = None
+    for attempt in range(4):
+        try:
+            _sync_market_race_scores_once(performance, achievement, adjustments)
+            return
+        except Exception as exc:
+            last_error = exc
+            if attempt < 3:
+                time.sleep(2 ** attempt)
+    raise RuntimeError("Market Value race sync gagal setelah beberapa percobaan.") from last_error
+
 
 
 def apply_development_upgrades(sheet_name: str, scope: str, category: str | None, selections: list[tuple[str, int]]) -> dict:

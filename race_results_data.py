@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+import threading
 from datetime import datetime
 from typing import Any
 
@@ -28,6 +29,7 @@ RACE_META_HEADER = [
     "Import Hash",
     "Imported At",
     "Division",
+    "Season",
 ]
 
 RACE_RESULTS_HEADER = [
@@ -45,7 +47,10 @@ RACE_RESULTS_HEADER = [
     "Status",
     "Tyres",
     "Division",
+    "Season",
 ]
+
+_RACE_WRITE_LOCK = threading.Lock()
 
 
 def _sheet(name: str, header: list[str]):
@@ -76,7 +81,26 @@ def find_race_by_hash(import_hash: str) -> dict[str, str] | None:
                 "guild_id": row[1],
                 "round": row[2],
                 "circuit": row[3],
+                "division": row[12] if len(row) > 12 else "",
+                "season": row[13] if len(row) > 13 else "",
             }
+    return None
+
+
+def find_race_by_event(guild_id: str, season: int | str, round_no: str, division: str) -> dict[str, str] | None:
+    season_key = str(int(float(season)))
+    division_key = str(division).strip().casefold()
+    ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    for row in ws.get_all_values()[1:]:
+        if len(row) < 14:
+            continue
+        if (
+            str(row[1]).strip() == str(guild_id).strip()
+            and str(row[2]).strip() == str(round_no).strip()
+            and str(row[12]).strip().casefold() == division_key
+            and str(row[13]).strip() == season_key
+        ):
+            return {"race_id": row[0], "round": row[2], "circuit": row[3], "division": row[12], "season": row[13]}
     return None
 
 
@@ -94,63 +118,94 @@ def save_race(
     import_hash: str,
     results: list[dict[str, Any]],
 ) -> str:
-    existing = find_race_by_hash(import_hash)
-    # Ensure this season's scoring profile exists before the race becomes authoritative.
-    season = sheets.get_development_config().get("season", 1)
+    season = int(float(sheets.get_development_config().get("season", 1)))
     get_scoring(season)
-    if existing:
-        raise ValueError(f"Race screenshot sudah pernah diimport sebagai {existing['race_id']}.")
 
-    race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
-    now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+    cfg = sheets.get_guild_config(guild_id)
+    current_round = str(cfg.get("current_round", "")).strip() if cfg else ""
+    if not current_round:
+        raise ValueError("Calendar Current belum dikonfigurasi.")
+    if str(round_no).strip() != current_round:
+        raise ValueError(
+            f"Race hanya boleh disimpan untuk Calendar Current (Round {current_round}), bukan Round {round_no}."
+        )
 
-    meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
-    meta_ws.append_row([
-        race_id,
-        guild_id,
-        round_no,
-        circuit,
-        fastest_lap_driver,
-        fastest_lap_time,
-        pole_driver,
-        pole_time,
-        driver_of_the_day,
-        source_filename,
-        import_hash,
-        now,
-        division,
-    ])
+    with _RACE_WRITE_LOCK:
+        existing = find_race_by_hash(import_hash)
+        if existing:
+            raise ValueError(f"Race ini sudah pernah diimport sebagai {existing['race_id']}.")
+        existing_event = find_race_by_event(guild_id, season, round_no, division)
+        if existing_event:
+            raise ValueError(
+                f"Race {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['race_id']}."
+            )
 
-    result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
-    rows = []
-    for result in results:
-        rows.append([
-            race_id,
-            guild_id,
-            round_no,
-            circuit,
-            result.get("pos", ""),
-            result.get("driver_number", ""),
-            result.get("driver", ""),
-            result.get("team", ""),
-            result.get("grid", ""),
-            result.get("time", ""),
-            result.get("gap", ""),
-            result.get("status", ""),
-            result.get("tyres", ""),
-            division,
-        ])
-    if rows:
-        result_ws.append_rows(rows)
+        # Qualification is mandatory for an event; Sprint remains optional.
+        from race_sessions_data import find_session_by_event
+        qualification = find_session_by_event(guild_id, season, round_no, "QUALIFICATION", division)
+        if not qualification:
+            raise ValueError(
+                f"Qualification {division} Round {round_no} Season {season} belum tersimpan. "
+                "Input Qualification terlebih dahulu sebelum Race."
+            )
 
-    # A confirmed race completes the current calendar round and moves Current forward.
-    sheets.advance_calendar_current(guild_id, round_no)
+        race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+        now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
+        meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+        result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
+
+        meta_records = meta_ws.get_all_values()
+        result_records = result_ws.get_all_values()
+        meta_row = len(meta_records) + 1
+        result_row = len(result_records) + 1
+
+        if meta_row > meta_ws.row_count:
+            meta_ws.resize(rows=meta_row + 100)
+        if results:
+            result_end_row = result_row + len(results) - 1
+            if result_end_row > result_ws.row_count:
+                result_ws.resize(rows=result_end_row + 100)
+
+        rows = [[
+            race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
+            result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
+            result.get("gap", ""), result.get("status", ""), "", division, str(season),
+        ] for result in results]
+
+        data = [{
+            "range": f"'{RACE_META_SHEET}'!A{meta_row}:N{meta_row}",
+            "values": [[
+                race_id, guild_id, round_no, circuit, fastest_lap_driver, fastest_lap_time,
+                pole_driver, pole_time, driver_of_the_day, source_filename, import_hash, now, division, str(season),
+            ]],
+        }]
+        if rows:
+            data.append({
+                "range": f"'{RACE_RESULTS_SHEET}'!A{result_row}:O{result_row + len(rows) - 1}",
+                "values": rows,
+            })
+        sheets.get_client().open_by_key(SPREADSHEET_ID).values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": data,
+        })
+
+        existing_divisions = {
+            str(row[12]).strip().casefold()
+            for row in meta_records[1:]
+            if len(row) >= 13
+            and str(row[1]).strip() == str(guild_id).strip()
+            and str(row[2]).strip() == str(round_no).strip()
+            and str(row[13]).strip() == str(season)
+        }
+        existing_divisions.add(str(division).strip().casefold())
+        if {"premio", "zwei"}.issubset(existing_divisions):
+            sheets.advance_calendar_current(guild_id, round_no)
+
     try:
         from race_analytics_data import invalidate_analytics_cache
         invalidate_analytics_cache(guild_id)
     except Exception:
         pass
-
     return race_id
 
 
@@ -254,6 +309,7 @@ def get_race(race_id: str) -> dict[str, Any] | None:
                 "import_hash": row[10],
                 "imported_at": row[11] if len(row) > 11 else "",
                 "division": row[12] if len(row) > 12 else "",
+                "season": row[13] if len(row) > 13 else "",
             }
     return None
 
@@ -277,7 +333,7 @@ def get_race_results(race_id: str) -> list[dict[str, str]]:
             "time": row[9],
             "gap": row[10],
             "status": row[11],
-            "tyres": row[12],
-            "division": row[13] if len(row) > 13 else "",
+            "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
+            "season": row[14] if len(row) > 14 else "",
         })
     return result
