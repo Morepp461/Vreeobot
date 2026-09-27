@@ -1955,9 +1955,18 @@ def log_ticket_close(guild_id: str, thread_id: str, closed_by_id: str, closed_by
     ws = get_ticket_log_sheet()
     records = ws.get_all_values()
     now = datetime.now(WIB)
+    closed_at = now.strftime("%Y-%m-%d %H:%M:%S")
     for idx, row in enumerate(records[1:], start=2):
         if len(row) >= 2 and row[0] == guild_id and row[1] == thread_id and (len(row) < 7 or not row[6]):
             ws.update_cell(idx, 7, closed_by_id)
             ws.update_cell(idx, 8, closed_by_name)
-            ws.update_cell(idx, 9, now.strftime("%Y-%m-%d %H:%M:%S"))
+            ws.update_cell(idx, 9, closed_at)
+            supabase_upsert("ticket_logs", [{
+                "guild_id": guild_id,
+                "thread_id": thread_id,
+                "closed_by_id": closed_by_id,
+                "closed_by": closed_by_name,
+                "closed_at": closed_at,
+            }], "guild_id,thread_id")
             return
+
