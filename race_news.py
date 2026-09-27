@@ -87,7 +87,7 @@ def _mark(guild_id, race_id, story_type, deliveries=None):
                 "message_ids": message_ids,
                 "channel_ids": channel_ids,
             }],
-            "guild_id,race_id,story_type",
+            "id",
         )
         return
 
