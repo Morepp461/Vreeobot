@@ -523,7 +523,7 @@ class RaceAnalytics(commands.Cog):
         classification = [
             f"**P{row.get('pos','—')}** {row.get('driver','—')} — {row.get('team','—')} • "
             f"G{row.get('grid','—')} • {row.get('time') or row.get('gap') or '—'} • "
-            f"{row.get('tyres') or 'Tyre —'} • {row.get('status') or 'FINISHED'}"
+            f"{row.get('status') or 'FINISHED'}"
             for row in rows
         ]
         chunks, current, current_len = [], [], 0
