@@ -117,7 +117,7 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
         existing_event = find_session_by_event(guild_id, season, round_no, session_type, division)
         if existing_event:
             raise ValueError(
-                f"{session_type.title()} {division} Round {round_no} Season {season} sudah tersimpan as {existing_event['session_id']}."
+                f"{session_type.title()} {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['session_id']}."
             )
 
         sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
