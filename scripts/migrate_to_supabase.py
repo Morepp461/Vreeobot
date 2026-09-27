@@ -145,20 +145,177 @@ def source_snapshot():
         "SeasonScoring", "RaceNewsLog", "RaceNewsQueue",
         "PaddockConfig", "PaddockChannels", "PaddockStories", "SpyState",
     ]
+    snap["raw_sources"] = []
     for name in main_names:
         try:
-            snap["main"][name] = main_rows(name)
+            values = main.worksheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+            snap["main"][name] = values[1:]
+            snap["raw_sources"].append(("main", name, values))
         except Exception:
             snap["main"][name] = []
 
     for ws in dev.worksheets():
         try:
-            snap["development_sheets"][ws.title] = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+            values = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+            snap["development_sheets"][ws.title] = values
+            snap["raw_sources"].append(("development", ws.title, values))
         except Exception:
             snap["development_sheets"][ws.title] = []
 
+    snap["raw_sources"].extend([
+        ("members", MEMBERS_SHEET_NAME, members.get_all_values(value_render_option="UNFORMATTED_VALUE")),
+        ("license", LICENSE_SHEET_NAME, license_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")),
+        ("market", MARKET_SHEET_NAME, market_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")),
+    ])
+
     return snap
 
+
+
+def row_dict(row, headers):
+    return {str(h).strip().casefold(): (row[i] if i < len(row) else "") for i,h in enumerate(headers)}
+
+def pick(d,*names):
+    for name in names:
+        v=d.get(str(name).strip().casefold())
+        if v not in (None,""): return v
+    return ""
+
+def _season_id(season_ids, season, current):
+    s=int_or_none(season) or current
+    return s, season_ids.setdefault(s,stable_uuid("season",str(s)))
+
+def build_extended_payload(snapshot,payload):
+    seasons={int(x["season_number"]):x["id"] for x in payload["seasons"]}
+    current=max(seasons) if seasons else 1
+    members={x["name"].casefold():x for x in payload["members"] if x.get("name")}
+    drivers={x["driver_key"].casefold():x for x in payload["drivers"]}
+    def main_rows(name,headers):
+        return [row_dict(r,headers) for r in snapshot["main"].get(name,[]) if any(clean(v) for v in r)]
+    def dev_rows(name,headers):
+        return [row_dict(r,headers) for r in snapshot["development_sheets"].get(name,[])[1:] if any(clean(v) for v in r)]
+
+    payload["absences"]=[]
+    for d in main_rows(ABSEN_SHEET_NAME,["Guild ID","Absen Day","Tanggal","Waktu","Nickname","Username","User ID","Role"]):
+        payload["absences"].append({"guild_id":clean(pick(d,"Guild ID")),"absen_day":clean(pick(d,"Absen Day")),"attendance_date":clean(pick(d,"Tanggal")) or None,
+            "attendance_time":clean(pick(d,"Waktu")) or None,"nickname":clean(pick(d,"Nickname")),"username":clean(pick(d,"Username")),
+            "discord_user_id":clean(pick(d,"User ID")),"role_name":clean(pick(d,"Role"))})
+
+    payload["guild_configs"]=[]
+    for d in main_rows(CONFIG_SHEET_NAME,["Guild ID","Absen Channel ID","Target Role ID","Reminder Hour","Reminder Minute","Reminder Enabled","Absen Message","Current Round","Highlight Channel ID","Onboarding Enabled","Onboarding Message"]):
+        gid=clean(pick(d,"Guild ID"))
+        if gid: payload["guild_configs"].append({"guild_id":gid,"absen_channel_id":clean(pick(d,"Absen Channel ID")),"target_role_id":clean(pick(d,"Target Role ID")),
+            "reminder_hour":int_or_none(pick(d,"Reminder Hour")),"reminder_minute":int_or_none(pick(d,"Reminder Minute")),"reminder_enabled":bool_value(pick(d,"Reminder Enabled")),
+            "absen_message":clean(pick(d,"Absen Message")),"current_round":int_or_none(pick(d,"Current Round")),"highlight_channel_id":clean(pick(d,"Highlight Channel ID")),
+            "onboarding_enabled":bool_value(pick(d,"Onboarding Enabled")),"onboarding_message":clean(pick(d,"Onboarding Message"))})
+
+    payload["autoreact_configs"]=[{"guild_id":clean(pick(d,"Guild ID")),"channel_id":clean(pick(d,"Channel ID")),
+        "emojis":[x for x in clean(pick(d,"Emojis")).split("|") if x]} for d in main_rows(AUTOREACT_SHEET_NAME,["Guild ID","Channel ID","Emojis"])
+        if clean(pick(d,"Guild ID")) and clean(pick(d,"Channel ID"))]
+    payload["calendar"]=[{"guild_id":clean(pick(d,"Guild ID")),"round":int_or_none(pick(d,"Round")) or 0,"circuit":clean(pick(d,"Circuit"))}
+        for d in main_rows(CALENDAR_SHEET_NAME,["Guild ID","Round","Circuit"]) if clean(pick(d,"Guild ID"))]
+    payload["highlight_configs"]=[{"guild_id":clean(pick(d,"Guild ID")),"channel_id":clean(pick(d,"Channel ID")),"threshold":int_or_none(pick(d,"Threshold")) or 0}
+        for d in main_rows(HIGHLIGHT_SHEET_NAME,["Guild ID","Channel ID","Threshold"]) if clean(pick(d,"Guild ID"))]
+
+    payload["ticket_configs"]=[{"guild_id":clean(pick(d,"Guild ID")),"ticket_channel_id":clean(pick(d,"Ticket Channel ID"))}
+        for d in main_rows(TICKET_CONFIG_SHEET_NAME,["Guild ID","Ticket Channel ID"]) if clean(pick(d,"Guild ID"))]
+    payload["ticket_categories"]=[{"guild_id":clean(pick(d,"Guild ID")),"category":clean(pick(d,"Category")),"emoji":clean(pick(d,"Emoji"))}
+        for d in main_rows(TICKET_CATEGORY_SHEET_NAME,["Guild ID","Category","Emoji"]) if clean(pick(d,"Guild ID"))]
+    payload["ticket_category_roles"]=[{"guild_id":clean(pick(d,"Guild ID")),"category":clean(pick(d,"Category")),"role_id":clean(pick(d,"Role ID"))}
+        for d in main_rows(TICKET_ROLE_SHEET_NAME,["Guild ID","Category","Role ID"]) if clean(pick(d,"Guild ID"))]
+    payload["ticket_logs"]=[{"guild_id":clean(pick(d,"Guild ID")),"thread_id":clean(pick(d,"Thread ID")),"category":clean(pick(d,"Category")),
+        "opened_by_id":clean(pick(d,"Opened By ID")),"opened_by":clean(pick(d,"Opened By")),"opened_at":clean(pick(d,"Opened At")) or None,
+        "closed_by_id":clean(pick(d,"Closed By ID")),"closed_by":clean(pick(d,"Closed By")),"closed_at":clean(pick(d,"Closed At")) or None}
+        for d in main_rows(TICKET_LOG_SHEET_NAME,["Guild ID","Thread ID","Category","Opened By ID","Opened By","Opened At","Closed By ID","Closed By","Closed At"])
+        if clean(pick(d,"Guild ID"))]
+
+    payload["season_scoring"]=[]
+    for d in main_rows("SeasonScoring",SCORING_HEADER):
+        _,sid=_season_id(seasons,pick(d,"Season"),current)
+        payload["season_scoring"].append({"season_id":sid,"grand_prix_points":parse_jsonish(pick(d,"Grand Prix Points"),[]),
+            "sprint_points":parse_jsonish(pick(d,"Sprint Points"),[]),"fastest_lap_bonus":int_or_none(pick(d,"Fastest Lap Bonus")) or 0,"pole_bonus":int_or_none(pick(d,"Pole Bonus")) or 0})
+
+    payload["development_configs"]=[]
+    for r in snapshot["development_config"]:
+        d=row_dict(r,["Season","Balancing Open","Current Period","Team Cap","Driver Cap"]); _,sid=_season_id(seasons,pick(d,"Season"),current)
+        payload["development_configs"].append({"season_id":sid,"balancing_open":bool_value(pick(d,"Balancing Open")),"current_period":int_or_none(pick(d,"Current Period")) or 0,
+            "team_cap":num(pick(d,"Team Cap")) or 0,"driver_cap":num(pick(d,"Driver Cap")) or 0})
+
+    payload["development_targets"]=[]
+    for title,raw in snapshot["development_sheets"].items():
+        key=title.strip().casefold()
+        if key in {DEVELOPMENT_CONFIG_SHEET_NAME.casefold(),"leaderboard","developmenthistory","developmentauditlog","seasonarchive","halloffame"} or not raw: continue
+        member=members.get(key,{})
+        overall=num(raw[4][11]) if len(raw)>=5 and len(raw[4])>11 else None
+        payload["development_targets"].append({"id":stable_uuid("development-target",f"{current}:{key}"),"season_id":seasons[current],
+            "target_type":"driver" if key in members else "team","target_key":key,"target_name":title.strip(),"division":None,"team_name":clean(member.get("team_name")) or None,
+            "dev_points":None,"used_points":None,"available_points":None,"overall_skill":overall,"raw_snapshot":{"sheet":title,"rows":raw}})
+    payload["development_skills"]=[]
+
+    payload["licenses"]=[]
+    for r in snapshot["license"]:
+        d=row_dict(r,["Nickname","Absen","Poster","Klasemen","WDC","Total Poin","Lisensi"]); drv=drivers.get(clean(pick(d,"Nickname")).casefold())
+        if drv: payload["licenses"].append({"driver_id":drv["id"],"license_tier":clean(pick(d,"Lisensi")),"points":num(pick(d,"Total Poin")),"raw_snapshot":d})
+
+    payload["market_profiles"]=[]
+    for r in snapshot["market"]:
+        if not r or not clean(r[0]) or clean(r[0]).upper()=="SCORING RULES" or clean(r[1] if len(r)>1 else "").casefold()!="driver": continue
+        drv=drivers.get(clean(r[0]).casefold())
+        if drv: payload["market_profiles"].append({"driver_id":drv["id"],"license_tier":clean(r[2] if len(r)>2 else ""),"contract":clean(r[3] if len(r)>3 else ""),
+            "performance":num(r[4] if len(r)>4 else ""),"overall_skill":num(r[5] if len(r)>5 else ""),"achievement":num(r[6] if len(r)>6 else ""),
+            "activity":num(r[7] if len(r)>7 else ""),"license_score":num(r[8] if len(r)>8 else ""),"contract_score":num(r[9] if len(r)>9 else ""),
+            "mv_score":num(r[10] if len(r)>10 else ""),"market_value":num(r[11] if len(r)>11 else ""),"previous_market_value":num(r[12] if len(r)>12 else ""),
+            "mv_change":num(r[13] if len(r)>13 else ""),"mv_adjustment":num(r[14] if len(r)>14 else ""),"raw_snapshot":r})
+
+    payload["development_history"]=[]
+    for d in dev_rows(HISTORY_SHEET,HISTORY_HEADER):
+        _,sid=_season_id(seasons,pick(d,"Season"),current)
+        payload["development_history"].append({"season_id":sid,"period":int_or_none(pick(d,"Period")) or 0,"event_timestamp":clean(pick(d,"Timestamp")) or None,
+            "scope":clean(pick(d,"Scope")),"target":clean(pick(d,"Target")),"category":clean(pick(d,"Category")),"item":clean(pick(d,"Item")),
+            "amount":num(pick(d,"Amount")),"before_value":num(pick(d,"Before")),"after_value":num(pick(d,"After")),"user_id":clean(pick(d,"User ID")),"user_name":clean(pick(d,"User"))})
+    payload["development_audit_log"]=[{"event_timestamp":clean(pick(d,"Timestamp")) or None,"action":clean(pick(d,"Action")),"actor_id":clean(pick(d,"Actor ID")),
+        "actor_name":clean(pick(d,"Actor")),"scope":clean(pick(d,"Scope")),"target":clean(pick(d,"Target")),"details":{"raw":clean(pick(d,"Details"))}}
+        for d in dev_rows(AUDIT_SHEET,AUDIT_HEADER)]
+    payload["season_archive"]=[]
+    for d in dev_rows(ARCHIVE_SHEET,ARCHIVE_HEADER):
+        _,sid=_season_id(seasons,pick(d,"Season"),current)
+        payload["season_archive"].append({"season_id":sid,"archived_at":clean(pick(d,"Archived At")) or None,"record_type":clean(pick(d,"Type")),"rank":int_or_none(pick(d,"Rank")),
+            "team_name":clean(pick(d,"Team")),"driver_name":clean(pick(d,"Driver")),"total_upgrade":num(pick(d,"Total Upgrade"))})
+    payload["hall_of_fame"]=[]
+    for d in dev_rows(HALL_SHEET,HALL_HEADER):
+        _,sid=_season_id(seasons,pick(d,"Season"),current)
+        payload["hall_of_fame"].append({"season_id":sid,"record_type":clean(pick(d,"Type")),"rank":int_or_none(pick(d,"Rank")),"team_name":clean(pick(d,"Team")),
+            "driver_name":clean(pick(d,"Driver")),"total_upgrade":num(pick(d,"Total Upgrade")),"source":clean(pick(d,"Source")),"recorded_at":clean(pick(d,"Recorded At")) or None})
+
+    payload["paddock_configs"]=[{"guild_id":clean(pick(d,"Guild ID")),"fia_channel_id":clean(pick(d,"FIA Channel ID")),"news_channel_id":clean(pick(d,"News Channel ID"))}
+        for d in main_rows("PaddockConfig",PADDOCK_CONFIG_HEADER) if clean(pick(d,"Guild ID"))]
+    payload["paddock_channels"]=[{"guild_id":clean(pick(d,"Guild ID")),"channel_id":clean(pick(d,"Channel ID")),"direction":clean(pick(d,"Direction")),"label":clean(pick(d,"Label")),"enabled":bool_value(pick(d,"Enabled"))}
+        for d in main_rows("PaddockChannels",PADDOCK_CHANNEL_HEADER) if clean(pick(d,"Guild ID"))]
+    payload["paddock_stories"]=[]
+    for d in main_rows("PaddockStories",PADDOCK_STORY_HEADER):
+        payload["paddock_stories"].append({"story_id":clean(pick(d,"Story ID")),"guild_id":clean(pick(d,"Guild ID")),"source_type":clean(pick(d,"Source Type")),
+            "source_channel_id":clean(pick(d,"Source Channel ID")),"source_message_id":clean(pick(d,"Source Message ID")),"team_name":clean(pick(d,"Team")),"title":clean(pick(d,"Title")),
+            "body":clean(pick(d,"Body")),"has_image":bool_value(pick(d,"Has Image")),"status":clean(pick(d,"Status")),"created_at":clean(pick(d,"Created At")) or None,"published_at":clean(pick(d,"Published At")) or None})
+
+    payload["race_news_logs"]=[]
+    for d in main_rows("RaceNewsLog",["Guild ID","Race ID","Story Type","Published At","Message IDs","Channel IDs"]):
+        payload["race_news_logs"].append({"guild_id":clean(pick(d,"Guild ID")),"race_id":clean(pick(d,"Race ID")) or None,"session_id":None,
+            "story_type":clean(pick(d,"Story Type")),"published_at":clean(pick(d,"Published At")) or None,"message_ids":parse_jsonish(pick(d,"Message IDs"),[]),"channel_ids":parse_jsonish(pick(d,"Channel IDs"),[])})
+    payload["race_news_queue"]=[]
+    for d in main_rows("RaceNewsQueue",["Guild ID","Source ID","Story Type","Article JSON","Queued At"]):
+        payload["race_news_queue"].append({"guild_id":clean(pick(d,"Guild ID")),"source_id":clean(pick(d,"Source ID")),"story_type":clean(pick(d,"Story Type")),
+            "article":parse_jsonish(pick(d,"Article JSON"),{}),"queued_at":clean(pick(d,"Queued At")) or None})
+
+    payload["spy_states"]=[{"user_id":clean(pick(d,"User ID")),"next_available":clean(pick(d,"Next Available")) or None,"cooldown_days":int_or_none(pick(d,"Cooldown Days")),
+        "last_target":clean(pick(d,"Last Target")),"daily_count":int_or_none(pick(d,"Daily Count")) or 0,"count_date":clean(pick(d,"Count Date")) or None}
+        for d in main_rows("SpyState",SPY_STATE_HEADER)]
+
+    payload["source_snapshots"]=[]
+    for workbook,sheet,values in snapshot.get("raw_sources",[]):
+        for row_no,row in enumerate(values[1:],2):
+            if row and any(clean(v) for v in row):
+                payload["source_snapshots"].append({"workbook_key":workbook,"sheet_name":sheet,"row_number":row_no,"row_data":row,"source_key":f"{workbook}:{sheet}:{row_no}"})
+    return payload
 
 def build_payload(snapshot):
     members = []
