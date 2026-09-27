@@ -48,6 +48,20 @@ def _sheet():
 
 
 def _published(guild_id, race_id, story_type):
+    # During Supabase read cutover, do not spend a Google Sheets read just to
+    # check the duplicate-news guard.
+    import sheets
+    if sheets.supabase_read_enabled():
+        query = (
+            f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}"
+            f"&race_id=eq.{urllib.parse.quote(str(race_id), safe='')}"
+            f"&story_type=eq.{urllib.parse.quote(str(story_type), safe='')}"
+            "&select=id&limit=1"
+        )
+        sb = sheets.supabase_select("race_news_logs", query)
+        if isinstance(sb, list):
+            return bool(sb)
+
     return any(
         len(row) >= 3 and row[0] == guild_id and row[1] == race_id and row[2] == story_type
         for row in _sheet().get_all_values()[1:]
@@ -440,12 +454,32 @@ async def _publish_immediate_story(bot, guild_id, source_id, story_type, article
     return bool(deliveries)
 
 
-async def publish_session_news(bot, guild_id, session_id):
+async def publish_session_news(
+    bot,
+    guild_id,
+    session_id,
+    fallback_session: dict | None = None,
+    fallback_rows: list[dict] | None = None,
+):
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
     if not cfg["output_channels"]:
         return {"published": 0, "queued": 0, "skipped": 0}
 
-    stories = await asyncio.to_thread(build_session_news, guild_id, session_id)
+    try:
+        stories = await asyncio.to_thread(build_session_news, guild_id, session_id)
+    except Exception as exc:
+        print(f"Session news builder error for {session_id}: {exc}")
+        stories = []
+
+    # The imported session is already committed to the ledger. If analytics
+    # needs Sheets and is temporarily rate-limited, publish the confirmed
+    # session result directly from the import payload.
+    if not stories and fallback_session and fallback_rows:
+        try:
+            stories = [("session_result", _session_article(fallback_session, fallback_rows))]
+        except Exception as exc:
+            print(f"Session news fallback builder error for {session_id}: {exc}")
+
     if not stories:
         return {"published": 0, "queued": 0, "skipped": 0}
 
