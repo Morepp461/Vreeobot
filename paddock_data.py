@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 import time
+import urllib.parse
 from typing import Any
 
 import gspread
@@ -57,7 +58,7 @@ def get_paddock_config(guild_id: str) -> dict[str, Any]:
     if sheets.supabase_read_enabled():
         sb = sheets.supabase_select(
             "paddock_channels",
-            f"?guild_id=eq.{sheets.urllib.parse.quote(key, safe='')}&enabled=eq.true",
+            f"?guild_id=eq.{urllib.parse.quote(key, safe='')}&enabled=eq.true",
         )
         if isinstance(sb, list) and sb:
             channels = [
