@@ -391,6 +391,12 @@ def get_news_queue_length(guild_id: str) -> int:
     return len(_queued_items(guild_id))
 
 
+def resume_news_workers(bot) -> None:
+    guild_ids = {item[0] for item in _queue_sheet().get_all_values()[1:] if item and item[0]}
+    for guild_id in guild_ids:
+        _start_news_worker(bot, guild_id)
+
+
 def _start_news_worker(bot, guild_id: str):
     worker = _NEWS_WORKERS.get(guild_id)
     if worker is None or worker.done():
