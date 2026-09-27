@@ -8,7 +8,7 @@ from typing import Any
 import sheets
 
 from race_results_data import _sheet, RACE_META_HEADER, RACE_RESULTS_HEADER
-from championship_data import get_scoring, race_points, points_for_position
+from championship_data import get_scoring, race_points, points_for_position, TEAM_CHAMPIONSHIP_PENALTIES
 from race_sessions_data import get_sessions, get_session_results
 
 
@@ -702,6 +702,19 @@ def championship_standings(results: list[dict[str, Any]], races: list[dict[str, 
             d["points"] += int(scoring["pole_bonus"])
             if pole_team:
                 teams[pole_team.casefold()]["points"] += int(scoring["pole_bonus"])
+
+    # Apply explicit team championship penalties per division represented
+    # by the filtered race set. Driver championship points remain untouched.
+    divisions = {
+        str(r.get("division", "")).strip().casefold()
+        for r in races
+        if str(r.get("division", "")).strip()
+    }
+    for division in divisions:
+        for team_key, penalty in TEAM_CHAMPIONSHIP_PENALTIES.get(division, {}).items():
+            team = teams.get(team_key)
+            if team:
+                team["points"] += int(penalty)
 
     def sort_key(item):
         finish_key = tuple(-item["finishes"].get(pos, 0) for pos in range(1, 51))
