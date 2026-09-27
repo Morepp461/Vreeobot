@@ -706,9 +706,10 @@ def upsert_highlight_watch(guild_id: str, channel_id: str, threshold: int):
     for idx, row in enumerate(records[1:], start=2):
         if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
             ws.update_cell(idx, 3, str(threshold))
+            supabase_upsert("highlight_configs", [{"guild_id": guild_id, "channel_id": channel_id, "threshold": int(threshold)}], "guild_id,channel_id")
             return
     ws.append_row([guild_id, channel_id, str(threshold)])
-
+    supabase_upsert("highlight_configs", [{"guild_id": guild_id, "channel_id": channel_id, "threshold": int(threshold)}], "guild_id,channel_id")
 
 def remove_highlight_watch(guild_id: str, channel_id: str):
     _cache_invalidate("highlight_watch_all")
@@ -717,10 +718,8 @@ def remove_highlight_watch(guild_id: str, channel_id: str):
     for idx, row in enumerate(records[1:], start=2):
         if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
             ws.delete_rows(idx)
+            supabase_delete("highlight_configs", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&channel_id=eq.{urllib.parse.quote(str(channel_id), safe='')}")
             return
-
-
-# ---------- Data lisensi driver (spreadsheet terpisah) ----------
 
 def get_license_sheet():
     sh = get_client().open_by_key(LICENSE_SPREADSHEET_ID)
@@ -1825,13 +1824,15 @@ def get_ticket_config(guild_id: str) -> dict | None:
 def upsert_ticket_config(guild_id: str, **fields):
     ws = get_ticket_config_sheet()
     records = ws.get_all_values()
+    channel_id = str(fields.get("channel_id", ""))
     for idx, row in enumerate(records[1:], start=2):
         if row and row[0] == guild_id:
             if "channel_id" in fields:
-                ws.update_cell(idx, 2, str(fields["channel_id"]))
+                ws.update_cell(idx, 2, channel_id)
+            supabase_upsert("ticket_configs", [{"guild_id": guild_id, "ticket_channel_id": channel_id}], "guild_id")
             return
-    ws.append_row([guild_id, str(fields.get("channel_id", ""))])
-
+    ws.append_row([guild_id, channel_id])
+    supabase_upsert("ticket_configs", [{"guild_id": guild_id, "ticket_channel_id": channel_id}], "guild_id")
 
 def get_ticket_categories(guild_id: str) -> list[dict]:
     if _SUPABASE_READ_MODE == "read":
@@ -1845,22 +1846,25 @@ def get_ticket_categories(guild_id: str) -> list[dict]:
 def upsert_ticket_category(guild_id: str, name: str, emoji: str = ""):
     ws = get_ticket_category_sheet()
     records = ws.get_all_values()
+    clean_name = name.strip()
     for idx, row in enumerate(records[1:], start=2):
-        if len(row) >= 2 and row[0] == guild_id and row[1].strip().lower() == name.strip().lower():
+        if len(row) >= 2 and row[0] == guild_id and row[1].strip().lower() == clean_name.lower():
             ws.update_cell(idx, 3, emoji)
+            supabase_upsert("ticket_categories", [{"guild_id": guild_id, "category": clean_name, "emoji": emoji}], "guild_id,category")
             return
-    ws.append_row([guild_id, name.strip(), emoji])
-
+    ws.append_row([guild_id, clean_name, emoji])
+    supabase_upsert("ticket_categories", [{"guild_id": guild_id, "category": clean_name, "emoji": emoji}], "guild_id,category")
 
 def remove_ticket_category(guild_id: str, name: str) -> bool:
     ws = get_ticket_category_sheet()
     records = ws.get_all_values()
+    clean_name = name.strip()
     for idx, row in enumerate(records[1:], start=2):
-        if len(row) >= 2 and row[0] == guild_id and row[1].strip().lower() == name.strip().lower():
+        if len(row) >= 2 and row[0] == guild_id and row[1].strip().lower() == clean_name.lower():
             ws.delete_rows(idx)
+            supabase_delete("ticket_categories", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&category=eq.{urllib.parse.quote(clean_name, safe='')}")
             return True
     return False
-
 
 def get_ticket_category_roles(guild_id: str, category: str) -> list[str]:
     if _SUPABASE_READ_MODE == "read":
@@ -1873,42 +1877,35 @@ def get_ticket_category_roles(guild_id: str, category: str) -> list[str]:
 
 def add_ticket_category_role(guild_id: str, category: str, role_id: str):
     ws = get_ticket_role_sheet()
+    clean_category = category.strip()
     records = ws.get_all_values()
     for row in records[1:]:
-        if (
-            len(row) >= 3
-            and row[0] == guild_id
-            and row[1].strip().lower() == category.strip().lower()
-            and row[2] == role_id
-        ):
-            return  # udah ada, gak usah dobel
-    ws.append_row([guild_id, category.strip(), role_id])
-
+        if len(row) >= 3 and row[0] == guild_id and row[1].strip().lower() == clean_category.lower() and row[2] == role_id:
+            return
+    ws.append_row([guild_id, clean_category, role_id])
+    supabase_upsert("ticket_category_roles", [{"guild_id": guild_id, "category": clean_category, "role_id": role_id}], "guild_id,category,role_id")
 
 def remove_ticket_category_role(guild_id: str, category: str, role_id: str) -> bool:
     ws = get_ticket_role_sheet()
+    clean_category = category.strip()
     records = ws.get_all_values()
     for idx, row in enumerate(records[1:], start=2):
-        if (
-            len(row) >= 3
-            and row[0] == guild_id
-            and row[1].strip().lower() == category.strip().lower()
-            and row[2] == role_id
-        ):
+        if len(row) >= 3 and row[0] == guild_id and row[1].strip().lower() == clean_category.lower() and row[2] == role_id:
             ws.delete_rows(idx)
+            supabase_delete("ticket_category_roles", f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&category=eq.{urllib.parse.quote(clean_category, safe='')}&role_id=eq.{urllib.parse.quote(str(role_id), safe='')}")
             return True
     return False
 
-
 def log_ticket_open(guild_id: str, thread_id: str, category: str, user_id: str, username: str):
     now = datetime.now(WIB)
+    opened_at = now.strftime("%Y-%m-%d %H:%M:%S")
     ws = get_ticket_log_sheet()
-    ws.append_row([
-        guild_id, thread_id, category,
-        user_id, username, now.strftime("%Y-%m-%d %H:%M:%S"),
-        "", "", "",
-    ])
-
+    ws.append_row([guild_id, thread_id, category, user_id, username, opened_at, "", "", ""])
+    supabase_upsert("ticket_logs", [{
+        "guild_id": guild_id, "thread_id": thread_id, "category": category,
+        "opened_by_id": user_id, "opened_by": username, "opened_at": opened_at,
+        "closed_by_id": None, "closed_by": None, "closed_at": None,
+    }], "guild_id,thread_id")
 
 def get_ticket_log_entry(guild_id: str, thread_id: str) -> dict | None:
     if _SUPABASE_READ_MODE == "read":
