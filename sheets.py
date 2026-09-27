@@ -1063,6 +1063,24 @@ def get_development_config() -> dict:
     cached = _cache_get(key)
     if cached is not None:
         return cached
+    if _SUPABASE_READ_MODE == "read":
+        seasons = supabase_select("seasons", "?select=id,season_number&order=season_number.desc&limit=1")
+        if isinstance(seasons, list) and seasons:
+            season_id = seasons[0].get("id")
+            season_number = int(seasons[0].get("season_number") or 1)
+            cfg = supabase_select(
+                "development_configs",
+                f"?season_id=eq.{urllib.parse.quote(str(season_id), safe='')}&limit=1",
+            )
+            if isinstance(cfg, list) and cfg:
+                row = cfg[0]
+                return _cache_set(key, {
+                    "season": season_number,
+                    "open": bool(row.get("balancing_open")),
+                    "period": int(row.get("current_period") or 1),
+                    "team_cap": float(row.get("team_cap") or 80),
+                    "driver_cap": float(row.get("driver_cap") or 55),
+                })
     ws = get_development_config_sheet()
     records = ws.get_all_values()
     if len(records) < 2 or len(records[1]) < 5:
@@ -1079,7 +1097,6 @@ def get_development_config() -> dict:
         "team_cap": _num(row[3]) or 80,
         "driver_cap": _num(row[4]) or 55,
     })
-
 
 def set_development_config(**fields):
     _cache_invalidate("development_config")
