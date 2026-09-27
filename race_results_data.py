@@ -28,6 +28,7 @@ RACE_META_HEADER = [
     "Import Hash",
     "Imported At",
     "Division",
+    "Season",
 ]
 
 RACE_RESULTS_HEADER = [
@@ -45,6 +46,7 @@ RACE_RESULTS_HEADER = [
     "Status",
     "Tyres",
     "Division",
+    "Season",
 ]
 
 
@@ -76,7 +78,26 @@ def find_race_by_hash(import_hash: str) -> dict[str, str] | None:
                 "guild_id": row[1],
                 "round": row[2],
                 "circuit": row[3],
+                "division": row[12] if len(row) > 12 else "",
+                "season": row[13] if len(row) > 13 else "",
             }
+    return None
+
+
+def find_race_by_event(guild_id: str, season: int | str, round_no: str, division: str) -> dict[str, str] | None:
+    season_key = str(int(float(season)))
+    division_key = str(division).strip().casefold()
+    ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    for row in ws.get_all_values()[1:]:
+        if len(row) < 14:
+            continue
+        if (
+            str(row[1]).strip() == str(guild_id).strip()
+            and str(row[2]).strip() == str(round_no).strip()
+            and str(row[12]).strip().casefold() == division_key
+            and str(row[13]).strip() == season_key
+        ):
+            return {"race_id": row[0], "round": row[2], "circuit": row[3], "division": row[12], "season": row[13]}
     return None
 
 
@@ -94,63 +115,70 @@ def save_race(
     import_hash: str,
     results: list[dict[str, Any]],
 ) -> str:
-    existing = find_race_by_hash(import_hash)
-    # Ensure this season's scoring profile exists before the race becomes authoritative.
-    season = sheets.get_development_config().get("season", 1)
+    season = int(float(sheets.get_development_config().get("season", 1)))
     get_scoring(season)
+
+    cfg = sheets.get_guild_config(guild_id)
+    current_round = str(cfg.get("current_round", "")).strip() if cfg else ""
+    if not current_round:
+        raise ValueError("Calendar Current belum dikonfigurasi.")
+    if str(round_no).strip() != current_round:
+        raise ValueError(
+            f"Race hanya boleh disimpan untuk Calendar Current (Round {current_round}), bukan Round {round_no}."
+        )
+
+    existing = find_race_by_hash(import_hash)
     if existing:
-        raise ValueError(f"Race screenshot sudah pernah diimport sebagai {existing['race_id']}.")
+        raise ValueError(f"Race ini sudah pernah diimport sebagai {existing['race_id']}.")
+    existing_event = find_race_by_event(guild_id, season, round_no, division)
+    if existing_event:
+        raise ValueError(
+            f"Race {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['race_id']}."
+        )
 
     race_id = f"R{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     now = datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
-
     meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
+
     meta_ws.append_row([
-        race_id,
-        guild_id,
-        round_no,
-        circuit,
-        fastest_lap_driver,
-        fastest_lap_time,
-        pole_driver,
-        pole_time,
-        driver_of_the_day,
-        source_filename,
-        import_hash,
-        now,
-        division,
+        race_id, guild_id, round_no, circuit, fastest_lap_driver, fastest_lap_time,
+        pole_driver, pole_time, driver_of_the_day, source_filename, import_hash, now, division, str(season),
     ])
 
-    result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
-    rows = []
-    for result in results:
-        rows.append([
-            race_id,
-            guild_id,
-            round_no,
-            circuit,
-            result.get("pos", ""),
-            result.get("driver_number", ""),
-            result.get("driver", ""),
-            result.get("team", ""),
-            result.get("grid", ""),
-            result.get("time", ""),
-            result.get("gap", ""),
-            result.get("status", ""),
-            result.get("tyres", ""),
-            division,
-        ])
-    if rows:
-        result_ws.append_rows(rows)
+    rows = [[
+        race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
+        result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
+        result.get("gap", ""), result.get("status", ""), division, str(season),
+    ] for result in results]
 
-    # A confirmed race completes the current calendar round and moves Current forward.
-    sheets.advance_calendar_current(guild_id, round_no)
+    try:
+        if rows:
+            result_ws.append_rows(rows)
+    except Exception:
+        records = meta_ws.get_all_values()
+        for idx in range(len(records), 1, -1):
+            if records[idx - 1] and records[idx - 1][0] == race_id:
+                meta_ws.delete_rows(idx)
+                break
+        raise
+
+    current_races = [
+        row for row in meta_ws.get_all_values()[1:]
+        if len(row) >= 14
+        and str(row[1]).strip() == str(guild_id).strip()
+        and str(row[2]).strip() == str(round_no).strip()
+        and str(row[13]).strip() == str(season)
+    ]
+    divisions = {str(row[12]).strip().casefold() for row in current_races if len(row) > 12}
+    if {"premio", "zwei"}.issubset(divisions):
+        sheets.advance_calendar_current(guild_id, round_no)
+
     try:
         from race_analytics_data import invalidate_analytics_cache
         invalidate_analytics_cache(guild_id)
     except Exception:
         pass
-
     return race_id
 
 
@@ -254,6 +282,7 @@ def get_race(race_id: str) -> dict[str, Any] | None:
                 "import_hash": row[10],
                 "imported_at": row[11] if len(row) > 11 else "",
                 "division": row[12] if len(row) > 12 else "",
+                "season": row[13] if len(row) > 13 else "",
             }
     return None
 
@@ -277,7 +306,7 @@ def get_race_results(race_id: str) -> list[dict[str, str]]:
             "time": row[9],
             "gap": row[10],
             "status": row[11],
-            "tyres": row[12],
-            "division": row[13] if len(row) > 13 else "",
+            "division": row[12] if len(row) > 12 else "",
+            "season": row[13] if len(row) > 13 else "",
         })
     return result
