@@ -1255,6 +1255,19 @@ def get_all_members() -> list[dict]:
     cached = _cache_get(key)
     if cached is not None:
         return cached
+    if _SUPABASE_READ_MODE == "read":
+        sb = supabase_select("members", "?select=discord_user_id,member_id,name,role,team_name,category,status")
+        if isinstance(sb, list):
+            result = [{
+                "discord_user_id": re.sub(r"\D", "", str(row.get("discord_user_id") or "")),
+                "member_id": str(row.get("member_id") or ""),
+                "name": str(row.get("name") or "").strip(),
+                "role": str(row.get("role") or "").strip(),
+                "team": str(row.get("team_name") or "").strip(),
+                "category": str(row.get("category") or "").strip(),
+                "status": str(row.get("status") or "").strip(),
+            } for row in sb if str(row.get("name") or "").strip()]
+            return _cache_set(key, result)
     ws = get_members_sheet()
     result = []
     for row in ws.get_all_values()[1:]:
