@@ -138,8 +138,20 @@ def supabase_delete(table: str, query: str) -> bool:
     return _supabase_request("DELETE", table, query=query, prefer="return=minimal") is not None
 
 
-def supabase_stable_uuid(kind: str, key: str) -> str:
-    return str(uuid.uuid5(_SUPABASE_NAMESPACE, f"{kind}:{str(key).strip().casefold()}"))
+def supabase_stable_uuid(kind: str, key: str) -> str | None:
+    """Resolve the real migrated UUID by its stable business key; never invent FK IDs."""
+    value = str(key or "").strip()
+    if not value or not _SUPABASE_BASE:
+        return None
+    table, column = (("drivers", "driver_key") if kind == "driver" else ("teams", "team_key"))
+    lookup = _supabase_request(
+        "GET",
+        table,
+        query=f"?{column}=eq.{__import__('urllib.parse').parse.quote(value.casefold(), safe='')}&select=id&limit=1",
+    )
+    if isinstance(lookup, list) and lookup and lookup[0].get("id"):
+        return str(lookup[0]["id"])
+    return None
 
 
 _client = None
