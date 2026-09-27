@@ -298,15 +298,33 @@ def build_extended_payload(snapshot,payload):
             "team_cap":num(pick(d,"Team Cap")) or 0,"driver_cap":num(pick(d,"Driver Cap")) or 0})
 
     payload["development_targets"]=[]
+    payload["development_skills"]=[]
+    support = {DEVELOPMENT_CONFIG_SHEET_NAME.casefold(),"leaderboard","developmenthistory","developmentauditlog","seasonarchive","halloffame"}
     for title,raw in snapshot["development_sheets"].items():
         key=title.strip().casefold()
-        if key in {DEVELOPMENT_CONFIG_SHEET_NAME.casefold(),"leaderboard","developmenthistory","developmentauditlog","seasonarchive","halloffame"} or not raw: continue
-        member=members.get(key,{})
+        if key in support or not raw:
+            continue
+        member=member_by_name.get(key,{})
+        target_type="driver" if key in member_by_name else "team"
+        target_id=stable_uuid("development-target",f"{current}:{key}")
         overall=num(raw[4][11]) if len(raw)>=5 and len(raw[4])>11 else None
-        payload["development_targets"].append({"id":stable_uuid("development-target",f"{current}:{key}"),"season_id":seasons[current],
-            "target_type":"driver" if key in members else "team","target_key":key,"target_name":title.strip(),"division":None,"team_name":clean(member.get("team_name")) or None,
-            "dev_points":None,"used_points":None,"available_points":None,"overall_skill":overall,"raw_snapshot":{"sheet":title,"rows":raw}})
-    payload["development_skills"]=[]
+        dev_point=num(raw[2][4]) if len(raw)>2 and len(raw[2])>4 else 0
+        used=num(raw[2][6]) if len(raw)>2 and len(raw[2])>6 else 0
+        payload["development_targets"].append({
+            "id":target_id,"season_id":seasons[current],"target_type":target_type,
+            "target_key":key,"target_name":title.strip(),"division":None,
+            "team_name":clean(member.get("team_name")) or (title.strip() if target_type=="team" else None),
+            "dev_points":dev_point,"used_points":used,"available_points":(dev_point or 0)-(used or 0),
+            "overall_skill":overall,"raw_snapshot":{"sheet":title,"rows":raw}
+        })
+        if target_type=="driver":
+            for source_row,row in enumerate(raw[4:12],start=5):
+                if len(row)>=11 and clean(row[0]):
+                    payload["development_skills"].append({
+                        "target_id":target_id,"skill_name":clean(row[0]),
+                        "category":None,"initial_value":num(row[1]),
+                        "final_value":num(row[10]),"source_row":source_row
+                    })
 
     payload["licenses"]=[]
     for r in snapshot["license"]:
@@ -441,13 +459,44 @@ def build_payload(snapshot):
             "active": clean(member["status"]).casefold() not in {"inactive", "retired"},
         }
 
-    # Infer current division from the same roster algorithm the bot uses.
-    for division in ("premio", "zwei"):
-        roster = sheets.get_race_roster(division)
-        for driver_name in roster.get("drivers", []):
-            d = drivers.get(driver_name.casefold())
-            if d:
-                d["division"] = division.title()
+    # Infer current division from the same team-block algorithm used by the bot,
+    # using the already-captured Development + Members snapshots (no extra Sheets reads).
+    active_driver_members = {
+        name: member for name, member in member_by_name.items()
+        if clean(member.get("status")).casefold() in {"", "active"}
+        and ("driver" in clean(member.get("category")).casefold()
+             or "driver" in clean(member.get("role")).casefold())
+    }
+    team_titles = {key for key in teams}
+    premio_names = set()
+    zwei_names = set()
+    for title, raw in snapshot["development_sheets"].items():
+        team_key = title.strip().casefold()
+        if team_key not in team_titles:
+            continue
+        # The Development workbook uses a team sheet followed by its driver sheets.
+        ordered_titles = list(snapshot["development_sheets"].keys())
+        index = ordered_titles.index(title)
+        block = []
+        for next_title in ordered_titles[index + 1:]:
+            next_key = next_title.strip().casefold()
+            if next_key in team_titles:
+                break
+            member = active_driver_members.get(next_key)
+            if member:
+                block.append(member)
+            if len(block) >= 4:
+                break
+        if len(block) >= 4:
+            premio_names.update(m["name"].strip().casefold() for m in block[:2])
+            zwei_names.update(m["name"].strip().casefold() for m in block[2:4])
+        else:
+            zwei_names.update(m["name"].strip().casefold() for m in block)
+    for key, driver in drivers.items():
+        if key in premio_names:
+            driver["division"] = "Premio"
+        elif key in zwei_names:
+            driver["division"] = "Zwei"
 
     # Guild IDs are collected from every operational table that carries one.
     guild_ids = set()
