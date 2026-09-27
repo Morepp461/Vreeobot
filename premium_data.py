@@ -142,6 +142,27 @@ def get_audit_log(limit: int = 16) -> list[dict]:
     return rows[-limit:][::-1]
 
 
+def get_hall_of_fame(limit: int = 50) -> list[dict]:
+    """Return Hall of Fame records for the premium Hall display."""
+    ws = _sheet(HALL_SHEET, HALL_HEADER)
+    records = ws.get_all_values()
+    rows = []
+    for row in records[1:]:
+        if len(row) < 8:
+            continue
+        rows.append({
+            "season": row[0],
+            "type": row[1],
+            "rank": row[2],
+            "team": row[3],
+            "driver": row[4],
+            "total": row[5],
+            "source": row[6],
+            "recorded_at": row[7],
+        })
+    return rows[-limit:][::-1]
+
+
 def _append_hall_rows(entries: list[dict], source: str):
     if not entries:
         return
