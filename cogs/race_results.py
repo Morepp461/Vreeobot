@@ -685,6 +685,9 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
             continue
         if not str(row.get("team", "")).strip():
             errors.append(f"{driver}: team tidak ditemukan di roster.")
+        driver_number = str(row.get("driver_number", "")).strip()
+        if not re.fullmatch(r"\d+", driver_number):
+            errors.append(f"{driver}: Driver Number harus angka.")
         if not str(row.get("pos", "")).strip():
             errors.append(f"{driver}: posisi belum diisi.")
         else:
@@ -696,11 +699,24 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
                     errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
                 else:
                     positions[pos] = index
+        grid = str(row.get("grid", "")).strip()
+        if not re.fullmatch(r"\d+", grid):
+            errors.append(f"{driver}: grid harus angka.")
+        else:
+            grid_value = int(grid)
+            if grid_value < 0 or grid_value > len(view.known_drivers):
+                errors.append(f"{driver}: grid harus 0-{len(view.known_drivers)}.")
         status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
         if status not in {"FINISHED", "DNF"}:
             errors.append(f"{driver}: status harus FINISHED atau DNF.")
+        if status == "DNF" and str(row.get("pos", "")).strip().upper() != "DNF":
+            errors.append(f"{driver}: status DNF harus memakai posisi DNF.")
         if status == "FINISHED" and not str(row.get("time", "")).strip():
             errors.append(f"{driver}: waktu finish belum diisi.")
+
+    numeric_positions = sorted(int(pos) for pos in positions)
+    if numeric_positions and numeric_positions != list(range(1, len(numeric_positions) + 1)):
+        errors.append("Posisi finish tidak berurutan; harus membentuk klasifikasi 1..N tanpa gap.")
 
     if view.session_type == "RACE":
         if not view.parsed.fastest_lap_driver or not view.parsed.fastest_lap_time:
@@ -743,7 +759,7 @@ def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
         status = row.get("status") or "FINISHED"
         embed.add_field(
             name=f"{pos} • {driver}",
-            value=f"{team} • G{grid} • {timing} • {gap} • {status}",
+            value=f"#{row.get('driver_number', '—')} • {team} • G{grid} • {timing} • {gap} • {status}",
             inline=False,
         )
     errors = _manual_validation_errors(view)
@@ -765,7 +781,8 @@ def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
 
 class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
     position = discord.ui.TextInput(label="Posisi", placeholder="Contoh: 1 atau DNF", required=True, max_length=4)
-    grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3 (boleh kosong)", required=False, max_length=3)
+    driver_number = discord.ui.TextInput(label="Driver Number", placeholder="Contoh: 44", required=True, max_length=4)
+    grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
     time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
     gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
     status = discord.ui.TextInput(label="Status", placeholder="FINISHED atau DNF", required=False, max_length=8)
@@ -776,6 +793,7 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         self.row_index = row_index
         row = view.parsed.results[row_index]
         self.position.default = str(row.get("pos", ""))
+        self.driver_number.default = str(row.get("driver_number", ""))
         self.grid.default = str(row.get("grid", ""))
         self.time.default = str(row.get("time", ""))
         self.gap.default = str(row.get("gap", ""))
@@ -784,6 +802,7 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
     async def on_submit(self, interaction: discord.Interaction):
         row = self.input_view.parsed.results[self.row_index]
         position = str(self.position.value).strip().upper()
+        driver_number = str(self.driver_number.value).strip()
         grid = str(self.grid.value).strip()
         raw_time = str(self.time.value).strip()
         raw_gap = str(self.gap.value).strip()
@@ -791,6 +810,19 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
 
         if position != "DNF" and not re.fullmatch(r"\d{1,2}", position):
             await interaction.response.send_message("❌ Posisi harus angka atau DNF.", ephemeral=True)
+            return
+        if not re.fullmatch(r"\d+", driver_number):
+            await interaction.response.send_message("❌ Driver Number harus angka.", ephemeral=True)
+            return
+        if not re.fullmatch(r"\d+", grid):
+            await interaction.response.send_message("❌ Grid harus angka.", ephemeral=True)
+            return
+        grid_value = int(grid)
+        if grid_value < 0 or grid_value > len(self.input_view.known_drivers):
+            await interaction.response.send_message(
+                f"❌ Grid harus berada di antara 0 dan {len(self.input_view.known_drivers)}.",
+                ephemeral=True,
+            )
             return
         if position == "DNF" and status == "FINISHED":
             status = "DNF"
@@ -811,11 +843,11 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
             return
 
         row["pos"] = position
+        row["driver_number"] = driver_number
         row["grid"] = grid
         row["time"] = normalized_time
         row["gap"] = normalized_gap
         row["status"] = status
-        row["tyres"] = ""
         await interaction.response.send_message(f"✅ {row['driver']} diperbarui.", ephemeral=True)
         await self.input_view.refresh_message()
 
@@ -928,13 +960,14 @@ class ManualRaceInputView(discord.ui.View):
                     "time": "",
                     "gap": "",
                     "status": "FINISHED",
-                    "tyres": "",
                 }
                 for driver in known_drivers
             ],
             warnings=[],
         )
         self.message: discord.Message | discord.InteractionMessage | None = None
+        self.saving = False
+        self.completed = False
         self.driver_select = ManualDriverSelect(self)
         self.add_item(self.driver_select)
 
@@ -958,6 +991,9 @@ class ManualRaceInputView(discord.ui.View):
 
     @discord.ui.button(label="Confirm Import", style=discord.ButtonStyle.success, row=1)
     async def confirm_manual(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.saving or self.completed:
+            await interaction.response.send_message("⚠️ Import ini sedang diproses atau sudah selesai.", ephemeral=True)
+            return
         errors = _manual_validation_errors(self)
         if errors:
             await interaction.response.send_message(
@@ -966,6 +1002,9 @@ class ManualRaceInputView(discord.ui.View):
             )
             return
 
+        self.saving = True
+        for child in self.children:
+            child.disabled = True
         await interaction.response.send_message("⏳ Menyimpan hasil ke ledger...", ephemeral=True)
         source_filename = "Manual input"
         import_hash = make_import_hash(
@@ -989,9 +1028,15 @@ class ManualRaceInputView(discord.ui.View):
                     "", "", "", "",
                 )
         except ValueError as exc:
+            self.saving = False
+            for child in self.children:
+                child.disabled = False
             await interaction.edit_original_response(content=f"❌ {exc}")
             return
         except Exception as exc:
+            self.saving = False
+            for child in self.children:
+                child.disabled = False
             print(f"Manual {self.session_type} save error: {exc}")
             await interaction.edit_original_response(content="❌ Gagal menyimpan hasil. Cek log bot.")
             return
@@ -1023,6 +1068,8 @@ class ManualRaceInputView(discord.ui.View):
         except Exception as exc:
             print(f"Manual {self.session_type} news publish error: {exc}")
 
+        self.completed = True
+        self.saving = False
         for child in self.children:
             child.disabled = True
         await self.refresh_message()
@@ -1066,6 +1113,14 @@ async def _start_manual_input(
         match = next((item for item in calendar if str(item["round"]) == selected_round), None)
         if not match:
             raise ValueError(f"Round {selected_round} tidak ada di Calendar.")
+        cfg = await asyncio.to_thread(sheets.get_guild_config, str(interaction.guild_id))
+        current_round = str(cfg.get("current_round", "")).strip() if cfg else ""
+        if not current_round:
+            raise ValueError("Calendar Current belum dikonfigurasi.")
+        if selected_round != current_round:
+            raise ValueError(
+                f"Input hanya boleh untuk Calendar Current (Round {current_round}), bukan Round {selected_round}."
+            )
         view = ManualRaceInputView(
             interaction.user.id,
             str(interaction.guild_id),
