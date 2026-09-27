@@ -93,6 +93,18 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
             f"{session_type.title()} {division} Round {round_no} Season {season} sudah tersimpan sebagai {existing_event['session_id']}."
         )
 
+    if session_type == "QUALIFICATION":
+        pole_row = next(
+            (item for item in results if str(item.get("pos", "")).strip() == "1"),
+            None,
+        )
+        if pole_row:
+            pole_driver = str(pole_row.get("driver", "")).strip()
+            pole_time = str(pole_row.get("time", "")).strip()
+        else:
+            pole_driver = ""
+            pole_time = ""
+
     sid=f"{session_type[:3]}{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
     meta_ws=_sheet(SESSION_META_SHEET,SESSION_META_HEADER)
