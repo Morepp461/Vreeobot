@@ -33,6 +33,11 @@ def _sb_season_map():
     return {str(r.get("season_number")): r.get("id") for r in rows}
 
 
+def _sb_season_numbers():
+    rows = sheets.supabase_select("seasons", "?select=id,season_number") or []
+    return {str(r.get("id")): str(r.get("season_number")) for r in rows}
+
+
 def _sb_read_table(table: str, season_number=None):
     if not sheets.supabase_read_enabled():
         return None
@@ -41,6 +46,7 @@ def _sb_read_table(table: str, season_number=None):
     q = "?select=*"
     if sid:
         q += f"&season_id=eq.{sid}"
+    q += "&order=id.asc"
     return sheets.supabase_select(table, q)
 
 
@@ -198,8 +204,9 @@ def get_history_count() -> int:
 def get_development_history(target: str, limit: int = 12) -> list[dict]:
     sb = _sb_read_table("development_history")
     if isinstance(sb, list):
+        season_numbers = _sb_season_numbers()
         key = target.strip().casefold()
-        rows = [{"season": "", "period": str(r.get("period") or ""), "timestamp": str(r.get("event_timestamp") or ""), "scope": str(r.get("scope") or ""), "target": str(r.get("target") or ""), "category": str(r.get("category") or ""), "item": str(r.get("item") or ""), "amount": str(r.get("amount") or ""), "before": str(r.get("before_value") or ""), "after": str(r.get("after_value") or "")} for r in sb if str(r.get("target") or "").strip().casefold()==key]
+        rows = [{"season": season_numbers.get(str(r.get("season_id")), ""), "period": str(r.get("period") or ""), "timestamp": str(r.get("event_timestamp") or ""), "scope": str(r.get("scope") or ""), "target": str(r.get("target") or ""), "category": str(r.get("category") or ""), "item": str(r.get("item") or ""), "amount": str(r.get("amount") or ""), "before": str(r.get("before_value") or ""), "after": str(r.get("after_value") or "")} for r in sb if str(r.get("target") or "").strip().casefold()==key]
         return rows[-limit:][::-1]
     ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
     records = ws.get_all_values()
@@ -237,7 +244,17 @@ def get_hall_of_fame(limit: int = 50) -> list[dict]:
     """Return Hall of Fame records for the premium Hall display."""
     sb = _sb_read_table("hall_of_fame")
     if isinstance(sb, list):
-        return [{"season": "", "type": str(r.get("record_type") or ""), "rank": str(r.get("rank") or ""), "team": str(r.get("team_name") or ""), "driver": str(r.get("driver_name") or ""), "total": str(r.get("total_upgrade") or ""), "source": str(r.get("source") or ""), "recorded_at": str(r.get("recorded_at") or "")} for r in sb[-limit:][::-1]]
+        season_numbers = _sb_season_numbers()
+        return [{
+            "season": season_numbers.get(str(r.get("season_id")), ""),
+            "type": str(r.get("record_type") or ""),
+            "rank": int(r.get("rank")) if r.get("rank") is not None else "",
+            "team": str(r.get("team_name") or ""),
+            "driver": str(r.get("driver_name") or ""),
+            "total": float(r.get("total_upgrade") or 0),
+            "source": str(r.get("source") or ""),
+            "recorded_at": str(r.get("recorded_at") or ""),
+        } for r in sb[-limit:][::-1]]
     ws = _sheet(HALL_SHEET, HALL_HEADER)
     records = ws.get_all_values()
     rows = []
