@@ -519,7 +519,22 @@ def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
 
     if _SUPABASE_READ_MODE == "shadow":
         sb = supabase_select("autoreact_configs")
-       def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
+        sb_result: dict[str, dict[str, list[str]]] = {}
+        if isinstance(sb, list):
+            for row in sb:
+                emojis = row.get("emojis") or []
+                if isinstance(emojis, str):
+                    try:
+                        emojis = json.loads(emojis)
+                    except Exception:
+                        emojis = [item for item in emojis.split("|") if item]
+                sb_result.setdefault(str(row.get("guild_id", "")), {})[str(row.get("channel_id", ""))] = list(emojis)
+        if sb_result != result:
+            print("Supabase shadow mismatch autoreact_configs")
+    return _cache_set(key, result)
+
+
+def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
     _cache_invalidate("autoreact_config_all")
     ws = get_autoreact_sheet()
     records = ws.get_all_values()
@@ -539,22 +554,6 @@ def get_all_autoreact_config() -> dict[str, dict[str, list[str]]]:
         [{"guild_id": guild_id, "channel_id": channel_id, "emojis": emojis}],
         "guild_id,channel_id",
     )
-et("channel_id", ""))] = list(emojis)
-        if sb_result != result:
-            print("Supabase shadow mismatch autoreact_configs")
-    return _cache_set(key, result)
-
-
-def upsert_autoreact_channel(guild_id: str, channel_id: str, emojis: list[str]):
-    _cache_invalidate("autoreact_config_all")
-    ws = get_autoreact_sheet()
-    records = ws.get_all_values()
-    emojis_str = "|".join(emojis)
-    for idx, row in enumerate(records[1:], start=2):
-        if len(row) >= 2 and row[0] == guild_id and row[1] == channel_id:
-            ws.update_cell(idx, 3, emojis_str)
-            return
-    ws.append_row([guild_id, channel_id, emojis_str])
 
 
 def remove_autoreact_channel(guild_id: str, channel_id: str):
@@ -569,6 +568,7 @@ def remove_autoreact_channel(guild_id: str, channel_id: str):
                 f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}&channel_id=eq.{urllib.parse.quote(str(channel_id), safe='')}",
             )
             return
+
 
 
 # ---------- Kalender race (round + sirkuit, diisi sekali per season) ----------
