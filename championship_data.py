@@ -22,6 +22,18 @@ DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
 # Pole bonus is fixed by the league rules: P1 in Qualification earns 2 points.
 DEFAULT_POLE_BONUS = 2
 
+# Team Championship penalties are division-specific and do not alter driver points.
+TEAM_CHAMPIONSHIP_PENALTIES = {
+    "premio": {
+        "scuderiruy ferraruy pranac raci": -40,
+        "aethelgard racing team": -40,
+    },
+    "zwei": {
+        "scuderiruy ferraruy pranac raci": -40,
+        "aethelgard racing team": -40,
+    },
+}
+
 
 def _sheet():
     sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
