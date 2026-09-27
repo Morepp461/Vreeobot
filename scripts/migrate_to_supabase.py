@@ -626,6 +626,17 @@ def validate(payload):
     session_meta = payload["raw_counts"]["session_meta"]
     if session_meta and not payload["sessions"]:
         errors.append("SessionMeta terbaca tetapi session transform menghasilkan 0 record.")
+    race_meta = payload["raw_counts"]["race_meta"]
+    if race_meta and not payload["races"]:
+        errors.append("RaceMeta terbaca tetapi race transform menghasilkan 0 record.")
+    raw_race_results = payload["raw_counts"]["race_results"]
+    if raw_race_results and not payload["race_results"]:
+        errors.append("RaceResults terbaca tetapi race-result transform menghasilkan 0 record.")
+    raw_session_results = payload["raw_counts"]["session_results"]
+    if raw_session_results and not payload["session_results"]:
+        errors.append("RaceSessionResults terbaca tetapi session-result transform menghasilkan 0 record.")
+    if payload["development_targets"] and not payload["development_skills"]:
+        errors.append("Development sheets terbaca tetapi skill rows tidak berhasil ditransform.")
     for r in payload["race_results"]:
         if r["race_id"] not in set(race_ids):
             errors.append(f"RaceResults orphan Race ID: {r['race_id']}")
@@ -659,6 +670,7 @@ def write_core(sb, payload):
         ("season_scoring", "season_id"),
         ("development_configs", "season_id"),
         ("development_targets", "id"),
+        ("development_skills", "target_id,skill_name"),
         ("licenses", "driver_id"),
         ("market_profiles", "driver_id"),
         ("market_rules", "label"),
