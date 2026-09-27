@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from urllib.parse import quote
 from datetime import datetime
 from itertools import combinations
 from math import ceil
@@ -53,7 +54,7 @@ def _published(guild_id, race_id, story_type):
     import sheets
     if sheets.supabase_read_enabled():
         query = (
-            f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}"
+            f"?guild_id=eq.{quote(str(guild_id), safe='')}"
             f"&race_id=eq.{urllib.parse.quote(str(race_id), safe='')}"
             f"&story_type=eq.{urllib.parse.quote(str(story_type), safe='')}"
             "&select=id&limit=1"
