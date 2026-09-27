@@ -140,7 +140,6 @@ def source_snapshot():
 
     main = sheets.get_client().open_by_key(main_id)
     dev = sheets.get_development_spreadsheet()
-    print(f"Development workbook worksheets: {[ws.title for ws in dev.worksheets()]}")
     members = sheets.get_members_sheet()
     license_ws = sheets.get_license_sheet()
     market_ws = sheets.get_market_sheet()
@@ -152,7 +151,7 @@ def source_snapshot():
         "members": rows(members),
         "license": rows(license_ws, 2),
         "market": rows(market_ws, 6),
-        "development_config": rows(dev.worksheet(DEVELOPMENT_CONFIG_SHEET_NAME)),
+        "development_config": main_rows(DEVELOPMENT_CONFIG_SHEET_NAME),
         "development_sheets": {},
         "main": {},
     }
