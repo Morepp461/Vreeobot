@@ -38,6 +38,11 @@ def _sb_season_numbers():
     return {str(r.get("id")): str(r.get("season_number")) for r in rows}
 
 
+def _sb_season_numbers():
+    rows = sheets.supabase_select("seasons", "?select=id,season_number") or []
+    return {str(r.get("id")): str(r.get("season_number")) for r in rows}
+
+
 def _sb_read_table(table: str, season_number=None):
     if not sheets.supabase_read_enabled():
         return None
