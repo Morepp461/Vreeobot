@@ -348,7 +348,7 @@ def build_extended_payload(snapshot,payload):
             "id":target_id,"season_id":seasons[current],"target_type":target_type,
             "target_key":key,"target_name":title.strip(),"division":None,
             "team_name":clean(member.get("team_name")) or (title.strip() if target_type=="team" else None),
-            "dev_points":dev_point,"used_points":used,"available_points":(dev_point or 0)-(used or 0),
+            "dev_points":dev_point,"used_points":used,
             "overall_skill":overall,"raw_snapshot":{"sheet":title,"rows":raw}
         })
         if target_type=="driver":
