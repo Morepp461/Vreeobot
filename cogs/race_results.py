@@ -585,7 +585,20 @@ class RaceImportView(discord.ui.View):
                     fallback_rows=self.parsed.results,
                 )
             else:
-                news_result = await publish_session_news(interaction.client, self.guild_id, record_id)
+                news_result = await publish_session_news(
+                    interaction.client,
+                    self.guild_id,
+                    record_id,
+                    fallback_session={
+                        "session_id": record_id,
+                        "session_type": self.session_type,
+                        "round": self.round_no,
+                        "division": self.division,
+                        "circuit": self.parsed.circuit,
+                        "fastest_lap_driver": self.parsed.fastest_lap_driver,
+                    },
+                    fallback_rows=self.parsed.results,
+                )
         except Exception as exc:
             # Ledger save must stay successful even if the external Sheets quota
             # temporarily blocks Paddock. Keep the error visible in logs and
