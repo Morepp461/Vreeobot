@@ -579,6 +579,19 @@ def get_calendar_sheet():
 
 def get_calendar(guild_id: str) -> list[dict]:
     """Return list [{'round': '1', 'circuit': 'Monaco'}, ...] urut berdasarkan Round (numerik)."""
+    key = f"calendar:{guild_id}"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+    if _SUPABASE_READ_MODE == "read":
+        gid = urllib.parse.quote(str(guild_id), safe="")
+        sb = supabase_select("calendar", f"?guild_id=eq.{gid}&select=round,circuit&order=round.asc")
+        if isinstance(sb, list):
+            result = [
+                {"round": str(row.get("round", "")), "circuit": row.get("circuit") or ""}
+                for row in sb
+            ]
+            return _cache_set(key, result)
     ws = get_calendar_sheet()
     records = ws.get_all_values()
     result = []
@@ -589,7 +602,7 @@ def get_calendar(guild_id: str) -> list[dict]:
         result.sort(key=lambda r: int(r["round"]))
     except ValueError:
         pass
-    return result
+    return _cache_set(key, result)
 
 
 def replace_calendar(guild_id: str, rounds: list[tuple[str, str]]):
