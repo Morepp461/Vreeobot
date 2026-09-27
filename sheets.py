@@ -858,7 +858,7 @@ def _market_header_map(ws) -> dict[str, int]:
         return {}
     result: dict[str, int] = {}
     for idx, value in enumerate(headers, start=1):
-        key = re.sub(r"\\s+", " ", str(value or "").strip().casefold())
+        key = re.sub(r"\s+", " ", str(value or "").strip().casefold())
         if key:
             result[key] = idx
     return result
@@ -866,11 +866,11 @@ def _market_header_map(ws) -> dict[str, int]:
 
 def _market_col(headers: dict[str, int], *names: str, default: int | None = None) -> int | None:
     for name in names:
-        key = re.sub(r"\\s+", " ", str(name).strip().casefold())
+        key = re.sub(r"\s+", " ", str(name).strip().casefold())
         if key in headers:
             return headers[key]
     for key, idx in headers.items():
-        if any(re.sub(r"\\s+", " ", str(name).strip().casefold()) in key for name in names):
+        if any(re.sub(r"\s+", " ", str(name).strip().casefold()) in key for name in names):
             return idx
     return default
 
