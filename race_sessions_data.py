@@ -143,7 +143,7 @@ def get_sessions(guild_id,session_type=None):
         out=[]
         for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
             if len(row)<6 or row[1]!=guild_key: continue
-            if len(row) >= 13:
+            if len(row) >= 14:
                 out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":row[6],"fastest_lap_time":row[7],"pole_driver":row[8],"pole_time":row[9],"source_filename":row[10],"import_hash":row[11],"imported_at":row[12],"season":row[13]})
             else:
                 out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":"","fastest_lap_time":"","pole_driver":"","pole_time":"","source_filename":row[6] if len(row)>6 else "","import_hash":row[7] if len(row)>7 else "","imported_at":row[8] if len(row)>8 else "","season":row[13] if len(row)>13 else ""})
