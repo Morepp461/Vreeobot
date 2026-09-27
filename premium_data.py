@@ -54,6 +54,59 @@ def _sb_replace_season(table: str, season_number: int, rows: list[dict]):
         sheets.supabase_upsert(table, rows, "id")
 
 
+def _sync_history_sheet():
+    ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
+    seasons = _sb_season_map()
+    rows = []
+    for r in ws.get_all_values()[1:]:
+        if len(r) < 12 or str(r[0]).strip() not in seasons:
+            continue
+        rows.append({"season_id": seasons[str(r[0]).strip()], "period": int(r[1]) if str(r[1]).strip().isdigit() else 0,
+            "event_timestamp": r[2] or None, "scope": r[3], "target": r[4], "category": r[5], "item": r[6],
+            "amount": float(r[7]) if str(r[7]).strip() else 0, "before_value": float(r[8]) if str(r[8]).strip() else 0,
+            "after_value": float(r[9]) if str(r[9]).strip() else 0, "user_id": r[10], "user_name": r[11]})
+    for sid in set(x["season_id"] for x in rows):
+        sheets.supabase_delete("development_history", f"?season_id=eq.{sid}")
+    if rows: sheets.supabase_upsert("development_history", rows, "id")
+
+
+def _sync_audit_sheet():
+    ws = _sheet(AUDIT_SHEET, AUDIT_HEADER)
+    rows = []
+    for r in ws.get_all_values()[1:]:
+        if len(r) >= 7:
+            rows.append({"event_timestamp": r[0] or None, "action": r[1], "actor_id": r[2], "actor_name": r[3],
+                         "scope": r[4], "target": r[5], "details": {"raw": r[6]}})
+    sheets.supabase_delete("development_audit_log", "?id=not.is.null")
+    if rows: sheets.supabase_upsert("development_audit_log", rows, "id")
+
+
+def _sync_archive_sheet():
+    ws = _sheet(ARCHIVE_SHEET, ARCHIVE_HEADER)
+    seasons = _sb_season_map()
+    rows = []
+    for r in ws.get_all_values()[1:]:
+        if len(r) >= 7 and str(r[0]).strip() in seasons:
+            rows.append({"season_id": seasons[str(r[0]).strip()], "archived_at": r[1] or None, "record_type": r[2],
+                         "rank": int(r[3]) if str(r[3]).strip().isdigit() else None, "team_name": r[4], "driver_name": r[5],
+                         "total_upgrade": float(r[6]) if str(r[6]).strip() else 0})
+    sheets.supabase_delete("season_archive", "?id=not.is.null")
+    if rows: sheets.supabase_upsert("season_archive", rows, "id")
+
+
+def _sync_hall_sheet():
+    ws = _sheet(HALL_SHEET, HALL_HEADER)
+    seasons = _sb_season_map()
+    rows = []
+    for r in ws.get_all_values()[1:]:
+        if len(r) >= 8 and str(r[0]).strip() in seasons:
+            rows.append({"season_id": seasons[str(r[0]).strip()], "record_type": r[1], "rank": int(r[2]) if str(r[2]).strip().isdigit() else None,
+                         "team_name": r[3], "driver_name": r[4], "total_upgrade": float(r[5]) if str(r[5]).strip() else 0,
+                         "source": r[6], "recorded_at": r[7] or None})
+    sheets.supabase_delete("hall_of_fame", "?id=not.is.null")
+    if rows: sheets.supabase_upsert("hall_of_fame", rows, "id")
+
+
 
 def _sheet(name: str, header: list[str]):
     sh = sheets.get_development_spreadsheet()
@@ -135,11 +188,19 @@ def record_development_event(
 
 
 def get_history_count() -> int:
+    sb = _sb_read_table("development_history")
+    if isinstance(sb, list):
+        return len(sb)
     ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
     return max(0, len(ws.get_all_values()) - 1)
 
 
 def get_development_history(target: str, limit: int = 12) -> list[dict]:
+    sb = _sb_read_table("development_history")
+    if isinstance(sb, list):
+        key = target.strip().casefold()
+        rows = [{"season": "", "period": str(r.get("period") or ""), "timestamp": str(r.get("event_timestamp") or ""), "scope": str(r.get("scope") or ""), "target": str(r.get("target") or ""), "category": str(r.get("category") or ""), "item": str(r.get("item") or ""), "amount": str(r.get("amount") or ""), "before": str(r.get("before_value") or ""), "after": str(r.get("after_value") or "")} for r in sb if str(r.get("target") or "").strip().casefold()==key]
+        return rows[-limit:][::-1]
     ws = _sheet(HISTORY_SHEET, HISTORY_HEADER)
     records = ws.get_all_values()
     rows = []
@@ -156,6 +217,9 @@ def get_development_history(target: str, limit: int = 12) -> list[dict]:
 
 
 def get_audit_log(limit: int = 16) -> list[dict]:
+    sb = _sb_read_table("development_audit_log")
+    if isinstance(sb, list):
+        return [{"timestamp": str(r.get("event_timestamp") or ""), "action": str(r.get("action") or ""), "actor": str(r.get("actor_name") or ""), "scope": str(r.get("scope") or ""), "target": str(r.get("target") or ""), "details": str((r.get("details") or {}).get("raw") if isinstance(r.get("details"), dict) else r.get("details") or "")} for r in sb[-limit:][::-1]]
     ws = _sheet(AUDIT_SHEET, AUDIT_HEADER)
     records = ws.get_all_values()
     rows = []
@@ -171,6 +235,9 @@ def get_audit_log(limit: int = 16) -> list[dict]:
 
 def get_hall_of_fame(limit: int = 50) -> list[dict]:
     """Return Hall of Fame records for the premium Hall display."""
+    sb = _sb_read_table("hall_of_fame")
+    if isinstance(sb, list):
+        return [{"season": "", "type": str(r.get("record_type") or ""), "rank": str(r.get("rank") or ""), "team": str(r.get("team_name") or ""), "driver": str(r.get("driver_name") or ""), "total": str(r.get("total_upgrade") or ""), "source": str(r.get("source") or ""), "recorded_at": str(r.get("recorded_at") or "")} for r in sb[-limit:][::-1]]
     ws = _sheet(HALL_SHEET, HALL_HEADER)
     records = ws.get_all_values()
     rows = []
