@@ -381,17 +381,25 @@ class ParserWarningSelect(discord.ui.Select):
 
     def refresh(self):
         warnings = _warning_items(self.import_view)
-        self.options = [
-            discord.SelectOption(
-                label=str(item["label"])[:100],
-                # Bind the menu option to its actual warning target.
-                # Index-based values can point to another warning after the
-                # warning list changes between renders/interactions.
-                value=f"{item['field']}|{item['row'] if item['row'] is not None else ''}"[:100],
-                description="Pilih untuk memperbaiki warning ini",
+        options = []
+        seen_targets: dict[str, int] = {}
+        for item in warnings[:25]:
+            target = f"{item['field']}|{item['row'] if item['row'] is not None else ''}"
+            occurrence = seen_targets.get(target, 0)
+            seen_targets[target] = occurrence + 1
+            options.append(
+                discord.SelectOption(
+                    label=str(item["label"])[:100],
+                    # Multiple warnings can legitimately point at the same
+                    # field/row. Keep the target stable while making each
+                    # Discord option value unique.
+                    value=f"{target}|{occurrence}"[:100],
+                    description="Pilih untuk memperbaiki warning ini",
+                )
             )
-            for item in warnings[:25]
-        ] or [discord.SelectOption(label="Semua parser warning selesai", value="none")]
+        self.options = options or [
+            discord.SelectOption(label="Semua parser warning selesai", value="none")
+        ]
         self.disabled = not warnings
 
 
@@ -402,21 +410,21 @@ class ParserWarningSelect(discord.ui.Select):
             await interaction.response.send_message("✅ Semua parser warning sudah selesai.", ephemeral=True)
             return
         try:
-            selected_field, selected_row = selected.split("|", 1)
+            selected_field, selected_row, selected_occurrence = selected.rsplit("|", 2)
             selected_row_value = int(selected_row) if selected_row else None
+            occurrence = int(selected_occurrence)
         except (ValueError, TypeError):
             selected_field = ""
             selected_row_value = None
+            occurrence = -1
 
-        item = next(
-            (
-                warning
-                for warning in warnings
-                if str(warning["field"]) == selected_field
-                and warning["row"] == selected_row_value
-            ),
-            None,
-        )
+        matches = [
+            warning
+            for warning in warnings
+            if str(warning["field"]) == selected_field
+            and warning["row"] == selected_row_value
+        ]
+        item = matches[occurrence] if 0 <= occurrence < len(matches) else None
         if item is None:
             await interaction.response.send_message("❌ Warning sudah berubah. Coba pilih lagi.", ephemeral=True)
             return
