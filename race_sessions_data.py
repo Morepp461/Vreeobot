@@ -128,6 +128,12 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
         result_records=result_ws.get_all_values()
         meta_row=len(meta_records)+1
         result_row=len(result_records)+1
+        if meta_row > meta_ws.row_count:
+            meta_ws.resize(rows=meta_row + 100)
+        if results:
+            result_end_row = result_row + len(results) - 1
+            if result_end_row > result_ws.row_count:
+                result_ws.resize(rows=result_end_row + 100)
         rows=[[
             sid,guild_id,round_no,circuit,session_type,division,
             r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),
