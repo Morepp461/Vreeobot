@@ -737,7 +737,8 @@ def get_license_data(nickname: str) -> dict | None:
             rows = supabase_select("licenses", f"?driver_id=eq.{urllib.parse.quote(str(driver.get('id')), safe='')}&limit=1")
             if isinstance(rows, list) and rows:
                 row = rows[0]
-                raw = row.get("raw_snapshot") if isinstance(row.get("raw_snapshot"), dict) else {}
+                raw_source = row.get("raw_snapshot") if isinstance(row.get("raw_snapshot"), dict) else {}
+                raw = {str(k).strip().casefold(): v for k, v in raw_source.items()}
                 return {
                     "nickname": raw.get("nickname") or driver.get("current_name") or nickname.strip(),
                     "absen": str(raw.get("absen", "")),
