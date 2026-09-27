@@ -977,16 +977,13 @@ def get_market_data(nickname: str) -> dict | None:
     return None
 
 def get_market_top(limit: int | None = None, role: str | None = None) -> list[dict]:
-    if _SUPABASE_READ_MODE == "read":
-        q = "?select=driver_id,market_value&order=market_value.desc.nullslast"
-        rows = supabase_select("market_profiles", q)
+    if _SUPABASE_READ_MODE == "read" and (not role or role.strip().casefold() == "driver"):
+        rows = supabase_select("market_profiles", "?select=market_value,driver:drivers(current_name)&order=market_value.desc.nullslast")
         if isinstance(rows, list):
-            result = []
-            for r in rows:
-                d = supabase_select("drivers", f"?id=eq.{urllib.parse.quote(str(r.get('driver_id')), safe='')}&select=current_name&limit=1")
-                if not isinstance(d, list) or not d: continue
-                result.append({"nickname": d[0].get("current_name") or "", "role": "Driver", "market_value": r.get("market_value")})
-            if role and role.strip().casefold() not in {"driver", ""}: result = []
+            result = [
+                {"nickname": str((r.get("driver") or {}).get("current_name") or ""), "role": "Driver", "market_value": r.get("market_value")}
+                for r in rows if isinstance(r.get("driver"), dict) and r.get("driver", {}).get("current_name")
+            ]
             return result if limit is None else result[:limit]
     records = _market_records()
     rows=[]; role_target=role.strip().lower() if role else None
