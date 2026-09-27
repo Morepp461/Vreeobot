@@ -109,7 +109,7 @@ def _supabase_request(method: str, table: str, payload=None, query: str = "", pr
     try:
         with urlopen(req, timeout=30) as response:
             raw = response.read()
-            return json.loads(raw.decode("utf-8")) if raw else None
+            return json.loads(raw.decode("utf-8")) if raw else True
     except (HTTPError, URLError, ValueError) as exc:
         print(f"Supabase shadow sync failed for {table}: {exc}")
         return None
