@@ -784,6 +784,8 @@ def main():
     parser.add_argument("--apply", action="store_true", help="Write transformed core data to Supabase.")
     parser.add_argument("--snapshot", help="Write source snapshot/transform report to this JSON path.")
     args = parser.parse_args()
+    if os.getenv("MIGRATION_APPLY", "").strip().lower() in {"1", "true", "yes"}:
+        args.apply = True
 
     # Apply mode is intentionally controlled by the Railway service command.
     print("Reading Google Sheets...")
