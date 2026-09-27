@@ -98,6 +98,14 @@ def find_race_by_hash(import_hash: str) -> dict[str, str] | None:
 def find_race_by_event(guild_id: str, season: int | str, round_no: str, division: str) -> dict[str, str] | None:
     season_key = str(int(float(season)))
     division_key = str(division).strip().casefold()
+    if sheets.supabase_read_enabled():
+        seasons = sheets.supabase_select("seasons", "?select=id,season_number") or []
+        sid = next((str(x.get("id")) for x in seasons if str(x.get("season_number")) == season_key), "")
+        if sid:
+            rows = sheets.supabase_select("races", f"?guild_id=eq.{quote(str(guild_id), safe='')}&season_id=eq.{quote(sid, safe='')}&round=eq.{quote(str(round_no), safe='')}&division=ilike.{quote(division_key, safe='')}&select=race_id,round,circuit,division,season_id&limit=1")
+            if isinstance(rows, list) and rows:
+                r = rows[0]
+                return {"race_id": str(r.get("race_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "division": str(r.get("division") or ""), "season": season_key}
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
     for row in ws.get_all_values()[1:]:
         if len(row) < 14:
@@ -379,12 +387,12 @@ def get_race(race_id: str) -> dict[str, Any] | None:
 
 def get_race_results(race_id: str) -> list[dict[str, str]]:
     if sheets.supabase_read_enabled():
-        rows = sheets.supabase_select("race_results", f"?race_id=eq.{quote(str(race_id), safe='')}&select=race_id,guild_id,round,circuit,pos,driver_number,driver_name,team_name,grid,time,gap,status,division,season_id&order=pos.asc")
+        rows = sheets.supabase_select("race_results", f"?race_id=eq.{quote(str(race_id), safe='')}&select=race_id,guild_id,round,circuit,pos,driver_number,driver_name,team_name,grid,time,gap,status,tyres,division,season_id&order=pos.asc")
         if isinstance(rows, list):
             seasons = sheets.supabase_select("seasons", "?select=id,season_number") or []
             season_map = {str(x.get("id")): x.get("season_number") for x in seasons}
             season = str(season_map.get(str(rows[0].get("season_id"))) or "") if rows else ""
-            return [{"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "pos": str(r.get("pos") or ""), "driver_number": str(r.get("driver_number") or ""), "driver": str(r.get("driver_name") or ""), "team": str(r.get("team_name") or ""), "grid": str(r.get("grid") or ""), "time": str(r.get("time") or ""), "gap": str(r.get("gap") or ""), "status": str(r.get("status") or ""), "division": str(r.get("division") or ""), "season": season} for r in rows]
+            return [{"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "pos": str(r.get("pos") or ""), "driver_number": str(r.get("driver_number") or ""), "driver": str(r.get("driver_name") or ""), "team": str(r.get("team_name") or ""), "grid": str(r.get("grid") or ""), "time": str(r.get("time") or ""), "gap": str(r.get("gap") or ""), "status": str(r.get("status") or ""), "tyres": str(r.get("tyres") or ""), "division": str(r.get("division") or ""), "season": season} for r in rows]
     ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
     result = []
     for row in ws.get_all_values()[1:]:
