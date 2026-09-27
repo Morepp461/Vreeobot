@@ -583,6 +583,27 @@ def _cluster_result_rows(
         ]))
         cluster_rows.append((center_y, cluster))
 
+    # If the strict evidence test rejects every cluster, recover rows from
+    # the screenshot's detected Name column. This is still screenshot-driven:
+    # no fixed row count, driver order, or table coordinates are introduced.
+    if not cluster_rows and "name" in anchors:
+        name_left = anchors["name"] - 35
+        name_right = anchors.get("team", image_height * 2) - 35
+        fallback_rows: list[tuple[float, list[_OCRToken]]] = []
+        for cluster in clusters:
+            name_tokens = [
+                token for token in cluster
+                if name_left <= token.x <= name_right
+                and not re.fullmatch(r"[+\-]?\d+(?:[.,]\d+)?", token.text)
+            ]
+            if not name_tokens:
+                continue
+            center_y = float(np.median([
+                item.y + item.height / 2 for item in cluster
+            ]))
+            fallback_rows.append((center_y, cluster))
+        cluster_rows = fallback_rows
+
     # If driver anchors exist, use them to select/label the screenshot rows.
     # Missing driver OCR does not manufacture a row; the generic cluster remains
     # available so the row can be repaired from its other visible fields.
