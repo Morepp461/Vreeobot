@@ -28,6 +28,33 @@ HALL_HEADER = [
 _DEVELOPMENT_EVENT_LOCK = threading.Lock()
 
 
+def _sb_season_map():
+    rows = sheets.supabase_select("seasons", "?select=id,season_number") or []
+    return {str(r.get("season_number")): r.get("id") for r in rows}
+
+
+def _sb_read_table(table: str, season_number=None):
+    if not sheets.supabase_read_enabled():
+        return None
+    season_map = _sb_season_map()
+    sid = season_map.get(str(season_number)) if season_number is not None else None
+    q = "?select=*"
+    if sid:
+        q += f"&season_id=eq.{sid}"
+    return sheets.supabase_select(table, q)
+
+
+def _sb_replace_season(table: str, season_number: int, rows: list[dict]):
+    season_map = _sb_season_map()
+    sid = season_map.get(str(season_number))
+    if not sid:
+        return
+    sheets.supabase_delete(table, f"?season_id=eq.{sid}")
+    if rows:
+        sheets.supabase_upsert(table, rows, "id")
+
+
+
 def _sheet(name: str, header: list[str]):
     sh = sheets.get_development_spreadsheet()
     try:
