@@ -727,25 +727,38 @@ def market_value_adjustments(
     recent-form/consistency deterioration, repeated DNF, and championship
     rank loss. A single bad race gets a grace period.
     """
+    season_key = _season_key(season)
+    season_races = [r for r in races if _season_key(r.get("season")) == season_key]
+    season_ids = {str(r.get("race_id", "")) for r in season_races}
+    season_results = [
+        r for r in results
+        if _season_key(r.get("season")) == season_key
+        and str(r.get("race_id", "")) in season_ids
+    ]
     ordered = sorted(
-        races,
+        season_races,
         key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
     )
     if not ordered:
         return {}
 
     adjustments: dict[str, float] = defaultdict(float)
-    current_results = [r for r in results if str(r.get("race_id", "")) == str(ordered[-1].get("race_id", ""))]
+    latest_round = str(ordered[-1].get("round", "")).strip()
+    current_races = [r for r in ordered if str(r.get("round", "")).strip() == latest_round]
+    current_ids = {str(r.get("race_id", "")) for r in current_races}
+    current_results = [r for r in season_results if str(r.get("race_id", "")) in current_ids]
     current_names = {_key(r.get("driver", "")) for r in current_results if str(r.get("driver", "")).strip()}
     if not current_names:
         return {}
 
-    current_standings = championship_standings(results, ordered, season)["drivers"]
+    current_standings = championship_standings(season_results, ordered, season)["drivers"]
     current_rank = {str(row["name"]).casefold(): i + 1 for i, row in enumerate(current_standings)}
 
-    before_races = ordered[:-1]
+    # Premio and Zwei share a round. The pre-update snapshot must therefore
+    # exclude the entire latest round, not whichever division happens to sort last.
+    before_races = [r for r in ordered if str(r.get("round", "")).strip() != latest_round]
     before_ids = {str(r.get("race_id", "")) for r in before_races}
-    before_results = [r for r in results if str(r.get("race_id", "")) in before_ids]
+    before_results = [r for r in season_results if str(r.get("race_id", "")) in before_ids]
     before_rank_rows = championship_standings(before_results, before_races, season)["drivers"]
     before_rank = {str(row["name"]).casefold(): i + 1 for i, row in enumerate(before_rank_rows)}
 
