@@ -1009,6 +1009,30 @@ def _sync_market_race_scores_once(
 
     _invalidate_market_cache()
 
+def repair_market_value_formulas() -> int:
+    """One-shot repair for legacy bot-generated Market Value wrappers."""
+    ws = get_market_sheet()
+    headers = _market_header_map(ws)
+    market_value_col = _market_col(headers, "Market Value")
+    if not market_value_col:
+        return 0
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    repaired = 0
+    for idx, row in enumerate(records[6:], start=7):
+        if not row or not row[0]:
+            continue
+        if str(row[0]).strip().upper() == MARKET_DATA_END_MARKER:
+            break
+        if len(row) < 2 or str(row[1]).strip().casefold() != "driver":
+            continue
+        before = ws.cell(idx, market_value_col, value_render_option="FORMULA").value
+        _restore_bot_market_value_wrapper(ws, idx, market_value_col)
+        after = ws.cell(idx, market_value_col, value_render_option="FORMULA").value
+        if str(before or "") != str(after or ""):
+            repaired += 1
+    _invalidate_market_cache()
+    return repaired
+
 def get_market_data(nickname: str) -> dict | None:
     """Cari 1 orang (driver/principal) berdasarkan Nickname."""
     target = nickname.strip().casefold()
