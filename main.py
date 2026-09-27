@@ -1,5 +1,4 @@
 import asyncio
-import os
 
 import discord
 from discord.ext import commands
@@ -49,9 +48,9 @@ async def setup_hook():
 async def on_ready():
     print(f"Bot login sebagai {bot.user} (ID: {bot.user.id})")
     print(f"Aktif di {len(bot.guilds)} server.")
-    if os.getenv("MARKET_REPAIR_ON_START") == "1":
-        repaired = await asyncio.to_thread(sheets.repair_market_value_formulas)
-        print(f"Market Value one-shot repair: {repaired} formula(s) restored.")
+    repaired = await asyncio.to_thread(sheets.repair_market_value_formulas)
+    if repaired:
+        print(f"Market Value repair: {repaired} legacy formula(s) restored.")
     await resume_news_workers(bot)
 
 
