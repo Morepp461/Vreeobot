@@ -242,6 +242,27 @@ def build_extended_payload(snapshot,payload):
         for d in main_rows(TICKET_LOG_SHEET_NAME,["Guild ID","Thread ID","Category","Opened By ID","Opened By","Opened At","Closed By ID","Closed By","Closed At"])
         if clean(pick(d,"Guild ID"))]
 
+    payload["guild_seasons"]=[]
+    seen_gs=set()
+    for race in payload["races"]:
+        key=(race["guild_id"],race["season_id"])
+        if key not in seen_gs:
+            seen_gs.add(key)
+            payload["guild_seasons"].append({"guild_id":race["guild_id"],"season_id":race["season_id"],"current_round":race["round"]})
+
+    payload["market_rules"]=[]
+    in_rules=False
+    for r in snapshot["market"]:
+        label=clean(r[0]) if r else ""
+        if label.upper()=="SCORING RULES":
+            in_rules=True
+            continue
+        if label.upper()=="MARKET VALUE OVERVIEW":
+            break
+        if in_rules and label:
+            payload["market_rules"].append({"label":label,"description":clean(r[1] if len(r)>1 else ""),
+                "sort_order":len(payload["market_rules"])+1})
+
     payload["season_scoring"]=[]
     for d in main_rows("SeasonScoring",SCORING_HEADER):
         _,sid=_season_id(seasons,pick(d,"Season"),current)
@@ -546,6 +567,7 @@ def write_core(sb, payload):
         ("members", "discord_user_id"),
         ("teams", "id"),
         ("drivers", "id"),
+        ("guild_seasons", "guild_id,season_id"),
         ("guild_configs", "guild_id"),
         ("autoreact_configs", "guild_id,channel_id"),
         ("calendar", "guild_id,round"),
@@ -566,6 +588,7 @@ def write_core(sb, payload):
         ("development_targets", "id"),
         ("licenses", "driver_id"),
         ("market_profiles", "driver_id"),
+        ("market_rules", "label"),
         ("race_news_logs", "id"),
         ("race_news_queue", "id"),
         ("absences", "id"),
@@ -576,6 +599,16 @@ def write_core(sb, payload):
         ("hall_of_fame", "id"),
         ("source_snapshots", "workbook_key,sheet_name,row_number"),
     ]
+    append_only = [
+        "race_news_logs", "race_news_queue", "absences", "ticket_logs",
+        "development_history", "development_audit_log", "season_archive", "hall_of_fame",
+    ]
+    existing = [table for table in append_only if sb.count(table) > 0]
+    if existing:
+        raise RuntimeError(
+            "Migration dihentikan: target append-only sudah berisi data: " + ", ".join(existing)
+        )
+
     total = 0
     for table, conflict in order:
         n = sb.upsert(table, payload[table], conflict)
