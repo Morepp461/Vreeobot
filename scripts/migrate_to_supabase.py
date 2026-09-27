@@ -481,9 +481,9 @@ def build_payload(snapshot):
         })
 
     for row in snapshot["main"].get("RaceResults", []):
-        if len(row) < 15 or not clean(row[0]):
+        if len(row) < 14 or not clean(row[0]):
             continue
-        season = int_or_none(row[15]) if len(row) > 15 else current_season
+        season = int_or_none(row[14]) if len(row) > 14 else current_season
         sid = season_ids.setdefault(season, stable_uuid("season", str(season)))
         driver = clean(row[6])
         team = clean(row[7])
@@ -502,9 +502,10 @@ def build_payload(snapshot):
     sessions = []
     session_results = []
     for row in snapshot["main"].get("RaceSessionMeta", []):
-        if len(row) < 14 or not clean(row[0]):
+        if len(row) < 13 or not clean(row[0]):
             continue
-        season = int_or_none(row[13]) or current_season
+        season = int_or_none(row[13]) if len(row) > 13 else current_season
+        season = season or current_season
         sid = season_ids.setdefault(season, stable_uuid("season", str(season)))
         gid = clean(row[1])
         guilds.setdefault(gid, {"guild_id": gid, "name": None})
