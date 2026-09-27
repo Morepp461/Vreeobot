@@ -764,6 +764,39 @@ def build_race_news(guild_id, race_id):
         return []
 
     rows = _rows(results, race_id)
+
+    # Pole is sourced once from Qualification P1; RaceMeta is legacy-only.
+    if not race.get("pole_driver"):
+        try:
+            import sheets
+            season = int(float(sheets.get_development_config().get("season", 1)))
+            for session in get_sessions(guild_id, "QUALIFICATION"):
+                try:
+                    session_season = int(float(session.get("season") or 1))
+                except (TypeError, ValueError):
+                    session_season = 1
+                if (
+                    session_season != season
+                    or str(session.get("round", "")) != str(race.get("round", ""))
+                    or str(session.get("division", "")).strip().casefold() != str(race.get("division", "")).strip().casefold()
+                ):
+                    continue
+                pole_row = next(
+                    (
+                        row for row in get_session_results(session["session_id"])
+                        if _int(row.get("pos")) == 1
+                        and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+                    ),
+                    None,
+                )
+                if pole_row:
+                    race = dict(race)
+                    race["pole_driver"] = str(pole_row.get("driver", "")).strip()
+                    race["pole_time"] = str(pole_row.get("time", "")).strip()
+                break
+        except Exception:
+            pass
+
     stories = [("race_result", _race_article(race, rows))]
 
     # Build a small set of evidence-backed secondary angles so the Paddock
