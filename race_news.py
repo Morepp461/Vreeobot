@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from urllib.parse import quote
+import urllib.parse
 from datetime import datetime
 from itertools import combinations
 from math import ceil
