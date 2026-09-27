@@ -799,7 +799,7 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         raw_gap = str(self.gap.value).strip()
         status = str(self.status.value).strip().upper() or "FINISHED"
 
-        if position != "DNF" and not re.fullmatch(r"\d{1,2}", position):
+        if position != "DNF" and not re.fullmatch(r"\d+", position):
             await interaction.response.send_message("❌ Posisi harus angka atau DNF.", ephemeral=True)
             return
         if not re.fullmatch(r"\d+", driver_number):
