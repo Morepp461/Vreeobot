@@ -17,7 +17,7 @@ import uuid
 # Allow the runner to import VreeoBot modules from the repository root.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -59,6 +59,40 @@ def num(value):
 def int_or_none(value):
     n = num(value)
     return int(n) if n is not None else None
+
+
+def _excel_datetime(value):
+    """Convert Google Sheets unformatted Excel serial dates to ISO timestamps."""
+    n = num(value)
+    if n is None or not 20000 <= n <= 100000:
+        return None
+    return (datetime(1899, 12, 30) + timedelta(days=n)).isoformat()
+
+
+def timestamp_value(value):
+    if value in (None, ""):
+        return None
+    converted = _excel_datetime(value)
+    return converted if converted is not None else clean(value)
+
+
+def date_value(value):
+    if value in (None, ""):
+        return None
+    n = num(value)
+    if n is not None and 20000 <= n <= 100000:
+        return (datetime(1899, 12, 30) + timedelta(days=int(n))).date().isoformat()
+    return clean(value)
+
+
+def time_value(value):
+    if value in (None, ""):
+        return None
+    n = num(value)
+    if n is not None and 0 <= n < 1:
+        seconds = round(n * 86400) % 86400
+        return (datetime(2000, 1, 1) + timedelta(seconds=seconds)).time().isoformat()
+    return clean(value)
 
 
 def bool_value(value):
@@ -232,8 +266,8 @@ def build_extended_payload(snapshot,payload):
 
     payload["absences"]=[]
     for d in main_rows(ABSEN_SHEET_NAME,["Guild ID","Absen Day","Tanggal","Waktu","Nickname","Username","User ID","Role"]):
-        payload["absences"].append({"guild_id":clean(pick(d,"Guild ID")),"absen_day":clean(pick(d,"Absen Day")),"attendance_date":clean(pick(d,"Tanggal")) or None,
-            "attendance_time":clean(pick(d,"Waktu")) or None,"nickname":clean(pick(d,"Nickname")),"username":clean(pick(d,"Username")),
+        payload["absences"].append({"guild_id":clean(pick(d,"Guild ID")),"absen_day":clean(pick(d,"Absen Day")),"attendance_date":date_value(pick(d,"Tanggal")),
+            "attendance_time":time_value(pick(d,"Waktu")),"nickname":clean(pick(d,"Nickname")),"username":clean(pick(d,"Username")),
             "discord_user_id":clean(pick(d,"User ID")),"role_name":clean(pick(d,"Role"))})
 
     payload["guild_configs"]=[]
@@ -259,8 +293,8 @@ def build_extended_payload(snapshot,payload):
     payload["ticket_category_roles"]=[{"guild_id":clean(pick(d,"Guild ID")),"category":clean(pick(d,"Category")),"role_id":clean(pick(d,"Role ID"))}
         for d in main_rows(TICKET_ROLE_SHEET_NAME,["Guild ID","Category","Role ID"]) if clean(pick(d,"Guild ID"))]
     payload["ticket_logs"]=[{"guild_id":clean(pick(d,"Guild ID")),"thread_id":clean(pick(d,"Thread ID")),"category":clean(pick(d,"Category")),
-        "opened_by_id":clean(pick(d,"Opened By ID")),"opened_by":clean(pick(d,"Opened By")),"opened_at":clean(pick(d,"Opened At")) or None,
-        "closed_by_id":clean(pick(d,"Closed By ID")),"closed_by":clean(pick(d,"Closed By")),"closed_at":clean(pick(d,"Closed At")) or None}
+        "opened_by_id":clean(pick(d,"Opened By ID")),"opened_by":clean(pick(d,"Opened By")),"opened_at":timestamp_value(pick(d,"Opened At")),
+        "closed_by_id":clean(pick(d,"Closed By ID")),"closed_by":clean(pick(d,"Closed By")),"closed_at":timestamp_value(pick(d,"Closed At"))}
         for d in main_rows(TICKET_LOG_SHEET_NAME,["Guild ID","Thread ID","Category","Opened By ID","Opened By","Opened At","Closed By ID","Closed By","Closed At"])
         if clean(pick(d,"Guild ID"))]
 
@@ -344,22 +378,22 @@ def build_extended_payload(snapshot,payload):
     payload["development_history"]=[]
     for d in dev_rows(HISTORY_SHEET,HISTORY_HEADER):
         _,sid=_season_id(seasons,pick(d,"Season"),current)
-        payload["development_history"].append({"season_id":sid,"period":int_or_none(pick(d,"Period")) or 0,"event_timestamp":clean(pick(d,"Timestamp")) or None,
+        payload["development_history"].append({"season_id":sid,"period":int_or_none(pick(d,"Period")) or 0,"event_timestamp":timestamp_value(pick(d,"Timestamp")),
             "scope":clean(pick(d,"Scope")),"target":clean(pick(d,"Target")),"category":clean(pick(d,"Category")),"item":clean(pick(d,"Item")),
             "amount":num(pick(d,"Amount")),"before_value":num(pick(d,"Before")),"after_value":num(pick(d,"After")),"user_id":clean(pick(d,"User ID")),"user_name":clean(pick(d,"User"))})
-    payload["development_audit_log"]=[{"event_timestamp":clean(pick(d,"Timestamp")) or None,"action":clean(pick(d,"Action")),"actor_id":clean(pick(d,"Actor ID")),
+    payload["development_audit_log"]=[{"event_timestamp":timestamp_value(pick(d,"Timestamp")),"action":clean(pick(d,"Action")),"actor_id":clean(pick(d,"Actor ID")),
         "actor_name":clean(pick(d,"Actor")),"scope":clean(pick(d,"Scope")),"target":clean(pick(d,"Target")),"details":{"raw":clean(pick(d,"Details"))}}
         for d in dev_rows(AUDIT_SHEET,AUDIT_HEADER)]
     payload["season_archive"]=[]
     for d in dev_rows(ARCHIVE_SHEET,ARCHIVE_HEADER):
         _,sid=_season_id(seasons,pick(d,"Season"),current)
-        payload["season_archive"].append({"season_id":sid,"archived_at":clean(pick(d,"Archived At")) or None,"record_type":clean(pick(d,"Type")),"rank":int_or_none(pick(d,"Rank")),
+        payload["season_archive"].append({"season_id":sid,"archived_at":timestamp_value(pick(d,"Archived At")),"record_type":clean(pick(d,"Type")),"rank":int_or_none(pick(d,"Rank")),
             "team_name":clean(pick(d,"Team")),"driver_name":clean(pick(d,"Driver")),"total_upgrade":num(pick(d,"Total Upgrade"))})
     payload["hall_of_fame"]=[]
     for d in dev_rows(HALL_SHEET,HALL_HEADER):
         _,sid=_season_id(seasons,pick(d,"Season"),current)
         payload["hall_of_fame"].append({"season_id":sid,"record_type":clean(pick(d,"Type")),"rank":int_or_none(pick(d,"Rank")),"team_name":clean(pick(d,"Team")),
-            "driver_name":clean(pick(d,"Driver")),"total_upgrade":num(pick(d,"Total Upgrade")),"source":clean(pick(d,"Source")),"recorded_at":clean(pick(d,"Recorded At")) or None})
+            "driver_name":clean(pick(d,"Driver")),"total_upgrade":num(pick(d,"Total Upgrade")),"source":clean(pick(d,"Source")),"recorded_at":timestamp_value(pick(d,"Recorded At"))})
 
     payload["paddock_configs"]=[{"guild_id":clean(pick(d,"Guild ID")),"fia_channel_id":clean(pick(d,"FIA Channel ID")),"news_channel_id":clean(pick(d,"News Channel ID"))}
         for d in main_rows("PaddockConfig",PADDOCK_CONFIG_HEADER) if clean(pick(d,"Guild ID"))]
@@ -369,16 +403,16 @@ def build_extended_payload(snapshot,payload):
     for d in main_rows("PaddockStories",PADDOCK_STORY_HEADER):
         payload["paddock_stories"].append({"story_id":clean(pick(d,"Story ID")),"guild_id":clean(pick(d,"Guild ID")),"source_type":clean(pick(d,"Source Type")),
             "source_channel_id":clean(pick(d,"Source Channel ID")),"source_message_id":clean(pick(d,"Source Message ID")),"team_name":clean(pick(d,"Team")),"title":clean(pick(d,"Title")),
-            "body":clean(pick(d,"Body")),"has_image":bool_value(pick(d,"Has Image")),"status":clean(pick(d,"Status")),"created_at":clean(pick(d,"Created At")) or None,"published_at":clean(pick(d,"Published At")) or None})
+            "body":clean(pick(d,"Body")),"has_image":bool_value(pick(d,"Has Image")),"status":clean(pick(d,"Status")),"created_at":timestamp_value(pick(d,"Created At")),"published_at":timestamp_value(pick(d,"Published At"))})
 
     payload["race_news_logs"]=[]
     for d in main_rows("RaceNewsLog",["Guild ID","Race ID","Story Type","Published At","Message IDs","Channel IDs"]):
         payload["race_news_logs"].append({"guild_id":clean(pick(d,"Guild ID")),"race_id":clean(pick(d,"Race ID")) or None,"session_id":None,
-            "story_type":clean(pick(d,"Story Type")),"published_at":clean(pick(d,"Published At")) or None,"message_ids":parse_jsonish(pick(d,"Message IDs"),[]),"channel_ids":parse_jsonish(pick(d,"Channel IDs"),[])})
+            "story_type":clean(pick(d,"Story Type")),"published_at":timestamp_value(pick(d,"Published At")),"message_ids":parse_jsonish(pick(d,"Message IDs"),[]),"channel_ids":parse_jsonish(pick(d,"Channel IDs"),[])})
     payload["race_news_queue"]=[]
     for d in main_rows("RaceNewsQueue",["Guild ID","Source ID","Story Type","Article JSON","Queued At"]):
         payload["race_news_queue"].append({"guild_id":clean(pick(d,"Guild ID")),"source_id":clean(pick(d,"Source ID")),"story_type":clean(pick(d,"Story Type")),
-            "article":parse_jsonish(pick(d,"Article JSON"),{}),"queued_at":clean(pick(d,"Queued At")) or None})
+            "article":parse_jsonish(pick(d,"Article JSON"),{}),"queued_at":timestamp_value(pick(d,"Queued At"))})
 
     payload["spy_states"]=[{"user_id":clean(pick(d,"User ID")),"next_available":clean(pick(d,"Next Available")) or None,"cooldown_days":int_or_none(pick(d,"Cooldown Days")),
         "last_target":clean(pick(d,"Last Target")),"daily_count":int_or_none(pick(d,"Daily Count")) or 0,"count_date":clean(pick(d,"Count Date")) or None}
@@ -526,7 +560,7 @@ def build_payload(snapshot):
             "fastest_lap_driver_id": stable_uuid("driver", clean(row[4])) if clean(row[4]) else None,
             "fastest_lap_time": clean(row[5]), "pole_driver_id": stable_uuid("driver", clean(row[6])) if clean(row[6]) else None,
             "pole_time": clean(row[7]), "driver_of_the_day_id": stable_uuid("driver", clean(row[8])) if clean(row[8]) else None,
-            "source_filename": clean(row[9]), "import_hash": clean(row[10]), "imported_at": clean(row[11]) or None,
+            "source_filename": clean(row[9]), "import_hash": clean(row[10]), "imported_at": timestamp_value(row[11]),
         })
 
     for row in snapshot["main"].get("RaceResults", []):
@@ -566,7 +600,7 @@ def build_payload(snapshot):
             "fastest_lap_time": clean(row[7]),
             "pole_driver_id": stable_uuid("driver", clean(row[8])) if clean(row[8]) else None,
             "pole_time": clean(row[9]), "source_filename": clean(row[10]),
-            "import_hash": clean(row[11]), "imported_at": clean(row[12]) or None,
+            "import_hash": clean(row[11]), "imported_at": timestamp_value(row[12]),
         })
     for row in snapshot["main"].get("RaceSessionResults", []):
         if len(row) < 15 or not clean(row[0]):
