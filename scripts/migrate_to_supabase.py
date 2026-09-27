@@ -80,10 +80,22 @@ class SupabaseREST:
             raise RuntimeError("SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY wajib di-set.")
         self.base = f"{self.url}/rest/v1"
 
+    def count(self, table):
+        req = Request(f"{self.base}/{table}?select=*", method="GET",
+                      headers={"apikey": self.key, "Authorization": f"Bearer {self.key}"})
+        try:
+            with urlopen(req, timeout=60) as response:
+                return len(json.loads(response.read().decode("utf-8")))
+        except (HTTPError, URLError, ValueError) as exc:
+            raise RuntimeError(f"Supabase {table} count failed: {exc}") from exc
+
     def upsert(self, table, data, conflict):
         if not data:
             return 0
-        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        total = 0
+        for start in range(0, len(data), 250):
+            chunk = data[start:start + 250]
+            payload = json.dumps(chunk, ensure_ascii=False).encode("utf-8")
         req = Request(
             f"{self.base}/{table}?on_conflict={conflict}",
             data=payload,
@@ -95,15 +107,16 @@ class SupabaseREST:
                 "Prefer": "resolution=merge-duplicates,return=minimal",
             },
         )
-        try:
-            with urlopen(req, timeout=60) as response:
-                response.read()
-        except HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Supabase {table} HTTP {exc.code}: {body[:1000]}") from exc
-        except URLError as exc:
-            raise RuntimeError(f"Supabase {table} network error: {exc}") from exc
-        return len(data)
+            try:
+                with urlopen(req, timeout=60) as response:
+                    response.read()
+            except HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"Supabase {table} HTTP {exc.code}: {body[:1000]}") from exc
+            except URLError as exc:
+                raise RuntimeError(f"Supabase {table} network error: {exc}") from exc
+            total += len(chunk)
+        return total
 
 
 def sheet_records(spreadsheet_id, sheet_name, skip=1):
@@ -533,10 +546,35 @@ def write_core(sb, payload):
         ("members", "discord_user_id"),
         ("teams", "id"),
         ("drivers", "id"),
+        ("guild_configs", "guild_id"),
+        ("autoreact_configs", "guild_id,channel_id"),
+        ("calendar", "guild_id,round"),
+        ("highlight_configs", "channel_id"),
+        ("ticket_configs", "guild_id"),
+        ("ticket_categories", "guild_id,category"),
+        ("ticket_category_roles", "guild_id,category,role_id"),
+        ("paddock_configs", "guild_id"),
+        ("paddock_channels", "guild_id,channel_id,direction"),
+        ("paddock_stories", "story_id"),
+        ("spy_states", "user_id"),
         ("races", "race_id"),
         ("race_results", "race_id,driver_key"),
         ("sessions", "session_id"),
         ("session_results", "session_id,driver_key"),
+        ("season_scoring", "season_id"),
+        ("development_configs", "season_id"),
+        ("development_targets", "id"),
+        ("licenses", "driver_id"),
+        ("market_profiles", "driver_id"),
+        ("race_news_logs", "id"),
+        ("race_news_queue", "id"),
+        ("absences", "id"),
+        ("ticket_logs", "id"),
+        ("development_history", "id"),
+        ("development_audit_log", "id"),
+        ("season_archive", "id"),
+        ("hall_of_fame", "id"),
+        ("source_snapshots", "workbook_key,sheet_name,row_number"),
     ]
     total = 0
     for table, conflict in order:
@@ -555,6 +593,7 @@ def main():
     print("Reading Google Sheets...")
     snapshot = source_snapshot()
     payload = build_payload(snapshot)
+    payload = build_extended_payload(snapshot, payload)
     errors, counts = validate(payload)
 
     print(json.dumps({"raw_counts": payload["raw_counts"], "target_counts": counts, "errors": errors}, indent=2, ensure_ascii=False))
