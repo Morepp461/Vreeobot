@@ -243,6 +243,10 @@ def save_race(
         if {"premio", "zwei"}.issubset(existing_divisions):
             sheets.advance_calendar_current(guild_id, round_no)
 
+    # Keep the Supabase shadow aligned with an explicit Sheets deletion.
+    sheets.supabase_delete("race_results", f"?race_id=eq.{race_id}")
+    sheets.supabase_delete("races", f"?race_id=eq.{race_id}")
+
     try:
         from race_analytics_data import invalidate_analytics_cache
         invalidate_analytics_cache(guild_id)
