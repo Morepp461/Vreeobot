@@ -285,6 +285,43 @@ def build_payload(snapshot):
             "division": clean(row[13]) if len(row) > 13 else "",
         })
 
+    sessions = []
+    session_results = []
+    for row in snapshot["main"].get("RaceSessionMeta", []):
+        if len(row) < 14 or not clean(row[0]):
+            continue
+        season = int_or_none(row[13]) or current_season
+        sid = season_ids.setdefault(season, stable_uuid("season", str(season)))
+        gid = clean(row[1])
+        guilds.setdefault(gid, {"guild_id": gid, "name": None})
+        sessions.append({
+            "session_id": clean(row[0]), "guild_id": gid, "season_id": sid,
+            "round": int_or_none(row[2]) or 0, "circuit": clean(row[3]),
+            "session_type": clean(row[4]), "division": clean(row[5]),
+            "fastest_lap_driver_id": stable_uuid("driver", clean(row[6])) if clean(row[6]) else None,
+            "fastest_lap_time": clean(row[7]),
+            "pole_driver_id": stable_uuid("driver", clean(row[8])) if clean(row[8]) else None,
+            "pole_time": clean(row[9]), "source_filename": clean(row[10]),
+            "import_hash": clean(row[11]), "imported_at": clean(row[12]) or None,
+        })
+    for row in snapshot["main"].get("RaceSessionResults", []):
+        if len(row) < 15 or not clean(row[0]):
+            continue
+        season = int_or_none(row[15]) or current_season
+        sid = season_ids.setdefault(season, stable_uuid("season", str(season)))
+        driver = clean(row[8]); team = clean(row[9])
+        session_results.append({
+            "session_id": clean(row[0]), "guild_id": clean(row[1]), "season_id": sid,
+            "round": int_or_none(row[2]) or 0, "circuit": clean(row[3]),
+            "session_type": clean(row[4]), "division": clean(row[5]),
+            "pos": int_or_none(row[6]), "driver_number": clean(row[7]),
+            "driver_id": stable_uuid("driver", driver) if driver else None,
+            "driver_name": driver, "driver_key": driver.casefold(),
+            "team_id": team_by_name.get(team.casefold(), {}).get("id") if team else None,
+            "team_name": team, "grid": int_or_none(row[10]), "time": clean(row[11]),
+            "gap": clean(row[12]), "status": clean(row[13]), "tyres": clean(row[14]),
+        })
+
     payload = {
         "guilds": list(guilds.values()),
         "seasons": list(seasons.values()),
@@ -293,8 +330,8 @@ def build_payload(snapshot):
         "drivers": list(drivers.values()),
         "races": races,
         "race_results": race_results,
-        "sessions": [],
-        "session_results": [],
+        "sessions": sessions,
+        "session_results": session_results,
         "raw_counts": {
             "members": len(snapshot["members"]),
             "dev_sheets": len(snapshot["development_sheets"]),
@@ -323,7 +360,7 @@ def validate(payload):
         errors.append("RaceMeta memiliki duplicate Race ID.")
     session_meta = payload["raw_counts"]["session_meta"]
     if session_meta and not payload["sessions"]:
-        errors.append("SessionMeta terbaca tetapi session transform belum diaktifkan.")
+        errors.append("SessionMeta terbaca tetapi session transform menghasilkan 0 record.")
     for r in payload["race_results"]:
         if r["race_id"] not in set(race_ids):
             errors.append(f"RaceResults orphan Race ID: {r['race_id']}")
@@ -339,7 +376,9 @@ def write_core(sb, payload):
         ("teams", "id"),
         ("drivers", "id"),
         ("races", "race_id"),
-        ("race_results", "race_id,driver_name"),
+        ("race_results", "race_id,driver_key"),
+        ("sessions", "session_id"),
+        ("session_results", "session_id,driver_key"),
     ]
     total = 0
     for table, conflict in order:
