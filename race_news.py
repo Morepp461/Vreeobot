@@ -446,10 +446,14 @@ async def publish_session_news(bot, guild_id, session_id):
 
     # Confirmed Qualification/Sprint result is the priority update:
     # publish its main report immediately, independent of queue/cooldown.
-    published = 1 if await _publish_immediate_story(
-        bot, guild_id, session_id, stories[0][0], stories[0][1]
-    ) else 0
-    queued_stories = stories[1:]
+    try:
+        published = 1 if await _publish_immediate_story(
+            bot, guild_id, session_id, stories[0][0], stories[0][1]
+        ) else 0
+    except Exception as exc:
+        print(f"Immediate session news error: {exc}")
+        published = 0
+    queued_stories = stories[1:] if published else stories
     added = await asyncio.to_thread(_queue_news, guild_id, session_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
@@ -1027,10 +1031,14 @@ async def publish_race_news(bot, guild_id, race_id):
 
     # Confirmed Race result is the priority update:
     # publish the main race report immediately, independent of queue/cooldown.
-    published = 1 if await _publish_immediate_story(
-        bot, guild_id, race_id, stories[0][0], stories[0][1]
-    ) else 0
-    queued_stories = stories[1:]
+    try:
+        published = 1 if await _publish_immediate_story(
+            bot, guild_id, race_id, stories[0][0], stories[0][1]
+        ) else 0
+    except Exception as exc:
+        print(f"Immediate race news error: {exc}")
+        published = 0
+    queued_stories = stories[1:] if published else stories
     added = await asyncio.to_thread(_queue_news, guild_id, race_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
