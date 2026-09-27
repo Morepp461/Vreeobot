@@ -341,6 +341,8 @@ def rivalry_profile(
     race = pair_battle(results, "race_id")
     sprint_rows, qualifying_rows = [], []
     for session in get_sessions(guild_id):
+        if _season_key(session.get("season")) != _season_key(season):
+            continue
         session_rows = get_session_results(session["session_id"])
         session_type = str(session.get("session_type", "")).upper()
         if session_type == "SPRINT":
@@ -409,8 +411,24 @@ def rivalry_profile(
         }
 
     sa, sb = race_driver_stat(a), race_driver_stat(b)
-    pole_a = sum(_key(r.get("pole_driver", "")) == ak for r in races)
-    pole_b = sum(_key(r.get("pole_driver", "")) == bk for r in races)
+    pole_a = pole_b = 0
+    for session in get_sessions(guild_id, "QUALIFICATION"):
+        if _season_key(session.get("season")) != _season_key(season):
+            continue
+        pole_row = next(
+            (
+                row for row in get_session_results(session["session_id"])
+                if _int(row.get("pos")) == 1
+                and str(row.get("status", "")).strip().upper() not in {"DNF", "DSQ", "DQ", "DISQUALIFIED"}
+            ),
+            None,
+        )
+        if pole_row:
+            pole_name = _key(pole_row.get("driver", ""))
+            if pole_name == ak:
+                pole_a += 1
+            elif pole_name == bk:
+                pole_b += 1
     fl_a = sum(_key(r.get("fastest_lap_driver", "")) == ak for r in races)
     fl_b = sum(_key(r.get("fastest_lap_driver", "")) == bk for r in races)
     dotd_a = sum(_key(r.get("driver_of_the_day", "")) == ak for r in races)
@@ -818,12 +836,8 @@ def season_records_after_race(results: list[dict[str, Any]], races: list[dict[st
     before = [r for r in results if r.get("race_id") in before_ids]
     current_ids = {r["race_id"] for r in ordered[:target_idx + 1]}
     current = [r for r in results if r.get("race_id") in current_ids]
-    season = 1
-    try:
-        import sheets as _sheets
-        season = _sheets.get_development_config().get("season", 1)
-    except Exception:
-        pass
+    target_race = ordered[target_idx]
+    season = _season_key(target_race.get("season"))
     before_rank = championship_standings(before, before_races, season)
     current_rank = championship_standings(current, ordered[:target_idx + 1], season)
     before_driver = {x["name"].casefold(): x for x in before_rank["drivers"]}
