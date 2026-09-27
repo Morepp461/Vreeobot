@@ -466,12 +466,6 @@ async def publish_session_news(bot, guild_id, session_id):
     return {"published": published, "queued": added, "skipped": skipped}
 
 
-
-
-def delete_session_news(guild_id, session_id):
-    delete_race_news(guild_id, session_id)
-
-
 def _article(headline: str, lead: str, body: list[str], facts: list[str], category: str) -> dict:
     return {
         "headline": headline,
