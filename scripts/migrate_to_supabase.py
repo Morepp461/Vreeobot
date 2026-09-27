@@ -13,6 +13,9 @@ import json
 import os
 import sys
 import uuid
+
+# Allow the runner to import VreeoBot modules from the repository root.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from collections import Counter
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
