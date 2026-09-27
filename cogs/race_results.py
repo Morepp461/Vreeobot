@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -10,7 +11,7 @@ import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
 from race_sessions_data import delete_session, find_session_by_hash, save_session
 from race_news import publish_race_news, publish_session_news, delete_race_news, delete_session_news
-from race_results_parser import ParsedRace, _canonicalize, _normalize_time, parse_race_image
+from race_results_parser import ParsedRace, _canonicalize, _normalize_gap, _normalize_time
 
 
 def _sync_market_race_scores(guild_id: str) -> None:
@@ -631,6 +632,458 @@ class RaceImportView(discord.ui.View):
 
 
 
+
+def _manual_roster_data(division: str) -> tuple[list[str], dict[str, str]]:
+    """Build the manual-input roster from the same event roster used by race data."""
+    known_drivers, _ = _load_event_roster(division)
+    allowed = {name.casefold() for name in known_drivers}
+    team_map: dict[str, str] = {}
+    try:
+        members = sheets.get_all_members()
+    except Exception:
+        members = []
+    for member in members:
+        name = str(member.get("name", "")).strip()
+        team = str(member.get("team", "")).strip()
+        key = name.casefold()
+        if key not in allowed or not team:
+            continue
+        team_map.setdefault(key, team)
+    return known_drivers, team_map
+
+
+def _manual_row_complete(row: dict[str, str]) -> bool:
+    driver = str(row.get("driver", "")).strip()
+    pos = str(row.get("pos", "")).strip()
+    status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
+    if not driver or not pos:
+        return False
+    if status == "FINISHED" and not str(row.get("time", "")).strip():
+        return False
+    return True
+
+
+def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
+    errors: list[str] = []
+    rows = view.parsed.results
+    expected = {name.casefold() for name in view.known_drivers}
+    actual = {str(row.get("driver", "")).strip().casefold() for row in rows if str(row.get("driver", "")).strip()}
+
+    if len(rows) != len(expected):
+        errors.append(f"Jumlah hasil {len(rows)} tidak sama dengan roster {len(expected)} driver.")
+    missing = [name for name in view.known_drivers if name.casefold() not in actual]
+    if missing:
+        errors.append("Driver belum diisi: " + ", ".join(missing[:8]) + ".")
+    if len(actual) != len([row for row in rows if str(row.get("driver", "")).strip()]):
+        errors.append("Ada driver duplikat.")
+
+    positions: dict[str, int] = {}
+    for index, row in enumerate(rows, start=1):
+        driver = str(row.get("driver", "")).strip()
+        if not driver:
+            errors.append(f"Baris {index}: driver belum dipilih.")
+            continue
+        if not str(row.get("team", "")).strip():
+            errors.append(f"{driver}: team tidak ditemukan di roster.")
+        if not str(row.get("pos", "")).strip():
+            errors.append(f"{driver}: posisi belum diisi.")
+        else:
+            pos = str(row["pos"]).strip().upper()
+            if pos != "DNF" and not re.fullmatch(r"\d{1,2}", pos):
+                errors.append(f"{driver}: posisi harus angka atau DNF.")
+            if pos in positions:
+                errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
+            else:
+                positions[pos] = index
+        status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
+        if status not in {"FINISHED", "DNF"}:
+            errors.append(f"{driver}: status harus FINISHED atau DNF.")
+        if status == "FINISHED" and not str(row.get("time", "")).strip():
+            errors.append(f"{driver}: waktu finish belum diisi.")
+
+    if view.session_type == "RACE":
+        if not view.parsed.fastest_lap_driver or not view.parsed.fastest_lap_time:
+            errors.append("Race Meta: Fastest Lap belum lengkap.")
+        if not view.parsed.pole_driver or not view.parsed.pole_time:
+            errors.append("Race Meta: Pole belum lengkap.")
+        if not view.parsed.driver_of_the_day:
+            errors.append("Race Meta: Driver of the Day belum diisi.")
+
+    return errors
+
+
+def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
+    rows = view.parsed.results
+    completed = sum(_manual_row_complete(row) for row in rows)
+    description = (
+        f"**Round:** {view.round_no} • **Division:** {view.division}\n"
+        f"**Circuit:** {view.parsed.circuit}\n"
+        f"**Progress:** **{completed}/{len(rows)} driver** sudah diisi"
+    )
+    if view.session_type == "RACE":
+        description += (
+            f"\n**Fastest Lap:** {view.parsed.fastest_lap_driver or '?'} — "
+            f"{view.parsed.fastest_lap_time or '?'}"
+            f"\n**Pole:** {view.parsed.pole_driver or '?'} — {view.parsed.pole_time or '?'}"
+            f"\n**Driver of the Day:** {view.parsed.driver_of_the_day or '?'}"
+        )
+
+    embed = discord.Embed(
+        title=f"🏁 Manual {view.session_type.title()} Input • {view.parsed.circuit}",
+        description=description,
+    )
+    for row in rows[:25]:
+        driver = row.get("driver", "?")
+        team = row.get("team", "?")
+        pos = row.get("pos") or "—"
+        grid = row.get("grid") or "—"
+        timing = row.get("time") or "—"
+        gap = row.get("gap") or "—"
+        status = row.get("status") or "FINISHED"
+        embed.add_field(
+            name=f"{pos} • {driver}",
+            value=f"{team} • G{grid} • {timing} • {gap} • {status}",
+            inline=False,
+        )
+    errors = _manual_validation_errors(view)
+    if errors:
+        embed.add_field(
+            name=f"⚠️ Yang masih perlu diisi ({len(errors)})",
+            value="\n".join(f"• {item}" for item in errors[:12])[:1024],
+            inline=False,
+        )
+    else:
+        embed.add_field(
+            name="✅ Siap diimport",
+            value="Semua hasil sudah lengkap dan tervalidasi terhadap roster.",
+            inline=False,
+        )
+    embed.set_footer(text="Pilih driver untuk mengisi/edit hasilnya.")
+    return embed
+
+
+class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
+    position = discord.ui.TextInput(label="Posisi", placeholder="Contoh: 1 atau DNF", required=True, max_length=4)
+    grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3 (boleh kosong)", required=False, max_length=3)
+    time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
+    gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
+    status = discord.ui.TextInput(label="Status", placeholder="FINISHED atau DNF", required=False, max_length=8)
+
+    def __init__(self, view: "ManualRaceInputView", row_index: int):
+        super().__init__()
+        self.input_view = view
+        self.row_index = row_index
+        row = view.parsed.results[row_index]
+        self.position.default = str(row.get("pos", ""))
+        self.grid.default = str(row.get("grid", ""))
+        self.time.default = str(row.get("time", ""))
+        self.gap.default = str(row.get("gap", ""))
+        self.status.default = str(row.get("status", "FINISHED") or "FINISHED")
+
+    async def on_submit(self, interaction: discord.Interaction):
+        row = self.input_view.parsed.results[self.row_index]
+        position = str(self.position.value).strip().upper()
+        grid = str(self.grid.value).strip()
+        raw_time = str(self.time.value).strip()
+        raw_gap = str(self.gap.value).strip()
+        status = str(self.status.value).strip().upper() or "FINISHED"
+
+        if position != "DNF" and not re.fullmatch(r"\d{1,2}", position):
+            await interaction.response.send_message("❌ Posisi harus angka atau DNF.", ephemeral=True)
+            return
+        if status not in {"FINISHED", "DNF"}:
+            await interaction.response.send_message("❌ Status hanya FINISHED atau DNF.", ephemeral=True)
+            return
+
+        normalized_time = _normalize_time(raw_time) if raw_time else ""
+        if raw_time and not normalized_time:
+            await interaction.response.send_message("❌ Format Time tidak valid. Contoh 1:32.865.", ephemeral=True)
+            return
+        normalized_gap = _normalize_gap(raw_gap) if raw_gap else ""
+        if raw_gap and not normalized_gap:
+            await interaction.response.send_message("❌ Format Gap tidak valid. Contoh +0.639 atau +2 Laps.", ephemeral=True)
+            return
+        if status == "FINISHED" and not normalized_time:
+            await interaction.response.send_message("❌ Driver FINISHED wajib punya Time.", ephemeral=True)
+            return
+
+        row["pos"] = position
+        row["grid"] = grid
+        row["time"] = normalized_time
+        row["gap"] = normalized_gap
+        row["status"] = status
+        row["tyres"] = ""
+        await interaction.response.send_message(f"✅ {row['driver']} diperbarui.", ephemeral=True)
+        await self.input_view.refresh_message()
+
+
+class ManualRaceMetaModal(discord.ui.Modal, title="Race Meta"):
+    fastest_driver = discord.ui.TextInput(label="Fastest Lap Driver", required=True, max_length=100)
+    fastest_time = discord.ui.TextInput(label="Fastest Lap Time", placeholder="Contoh: 1:41.516", required=True, max_length=20)
+    pole_driver = discord.ui.TextInput(label="Pole Driver", required=True, max_length=100)
+    pole_time = discord.ui.TextInput(label="Pole Time", placeholder="Contoh: 1:37.377", required=True, max_length=20)
+    dotd = discord.ui.TextInput(label="Driver of the Day", required=True, max_length=100)
+
+    def __init__(self, view: "ManualRaceInputView"):
+        super().__init__()
+        self.input_view = view
+        self.fastest_driver.default = view.parsed.fastest_lap_driver
+        self.fastest_time.default = view.parsed.fastest_lap_time
+        self.pole_driver.default = view.parsed.pole_driver
+        self.pole_time.default = view.parsed.pole_time
+        self.dotd.default = view.parsed.driver_of_the_day
+
+    async def on_submit(self, interaction: discord.Interaction):
+        values = {
+            "fastest_lap_driver": str(self.fastest_driver.value).strip(),
+            "fastest_lap_time": str(self.fastest_time.value).strip(),
+            "pole_driver": str(self.pole_driver.value).strip(),
+            "pole_time": str(self.pole_time.value).strip(),
+            "driver_of_the_day": str(self.dotd.value).strip(),
+        }
+        for field in ("fastest_lap_driver", "pole_driver", "driver_of_the_day"):
+            canonical = _canonicalize(values[field], self.input_view.known_drivers, threshold=0.94)
+            if not canonical:
+                await interaction.response.send_message(
+                    f"❌ Driver {values[field]} tidak ditemukan di roster {self.input_view.division}.",
+                    ephemeral=True,
+                )
+                return
+            values[field] = canonical
+        for field in ("fastest_lap_time", "pole_time"):
+            normalized = _normalize_time(values[field])
+            if not normalized:
+                await interaction.response.send_message("❌ Format waktu Race Meta tidak valid.", ephemeral=True)
+                return
+            values[field] = normalized
+        for field, value in values.items():
+            setattr(self.input_view.parsed, field, value)
+        await interaction.response.send_message("✅ Race Meta diperbarui.", ephemeral=True)
+        await self.input_view.refresh_message()
+
+
+class ManualDriverSelect(discord.ui.Select):
+    def __init__(self, view: "ManualRaceInputView"):
+        self.input_view = view
+        super().__init__(placeholder="🏎️ Pilih driver untuk input/edit hasil", options=[], row=0)
+        self.refresh()
+
+    def refresh(self):
+        options = []
+        for index, row in enumerate(self.input_view.parsed.results):
+            driver = str(row.get("driver", "")).strip()
+            status = "✓" if _manual_row_complete(row) else "…"
+            options.append(
+                discord.SelectOption(
+                    label=f"{status} {driver}"[:100],
+                    value=str(index),
+                    description=str(row.get("team", "") or "Team tidak ditemukan")[:100],
+                )
+            )
+        self.options = options
+        self.disabled = not options
+
+    async def callback(self, interaction: discord.Interaction):
+        row_index = int(self.values[0])
+        await interaction.response.send_modal(ManualResultModal(self.input_view, row_index))
+
+
+class ManualRaceInputView(discord.ui.View):
+    def __init__(
+        self,
+        owner_id: int,
+        guild_id: str,
+        round_no: str,
+        division: str,
+        session_type: str,
+        circuit: str,
+        known_drivers: list[str],
+        team_map: dict[str, str],
+    ):
+        super().__init__(timeout=900)
+        self.owner_id = owner_id
+        self.guild_id = guild_id
+        self.round_no = str(round_no)
+        self.division = division
+        self.session_type = session_type
+        self.known_drivers = known_drivers
+        self.team_map = team_map
+        self.parsed = ParsedRace(
+            circuit=circuit,
+            fastest_lap_driver="",
+            fastest_lap_time="",
+            pole_driver="",
+            pole_time="",
+            driver_of_the_day="",
+            results=[
+                {
+                    "pos": "",
+                    "driver_number": "",
+                    "driver": driver,
+                    "team": team_map.get(driver.casefold(), ""),
+                    "grid": "",
+                    "time": "",
+                    "gap": "",
+                    "status": "FINISHED",
+                    "tyres": "",
+                }
+                for driver in known_drivers
+            ],
+            warnings=[],
+        )
+        self.message: discord.Message | discord.InteractionMessage | None = None
+        self.driver_select = ManualDriverSelect(self)
+        self.add_item(self.driver_select)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("Input ini hanya bisa diisi oleh admin yang membukanya.", ephemeral=True)
+            return False
+        return True
+
+    async def refresh_message(self):
+        self.driver_select.refresh()
+        if self.message:
+            await self.message.edit(embed=_manual_preview_embed(self), view=self)
+
+    @discord.ui.button(label="Race Meta", style=discord.ButtonStyle.secondary, row=1)
+    async def race_meta(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.session_type != "RACE":
+            await interaction.response.send_message("Meta hanya tersedia untuk Race.", ephemeral=True)
+            return
+        await interaction.response.send_modal(ManualRaceMetaModal(self))
+
+    @discord.ui.button(label="Confirm Import", style=discord.ButtonStyle.success, row=1)
+    async def confirm_manual(self, interaction: discord.Interaction, button: discord.ui.Button):
+        errors = _manual_validation_errors(self)
+        if errors:
+            await interaction.response.send_message(
+                "❌ Belum lengkap:\n" + "\n".join(f"• {item}" for item in errors[:15]),
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.send_message("⏳ Menyimpan hasil ke ledger...", ephemeral=True)
+        source_filename = "Manual input"
+        import_hash = make_import_hash(
+            f"manual:{uuid.uuid4().hex}:{self.guild_id}:{self.session_type}:{self.round_no}:{self.division}".encode()
+        )
+        try:
+            if self.session_type == "RACE":
+                record_id = await asyncio.to_thread(
+                    save_race,
+                    self.guild_id, self.round_no, self.parsed.circuit, self.division,
+                    self.parsed.fastest_lap_driver, self.parsed.fastest_lap_time,
+                    self.parsed.pole_driver, self.parsed.pole_time,
+                    self.parsed.driver_of_the_day, source_filename,
+                    import_hash, self.parsed.results,
+                )
+            else:
+                record_id = await asyncio.to_thread(
+                    save_session,
+                    self.guild_id, self.round_no, self.parsed.circuit, self.session_type,
+                    self.division, source_filename, import_hash, self.parsed.results,
+                    "", "", "", "",
+                )
+        except ValueError as exc:
+            await interaction.edit_original_response(content=f"❌ {exc}")
+            return
+        except Exception as exc:
+            print(f"Manual {self.session_type} save error: {exc}")
+            await interaction.edit_original_response(content="❌ Gagal menyimpan hasil. Cek log bot.")
+            return
+
+        try:
+            await asyncio.to_thread(_sync_market_race_scores, self.guild_id)
+        except Exception as exc:
+            print(f"Market Value manual {self.session_type} sync error: {exc}")
+
+        news_result = None
+        try:
+            if self.session_type == "RACE":
+                news_result = await publish_race_news(
+                    interaction.client,
+                    self.guild_id,
+                    record_id,
+                    fallback_race={
+                        "race_id": record_id,
+                        "round": self.round_no,
+                        "circuit": self.parsed.circuit,
+                        "pole_driver": self.parsed.pole_driver,
+                        "fastest_lap_driver": self.parsed.fastest_lap_driver,
+                        "driver_of_the_day": self.parsed.driver_of_the_day,
+                    },
+                    fallback_rows=self.parsed.results,
+                )
+            else:
+                news_result = await publish_session_news(interaction.client, self.guild_id, record_id)
+        except Exception as exc:
+            print(f"Manual {self.session_type} news publish error: {exc}")
+
+        for child in self.children:
+            child.disabled = True
+        await self.refresh_message()
+        news_note = ""
+        if isinstance(news_result, dict):
+            news_note = (
+                f" Paddock: **{news_result.get('published', 0)} published"
+                f" • {news_result.get('queued', 0)} queued"
+                f" • {news_result.get('skipped', 0)} skipped**."
+            )
+        elif news_result is None:
+            news_note = " Paddock: **gagal diproses; ledger tetap aman.**"
+        await interaction.edit_original_response(
+            content=(
+                f"✅ {self.session_type.title()} tersimpan sebagai **{record_id}**. "
+                f"{len(self.parsed.results)} driver/result masuk ke ledger.{news_note}"
+            )
+        )
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, row=1)
+    async def cancel_manual(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_message("Input dibatalkan.", ephemeral=True)
+        for child in self.children:
+            child.disabled = True
+        await self.refresh_message()
+
+
+async def _start_manual_input(
+    interaction: discord.Interaction,
+    division: app_commands.Choice[str],
+    round_no: int,
+    session_type: str,
+):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        known_drivers, team_map = await asyncio.to_thread(_manual_roster_data, division.value)
+        if not known_drivers:
+            raise ValueError(f"Roster {division.value} kosong.")
+        calendar = await asyncio.to_thread(sheets.get_calendar, str(interaction.guild_id))
+        selected_round = str(round_no)
+        match = next((item for item in calendar if str(item["round"]) == selected_round), None)
+        if not match:
+            raise ValueError(f"Round {selected_round} tidak ada di Calendar.")
+        view = ManualRaceInputView(
+            interaction.user.id,
+            str(interaction.guild_id),
+            selected_round,
+            division.value,
+            session_type,
+            match["circuit"],
+            known_drivers,
+            team_map,
+        )
+        message = await interaction.edit_original_response(
+            content=None,
+            embed=_manual_preview_embed(view),
+            view=view,
+        )
+        view.message = message
+    except Exception as exc:
+        print(f"Manual {session_type} setup error: {exc}")
+        await interaction.edit_original_response(content=f"❌ Gagal menyiapkan input manual: {exc}")
+
+
 class RaceResults(commands.GroupCog, name="race"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -759,27 +1212,24 @@ class RaceResults(commands.GroupCog, name="race"):
             f"• Metadata session dihapus",
             ephemeral=True,
         )
-    @app_commands.command(name="qual", description="Import hasil qualification dari screenshot.")
-    @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot qualification")
-    @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
-    async def import_qualification(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99], screenshot: discord.Attachment):
-        await self._import_session(interaction, division, round_no, screenshot, "QUALIFICATION")
 
-    @app_commands.command(name="sprint", description="Import hasil sprint dari screenshot.")
+    @app_commands.command(name="qual", description="Input hasil qualification secara manual.")
     @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(division="Divisi", round_no="Round", screenshot="Screenshot sprint")
+    @app_commands.describe(division="Divisi", round_no="Round")
     @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
-    async def import_sprint(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99], screenshot: discord.Attachment):
-        await self._import_session(interaction, division, round_no, screenshot, "SPRINT")
+    async def import_qualification(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99]):
+        await _start_manual_input(interaction, division, round_no, "QUALIFICATION")
 
-    @app_commands.command(name="import", description="Import hasil race dari screenshot.")
+    @app_commands.command(name="sprint", description="Input hasil sprint secara manual.")
     @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(
-        division="Divisi race",
-        round_no="Round/putaran race",
-        screenshot="Screenshot hasil race",
-    )
+    @app_commands.describe(division="Divisi", round_no="Round")
+    @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
+    async def import_sprint(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99]):
+        await _start_manual_input(interaction, division, round_no, "SPRINT")
+
+    @app_commands.command(name="import", description="Input hasil race secara manual.")
+    @app_commands.checks.has_permissions(administrator=True)
+    @app_commands.describe(division="Divisi race", round_no="Round/putaran race")
     @app_commands.choices(
         division=[
             app_commands.Choice(name="Premio", value="Premio"),
@@ -791,69 +1241,9 @@ class RaceResults(commands.GroupCog, name="race"):
         interaction: discord.Interaction,
         division: app_commands.Choice[str],
         round_no: app_commands.Range[int, 1, 99],
-        screenshot: discord.Attachment,
     ):
-        await interaction.response.send_message("⏳ Memproses screenshot...", ephemeral=True)
+        await _start_manual_input(interaction, division, round_no, "RACE")
 
-        content_type = (screenshot.content_type or "").lower()
-        if not content_type.startswith("image/"):
-            await interaction.edit_original_response(content="❌ File harus berupa gambar.")
-            return
-
-        try:
-            image_bytes = await screenshot.read()
-            known_drivers, known_teams = await asyncio.to_thread(_load_event_roster, division.value)
-            parsed = await asyncio.to_thread(
-                parse_race_image,
-                image_bytes,
-                known_drivers,
-                known_teams,
-                session_type="RACE",
-            )
-        except Exception as exc:
-            import traceback
-            print(
-                f"RACE parser error: {type(exc).__name__}: {exc} "
-                f"(file={screenshot.filename}, division={division.value}, round={round_no})"
-            )
-            traceback.print_exc()
-            await interaction.edit_original_response(
-                content="❌ Screenshot tidak bisa diproses. Parser gagal membaca hasil race; "
-                        "detail error sudah dicatat di log bot."
-            )
-            return
-
-        guild_id = str(interaction.guild_id)
-        import_hash = make_import_hash(image_bytes)
-        duplicate = await asyncio.to_thread(
-            find_race_by_hash,
-            import_hash,
-        )
-        if duplicate:
-            await interaction.edit_original_response(content=f"⚠️ Screenshot ini sudah pernah diimport sebagai **{duplicate['race_id']}**.")
-            return
-
-        selected_round = str(round_no)
-        calendar = await asyncio.to_thread(sheets.get_calendar, guild_id)
-        calendar_match = next((item for item in calendar if str(item["round"]) == selected_round), None)
-        if not calendar_match:
-            await interaction.edit_original_response(content=f"❌ Round {selected_round} tidak ada di Calendar. Set dulu round tersebut di `/calendar setup`.")
-            return
-        # Calendar is the source of truth for circuit; never trust OCR for the event circuit.
-        parsed.circuit = calendar_match["circuit"]
-        view = RaceImportView(
-            interaction.user.id,
-            guild_id,
-            screenshot.filename,
-            import_hash,
-            parsed,
-            selected_round,
-            known_drivers,
-            division.value,
-        )
-
-        message = await interaction.edit_original_response(content=None, embed=_preview_embed(parsed, selected_round, division.value, view), view=view)
-        view.message = message
 
 
 async def setup(bot: commands.Bot):
