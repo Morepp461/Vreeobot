@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import gspread
@@ -21,6 +22,8 @@ DEFAULT_GP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
 # Pole bonus is fixed by the league rules: P1 in Qualification earns 2 points.
 DEFAULT_POLE_BONUS = 2
+_SCORING_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_SCORING_CACHE_TTL = 60.0
 
 # Team Championship penalties are division-specific and do not alter driver points.
 TEAM_CHAMPIONSHIP_PENALTIES = {
@@ -61,6 +64,10 @@ def _parse_points(raw: str, fallback: list[int]) -> list[int]:
 
 def get_scoring(season: int | str) -> dict[str, Any]:
     season_key = str(int(float(season)))
+    now = time.monotonic()
+    cached = _SCORING_CACHE.get(season_key)
+    if cached and now - cached[0] < _SCORING_CACHE_TTL:
+        return dict(cached[1])
     ws = _sheet()
     for row in ws.get_all_values()[1:]:
         if row and str(row[0]).strip() == season_key:
@@ -78,7 +85,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
             # league rule: P1 in Qualification earns 2 Championship points.
             if pole == 0:
                 pole = DEFAULT_POLE_BONUS
-            return {
+            scoring = {
                 "season": int(season_key),
                 "gp_points": gp,
                 "sprint_points": sprint,
@@ -86,6 +93,8 @@ def get_scoring(season: int | str) -> dict[str, Any]:
                 "pole_bonus": pole,
                 "source": "custom",
             }
+            _SCORING_CACHE[season_key] = (now, scoring)
+            return dict(scoring)
 
     # First access creates a visible season configuration using the current
     # F1 baseline, while keeping the scoring data editable per season.
@@ -96,7 +105,7 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         "0",
         str(DEFAULT_POLE_BONUS),
     ])
-    return {
+    scoring = {
         "season": int(season_key),
         "gp_points": list(DEFAULT_GP_POINTS),
         "sprint_points": list(DEFAULT_SPRINT_POINTS),
@@ -104,6 +113,8 @@ def get_scoring(season: int | str) -> dict[str, Any]:
         "pole_bonus": DEFAULT_POLE_BONUS,
         "source": "default",
     }
+    _SCORING_CACHE[season_key] = (now, scoring)
+    return dict(scoring)
 
 
 def set_scoring(
@@ -124,6 +135,7 @@ def set_scoring(
         raise ValueError("Bonus points tidak boleh negatif.")
 
     ws = _sheet()
+    _SCORING_CACHE.pop(str(season), None)
     payload = [
         str(season),
         json.dumps([int(x) for x in gp_points]),
