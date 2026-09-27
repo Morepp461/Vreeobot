@@ -159,6 +159,13 @@ def save_race(
         meta_row = len(meta_records) + 1
         result_row = len(result_records) + 1
 
+        if meta_row > meta_ws.row_count:
+            meta_ws.resize(rows=meta_row + 100)
+        if results:
+            result_end_row = result_row + len(results) - 1
+            if result_end_row > result_ws.row_count:
+                result_ws.resize(rows=result_end_row + 100)
+
         rows = [[
             race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
             result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
