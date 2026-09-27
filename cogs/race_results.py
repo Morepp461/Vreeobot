@@ -210,13 +210,13 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
         allowed = {
             "driver", "driver_number", "team", "grid", "time", "gap", "status", "pos",
             "fastest_lap_driver", "fastest_lap_time",
-            "pole_driver", "pole_time", "driver_of_the_day",
+            "driver_of_the_day",
             "circuit", "round", "division",
         }
         if field not in allowed:
             await interaction.response.send_message(
                 "❌ Field tidak dikenal. Gunakan driver, team, grid, time, gap, pos, "
-                "fastest_lap_driver, fastest_lap_time, pole_driver, pole_time, "
+                "fastest_lap_driver, fastest_lap_time, "
                 "driver_of_the_day, circuit, round, atau division.",
                 ephemeral=True,
             )
