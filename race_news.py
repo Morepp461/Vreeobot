@@ -94,7 +94,11 @@ async def retract_race_news(bot, deliveries):
     for channel_id, message_id in deliveries or []:
         channel = bot.get_channel(int(channel_id))
         if channel is None:
-            continue
+            try:
+                channel = await bot.fetch_channel(int(channel_id))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException, ValueError) as exc:
+                print(f"Race news channel fetch error for {channel_id}: {exc}")
+                continue
         try:
             message = await channel.fetch_message(int(message_id))
             await message.delete()
