@@ -257,7 +257,7 @@ def build_payload(snapshot):
         sid = season_ids.setdefault(season, stable_uuid("season", str(season)))
         gid = clean(row[1])
         guilds.setdefault(gid, {"guild_id": gid, "name": None})
-        division = clean(row[13]) if len(row) > 13 else ""
+        division = clean(row[12]) if len(row) > 12 else ""
         races.append({
             "race_id": clean(row[0]), "guild_id": gid, "season_id": sid,
             "round": int_or_none(row[2]) or 0, "circuit": clean(row[3]), "division": division,
@@ -283,6 +283,7 @@ def build_payload(snapshot):
             "grid": int_or_none(row[8]), "time": clean(row[9]), "gap": clean(row[10]),
             "status": clean(row[11]) or "FINISHED", "tyres": clean(row[12]),
             "division": clean(row[13]) if len(row) > 13 else "",
+            "driver_key": driver.casefold(),
         })
 
     sessions = []
