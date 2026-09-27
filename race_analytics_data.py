@@ -697,8 +697,41 @@ def market_value_scores(
         key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
     )
 
+    # Achievement value decays by completed season round, not by raw race rows.
+    # Premio and Zwei can share a round, so both divisions age together.
+    round_keys: list[str] = []
+    seen_rounds: set[str] = set()
+    for race in ordered:
+        round_key = str(race.get("round", "")).strip()
+        if round_key not in seen_rounds:
+            seen_rounds.add(round_key)
+            round_keys.append(round_key)
+    round_index = {round_key: index for index, round_key in enumerate(round_keys)}
+    latest_round_index = len(round_keys) - 1
+
+    def achievement_decay(age: int) -> float:
+        if age <= 2:
+            return 1.0
+        if age <= 4:
+            return 0.75
+        if age <= 6:
+            return 0.50
+        if age <= 8:
+            return 0.25
+        return 0.0
+
+    achievement_base = {1: 5.0, 2: 3.0, 3: 1.0}
+
     for race in ordered:
         race_id = str(race.get("race_id", ""))
+        round_key = str(race.get("round", "")).strip()
+        race_index = round_index.get(round_key, latest_round_index)
+        age = max(0, latest_round_index - race_index)
+        decay = achievement_decay(age)
+
+        if decay <= 0:
+            continue
+
         for row in results:
             if str(row.get("race_id", "")) != race_id:
                 continue
@@ -706,11 +739,11 @@ def market_value_scores(
             pos = _int(row.get("pos"))
             if not driver or pos not in (1, 2, 3) or not is_classified(row):
                 continue
-            achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos]
+            achievement[_key(driver)] += achievement_base[pos] * decay
 
         dotd = str(race.get("driver_of_the_day", "")).strip()
         if dotd:
-            achievement[_key(dotd)] += 1.0
+            achievement[_key(dotd)] += 1.0 * decay
 
     return performance, dict(achievement)
 
