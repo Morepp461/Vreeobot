@@ -304,8 +304,8 @@ def build_extended_payload(snapshot,payload):
         key=title.strip().casefold()
         if key in support or not raw:
             continue
-        member=member_by_name.get(key,{})
-        target_type="driver" if key in member_by_name else "team"
+        member=members.get(key,{})
+        target_type="driver" if key in members else "team"
         target_id=stable_uuid("development-target",f"{current}:{key}")
         overall=num(raw[4][11]) if len(raw)>=5 and len(raw[4])>11 else None
         dev_point=num(raw[2][4]) if len(raw)>2 and len(raw[2])>4 else 0
