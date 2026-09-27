@@ -156,6 +156,49 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
             "valueInputOption": "USER_ENTERED",
             "data": data,
         })
+        # Shadow-write the already validated session into Supabase. Sheets remains authoritative.
+        supabase_session = {
+            "session_id": sid,
+            "guild_id": guild_id,
+            "round": int(float(round_no)),
+            "circuit": circuit,
+            "session_type": session_type,
+            "division": division,
+            "fastest_lap_driver_id": sheets.supabase_stable_uuid("driver", fastest_lap_driver) if fastest_lap_driver else None,
+            "fastest_lap_time": fastest_lap_time,
+            "pole_driver_id": sheets.supabase_stable_uuid("driver", pole_driver) if pole_driver else None,
+            "pole_time": pole_time,
+            "source_filename": source_filename,
+            "import_hash": import_hash,
+            "imported_at": now,
+        }
+        sheets.supabase_upsert("sessions", [supabase_session], "session_id")
+        supabase_results = []
+        for result in results:
+            driver_name = str(result.get("driver", "")).strip()
+            team_name = str(result.get("team", "")).strip()
+            supabase_results.append({
+                "session_id": sid,
+                "guild_id": guild_id,
+                "round": int(float(round_no)),
+                "circuit": circuit,
+                "session_type": session_type,
+                "division": division,
+                "pos": int(result["pos"]) if str(result.get("pos", "")).strip().isdigit() else None,
+                "driver_number": str(result.get("driver_number", "")),
+                "driver_id": sheets.supabase_stable_uuid("driver", driver_name) if driver_name else None,
+                "driver_name": driver_name,
+                "team_id": sheets.supabase_stable_uuid("team", team_name) if team_name else None,
+                "team_name": team_name,
+                "grid": int(result["grid"]) if str(result.get("grid", "")).strip().isdigit() else None,
+                "time": str(result.get("time", "")),
+                "gap": str(result.get("gap", "")),
+                "status": str(result.get("status", "")),
+                "tyres": "",
+                "driver_key": driver_name.casefold(),
+            })
+        sheets.supabase_upsert("session_results", supabase_results, "session_id,driver_key")
+
     _invalidate_session_cache(guild_id,sid)
     try:
         from race_analytics_data import invalidate_analytics_cache
