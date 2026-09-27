@@ -709,8 +709,10 @@ def _repair_displayed_positions(
 
     candidate_sets: list[dict[str, int]] = []
     for row, (center_y, _, _) in zip(rows, row_clusters):
-        candidates = _position_crop_candidates(image, anchors, center_y)
         current = str(row.get("pos", "")).strip().upper()
+        # Whole-image OCR is the primary source. The expensive cell OCR is
+        # only a recovery path for rows whose position is actually missing.
+        candidates = [] if current else _position_crop_candidates(image, anchors, center_y)
         if current:
             candidates.append((current, 1))
         scores: dict[str, int] = {}
