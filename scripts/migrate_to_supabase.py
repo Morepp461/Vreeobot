@@ -708,6 +708,7 @@ def main():
     parser.add_argument("--snapshot", help="Write source snapshot/transform report to this JSON path.")
     args = parser.parse_args()
 
+    # Apply mode is intentionally controlled by the Railway service command.
     print("Reading Google Sheets...")
     snapshot = source_snapshot()
     payload = build_payload(snapshot)
