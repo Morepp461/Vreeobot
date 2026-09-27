@@ -130,61 +130,77 @@ def sheet_records(spreadsheet_id, sheet_name, skip=1):
     return rows(ws, skip)
 
 
+def _batch_values(spreadsheet, sheet_names):
+    """Fetch many worksheets with one Sheets API values.batchGet request."""
+    titles = {ws.title for ws in spreadsheet.worksheets()}
+    names = [name for name in sheet_names if name in titles]
+    if not names:
+        return {}
+    ranges = ["'" + name.replace("'", "''") + "'!A:ZZ" for name in names]
+    response = spreadsheet.values_batch_get(
+        ranges,
+        params={"valueRenderOption": "UNFORMATTED_VALUE"},
+    )
+    result = {}
+    for name, value_range in zip(names, response.get("valueRanges", [])):
+        result[name] = value_range.get("values", [])
+    for name in names:
+        result.setdefault(name, [])
+    return result
+
+
 def source_snapshot():
-    """Read all migration-relevant Sheets into memory once."""
+    """Read all migration-relevant Sheets with batched API calls."""
     main_id = sheets.SPREADSHEET_ID
     dev_id = sheets.DEVELOPMENT_SPREADSHEET_ID
     members_id = sheets.MEMBERS_SPREADSHEET_ID
     license_id = sheets.LICENSE_SPREADSHEET_ID
     market_id = sheets.MARKET_SPREADSHEET_ID
 
-    main = sheets.get_client().open_by_key(main_id)
-    dev = sheets.get_development_spreadsheet()
-    members = sheets.get_members_sheet()
-    license_ws = sheets.get_license_sheet()
-    market_ws = sheets.get_market_sheet()
-
-    def main_rows(name, skip=1):
-        return rows(main.worksheet(name), skip)
-
-    snap = {
-        "members": rows(members),
-        "license": rows(license_ws, 2),
-        "market": rows(market_ws, 6),
-        "development_config": main_rows(DEVELOPMENT_CONFIG_SHEET_NAME),
-        "development_sheets": {},
-        "main": {},
-    }
+    client = sheets.get_client()
+    main = client.open_by_key(main_id)
+    dev = client.open_by_key(dev_id)
+    members_book = client.open_by_key(members_id)
+    license_book = client.open_by_key(license_id)
+    market_book = client.open_by_key(market_id)
 
     main_names = [
         ABSEN_SHEET_NAME, CONFIG_SHEET_NAME, AUTOREACT_SHEET_NAME,
         CALENDAR_SHEET_NAME, HIGHLIGHT_SHEET_NAME, TICKET_CONFIG_SHEET_NAME,
         TICKET_CATEGORY_SHEET_NAME, TICKET_ROLE_SHEET_NAME, TICKET_LOG_SHEET_NAME,
-        "RaceMeta", "RaceResults", "RaceSessionMeta", "RaceSessionResults",
-        "SeasonScoring", "RaceNewsLog", "RaceNewsQueue",
-        "PaddockConfig", "PaddockChannels", "PaddockStories", "SpyState",
+        DEVELOPMENT_CONFIG_SHEET_NAME, "RaceMeta", "RaceResults",
+        "RaceSessionMeta", "RaceSessionResults", "SeasonScoring",
+        "RaceNewsLog", "RaceNewsQueue", "PaddockConfig", "PaddockChannels",
+        "PaddockStories", "SpyState",
     ]
-    snap["raw_sources"] = []
-    for name in main_names:
-        try:
-            values = main.worksheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
-            snap["main"][name] = values[1:]
-            snap["raw_sources"].append(("main", name, values))
-        except Exception:
-            snap["main"][name] = []
+    main_values = _batch_values(main, main_names)
+    dev_values = _batch_values(dev, [ws.title for ws in dev.worksheets()])
+    member_values = _batch_values(members_book, [MEMBERS_SHEET_NAME])
+    license_values = _batch_values(license_book, [LICENSE_SHEET_NAME])
+    market_values = _batch_values(market_book, [MARKET_SHEET_NAME])
 
-    for ws in dev.worksheets():
-        try:
-            values = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-            snap["development_sheets"][ws.title] = values
-            snap["raw_sources"].append(("development", ws.title, values))
-        except Exception:
-            snap["development_sheets"][ws.title] = []
+    snap = {
+        "members": member_values.get(MEMBERS_SHEET_NAME, []),
+        "license": license_values.get(LICENSE_SHEET_NAME, [])[2:],
+        "market": market_values.get(MARKET_SHEET_NAME, [])[6:],
+        "development_config": main_values.get(DEVELOPMENT_CONFIG_SHEET_NAME, [])[1:],
+        "development_sheets": dev_values,
+        "main": {},
+        "raw_sources": [],
+    }
+
+    for name in main_names:
+        values = main_values.get(name, [])
+        snap["main"][name] = values[1:]
+        snap["raw_sources"].append(("main", name, values))
+
+    for name, values in dev_values.items():
+        snap["raw_sources"].append(("development", name, values))
 
     snap["raw_sources"].extend([
-        ("members", MEMBERS_SHEET_NAME, members.get_all_values(value_render_option="UNFORMATTED_VALUE")),
-        ("license", LICENSE_SHEET_NAME, license_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")),
-        ("market", MARKET_SHEET_NAME, market_ws.get_all_values(value_render_option="UNFORMATTED_VALUE")),
+        ("members", MEMBERS_SHEET_NAME, member_values.get(MEMBERS_SHEET_NAME, [])),
+        ("license", LICENSE_SHEET_NAME, license_values.get(LICENSE_SHEET_NAME, [])),
+        ("market", MARKET_SHEET_NAME, market_values.get(MARKET_SHEET_NAME, [])),
     ])
 
     return snap
