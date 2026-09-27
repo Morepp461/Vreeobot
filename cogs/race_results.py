@@ -647,7 +647,11 @@ def _manual_row_complete(row: dict[str, str]) -> bool:
     driver = str(row.get("driver", "")).strip()
     pos = str(row.get("pos", "")).strip()
     status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
-    if not driver or not pos:
+    if not driver:
+        return False
+    if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
+        return False
+    if status == "FINISHED" and not pos:
         return False
     if status == "FINISHED" and not str(row.get("time", "")).strip():
         return False
@@ -679,17 +683,23 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
         driver_number = str(row.get("driver_number", "")).strip()
         if not re.fullmatch(r"\d+", driver_number):
             errors.append(f"{driver}: Driver Number harus angka.")
-        if not str(row.get("pos", "")).strip():
-            errors.append(f"{driver}: posisi belum diisi.")
-        else:
-            pos = str(row["pos"]).strip().upper()
-            if pos != "DNF" and not re.fullmatch(r"\d{1,2}", pos):
-                errors.append(f"{driver}: posisi harus angka atau DNF.")
-            if pos != "DNF":
-                if pos in positions:
-                    errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
+        if status := str(row.get("status", "FINISHED")).strip().upper() or "FINISHED":
+            if status in {"DNS", "DSQ"}:
+                pos = str(row.get("pos", "")).strip().upper()
+                if pos and pos != "DNF" and not re.fullmatch(r"\d+", pos):
+                    errors.append(f"{driver}: posisi harus angka jika diisi untuk {status}.")
+            else:
+                if not str(row.get("pos", "")).strip():
+                    errors.append(f"{driver}: posisi belum diisi.")
                 else:
-                    positions[pos] = index
+                    pos = str(row["pos"]).strip().upper()
+                    if pos != "DNF" and not re.fullmatch(r"\d+", pos):
+                        errors.append(f"{driver}: posisi harus angka atau DNF.")
+                    if pos != "DNF":
+                        if pos in positions:
+                            errors.append(f"{driver}: posisi {pos} duplikat dengan baris {positions[pos]}.")
+                        else:
+                            positions[pos] = index
         grid = str(row.get("grid", "")).strip()
         if not re.fullmatch(r"\d+", grid):
             errors.append(f"{driver}: grid harus angka.")
@@ -698,10 +708,12 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
             if grid_value < 0 or grid_value > len(view.known_drivers):
                 errors.append(f"{driver}: grid harus 0-{len(view.known_drivers)}.")
         status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
-        if status not in {"FINISHED", "DNF"}:
-            errors.append(f"{driver}: status harus FINISHED atau DNF.")
+        if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
+            errors.append(f"{driver}: status harus FINISHED, DNF, DNS, atau DSQ.")
         if status == "DNF" and str(row.get("pos", "")).strip().upper() != "DNF":
             errors.append(f"{driver}: status DNF harus memakai posisi DNF.")
+        if status in {"DNS", "DSQ"} and str(row.get("pos", "")).strip().upper() == "DNF":
+            errors.append(f"{driver}: {status} tidak boleh memakai posisi DNF.")
         if status == "FINISHED" and not str(row.get("time", "")).strip():
             errors.append(f"{driver}: waktu finish belum diisi.")
 
@@ -768,12 +780,12 @@ def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
 
 
 class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
-    position = discord.ui.TextInput(label="Posisi", placeholder="Contoh: 1 atau DNF", required=True, max_length=4)
+    position = discord.ui.TextInput(label="Posisi", placeholder="Contoh: 1, DNF, atau kosong untuk DNS", required=False, max_length=4)
     driver_number = discord.ui.TextInput(label="Driver Number", placeholder="Contoh: 44", required=True, max_length=4)
     grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
     time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
     gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
-    status = discord.ui.TextInput(label="Status", placeholder="FINISHED atau DNF", required=False, max_length=8)
+    status = discord.ui.TextInput(label="Status", placeholder="FINISHED, DNF, DNS, atau DSQ", required=False, max_length=8)
 
     def __init__(self, view: "ManualRaceInputView", row_index: int):
         super().__init__()
@@ -796,7 +808,7 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         raw_gap = str(self.gap.value).strip()
         status = str(self.status.value).strip().upper() or "FINISHED"
 
-        if position != "DNF" and not re.fullmatch(r"\d+", position):
+        if position and position != "DNF" and not re.fullmatch(r"\d+", position):
             await interaction.response.send_message("❌ Posisi harus angka atau DNF.", ephemeral=True)
             return
         if not re.fullmatch(r"\d+", driver_number):
@@ -814,9 +826,13 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
             return
         if position == "DNF" and status == "FINISHED":
             status = "DNF"
-        if status not in {"FINISHED", "DNF"}:
-            await interaction.response.send_message("❌ Status hanya FINISHED atau DNF.", ephemeral=True)
+        if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
+            await interaction.response.send_message("❌ Status hanya FINISHED, DNF, DNS, atau DSQ.", ephemeral=True)
             return
+        if status == "DNS" and position == "DNF":
+            position = ""
+        if status in {"DNS", "DSQ"} and not position:
+            position = ""
 
         normalized_time = _normalize_time(raw_time) if raw_time else ""
         if raw_time and not normalized_time:
