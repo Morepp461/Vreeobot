@@ -396,7 +396,7 @@ def get_news_queue_length(guild_id: str) -> int:
 
 
 async def resume_news_workers(bot) -> None:
-    rows = await asyncio.to_thread(_queue_sheet().get_all_values)
+    rows = await asyncio.to_thread(lambda: _queue_sheet().get_all_values())
     guild_ids = {item[0] for item in rows[1:] if item and item[0]}
     for guild_id in guild_ids:
         _start_news_worker(bot, guild_id)
