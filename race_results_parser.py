@@ -867,16 +867,31 @@ def _extract_driver(
     anchors: dict[str, float],
     known_drivers: list[str],
 ) -> str:
-    if known_drivers:
-        # Identity matching spans the visual name area from after Pos/number
-        # to before Team. This remains robust even if the Name header itself
-        # was missed and its x-anchor had to be inferred.
-        left = (
-            (anchors["pos"] + anchors["name"]) / 2
-            if "pos" in anchors and "name" in anchors
-            else anchors.get("pos", 0) + 80
+    # The screenshot is the source of truth. First collect the visible Name
+    # cell, then use the roster only to canonicalize/validate that OCR text.
+    # Never return an empty driver merely because fuzzy roster matching failed.
+    if "name" not in anchors:
+        return ""
+
+    left = (
+        (anchors["pos"] + anchors["name"]) / 2
+        if "pos" in anchors
+        else anchors["name"] + 25
+    )
+    right = anchors.get("team", left + 700) - 35
+
+    name_tokens = _row_tokens_text(row_tokens, left, right)
+    name_tokens = [
+        token for token in name_tokens
+        if not re.fullmatch(r"[+\-]?\d+(?:[.,]\d+)?", token.text)
+        and not (
+            len(re.sub(r"[^A-Za-z]", "", token.text)) <= 2
+            and token.confidence < 75
         )
-        right = anchors.get("team", 10**9) - 35
+    ]
+    raw_name = _tokens_to_text(name_tokens)
+
+    if known_drivers:
         matches = _known_phrase_matches(
             row_tokens,
             known_drivers,
@@ -885,14 +900,17 @@ def _extract_driver(
             threshold=0.70,
         )
         if matches:
-            matches.sort(key=lambda item: (item[0], len(_token_norm(item[1]))), reverse=True)
+            matches.sort(
+                key=lambda item: (item[0], len(_token_norm(item[1]))),
+                reverse=True,
+            )
             return matches[0][1]
 
-    if "name" not in anchors:
-        return ""
-    left = anchors["name"] + 35
-    right = anchors.get("team", left + 700) - 35
-    return _tokens_to_text(_row_tokens_text(row_tokens, left, right))
+        canonical = _canonicalize(raw_name, known_drivers, threshold=0.70)
+        if canonical:
+            return canonical
+
+    return raw_name
 
 
 def _extract_team(
