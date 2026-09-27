@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+import urllib.parse
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 import re
@@ -147,7 +148,7 @@ def supabase_stable_uuid(kind: str, key: str) -> str | None:
     lookup = _supabase_request(
         "GET",
         table,
-        query=f"?{column}=eq.{__import__('urllib.parse').parse.quote(value.casefold(), safe='')}&select=id&limit=1",
+        query=f"?{column}=eq.{urllib.parse.quote(value.casefold(), safe='')}&select=id&limit=1",
     )
     if isinstance(lookup, list) and lookup and lookup[0].get("id"):
         return str(lookup[0]["id"])
