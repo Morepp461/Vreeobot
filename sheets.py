@@ -1100,7 +1100,11 @@ def get_market_data(nickname: str) -> dict | None:
             rows = supabase_select("market_profiles", f"?driver_id=eq.{urllib.parse.quote(str(drivers[0].get('id')), safe='')}&limit=1")
             if isinstance(rows, list) and rows:
                 r = rows[0]
-                return {"nickname": drivers[0].get("current_name") or nickname.strip(), "role": "Driver", "license_tier": r.get("license_tier") or "", "contract": r.get("contract") or "", "performance": r.get("performance"), "skill": r.get("overall_skill"), "achievement": r.get("achievement"), "activity": r.get("activity"), "license_score": r.get("license_score"), "contract_score": r.get("contract_score"), "mv_score": r.get("mv_score"), "market_value": r.get("market_value"), "previous_mv": r.get("previous_market_value"), "mv_change": r.get("mv_change")}
+                # Market Value is formula-owned in Sheets. If the migrated numeric
+                # value is still NULL, do not serve a partial Supabase profile;
+                # fall through to the live Market sheet.
+                if r.get("market_value") is not None:
+                    return {"nickname": drivers[0].get("current_name") or nickname.strip(), "role": "Driver", "license_tier": r.get("license_tier") or "", "contract": r.get("contract") or "", "performance": r.get("performance"), "skill": r.get("overall_skill"), "achievement": r.get("achievement"), "activity": r.get("activity"), "license_score": r.get("license_score"), "contract_score": r.get("contract_score"), "mv_score": r.get("mv_score"), "market_value": r.get("market_value"), "previous_mv": r.get("previous_market_value"), "mv_change": r.get("mv_change")}
     records = _market_records()
     def cell(row, i): return str(row[i]).strip() if len(row) > i and row[i] != "" else ""
     for row in records[6:]:
@@ -1114,12 +1118,14 @@ def get_market_data(nickname: str) -> dict | None:
 def get_market_top(limit: int | None = None, role: str | None = None) -> list[dict]:
     if _SUPABASE_READ_MODE == "read" and (not role or role.strip().casefold() == "driver"):
         rows = supabase_select("market_profiles", "?select=market_value,driver:drivers(current_name)&order=market_value.desc.nullslast")
-        if isinstance(rows, list):
+        if isinstance(rows, list) and rows and all(r.get("market_value") is not None for r in rows):
             result = [
                 {"nickname": str((r.get("driver") or {}).get("current_name") or ""), "role": "Driver", "market_value": r.get("market_value")}
                 for r in rows if isinstance(r.get("driver"), dict) and r.get("driver", {}).get("current_name")
             ]
             return result if limit is None else result[:limit]
+        # Supabase market_profiles may lag behind formula-owned Market Sheet values.
+        # Fall through to Sheets rather than returning a leaderboard full of NULLs.
     records = _market_records()
     rows=[]; role_target=role.strip().lower() if role else None
     for row in records[6:]:
