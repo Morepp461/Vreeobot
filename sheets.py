@@ -1303,8 +1303,22 @@ def get_all_members() -> list[dict]:
 
 
 def get_member_by_name(name: str) -> dict | None:
-    ws = get_members_sheet()
     target = name.strip().casefold()
+    if _SUPABASE_READ_MODE == "read" and target:
+        sb = supabase_select("members", "?select=discord_user_id,member_id,name,role,team_name,category,status")
+        if isinstance(sb, list):
+            for row in sb:
+                if str(row.get("name") or "").strip().casefold() == target:
+                    return {
+                        "discord_user_id": re.sub(r"\D", "", str(row.get("discord_user_id") or "")),
+                        "member_id": str(row.get("member_id") or ""),
+                        "name": str(row.get("name") or "").strip(),
+                        "role": str(row.get("role") or "").strip(),
+                        "team": str(row.get("team_name") or "").strip(),
+                        "category": str(row.get("category") or "").strip(),
+                        "status": str(row.get("status") or "").strip(),
+                    }
+    ws = get_members_sheet()
     for row in ws.get_all_values()[1:]:
         if len(row) < 7 or not row[2].strip():
             continue
