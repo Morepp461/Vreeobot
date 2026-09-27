@@ -197,7 +197,7 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
                 "tyres": "",
                 "driver_key": driver_name.casefold(),
             })
-        sheets.supabase_upsert("session_results", supabase_results, "session_id,driver_key")
+        sheets.supabase_replace("session_results", "session_id", sid, supabase_results)
 
     _invalidate_session_cache(guild_id,sid)
     try:
