@@ -3,6 +3,7 @@ import uuid
 import threading
 from datetime import datetime
 import time
+from urllib.parse import quote
 from typing import Any
 import gspread
 import sheets
@@ -210,6 +211,35 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
 def get_sessions(guild_id,session_type=None):
     guild_key = str(guild_id)
     now = time.monotonic()
+    if sheets.supabase_read_enabled():
+        gid = quote(guild_key, safe="")
+        rows_sb = sheets.supabase_select(
+            "sessions",
+            f"?guild_id=eq.{gid}&select=session_id,guild_id,round,circuit,session_type,division,fastest_lap_driver_id,fastest_lap_time,pole_driver_id,pole_time,source_filename,import_hash,imported_at,season_id&order=round.asc"
+        )
+        if isinstance(rows_sb, list):
+            drivers = sheets.supabase_select("drivers", "?select=id,display_name,driver_name,driver_key")
+            names = {}
+            for d in drivers if isinstance(drivers, list) else []:
+                name = d.get("display_name") or d.get("driver_name") or d.get("driver_key") or ""
+                if d.get("id"):
+                    names[str(d["id"])] = name
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number")
+            season_names = {str(s.get("id")): s.get("season_number") for s in seasons if isinstance(seasons, list) and s.get("id")}
+            out = [{
+                "session_id": r.get("session_id", ""), "guild_id": r.get("guild_id", ""),
+                "round": r.get("round", ""), "circuit": r.get("circuit", ""),
+                "session_type": r.get("session_type", ""), "division": r.get("division", ""),
+                "fastest_lap_driver": names.get(str(r.get("fastest_lap_driver_id")), ""),
+                "fastest_lap_time": r.get("fastest_lap_time", ""),
+                "pole_driver": names.get(str(r.get("pole_driver_id")), ""),
+                "pole_time": r.get("pole_time", ""), "source_filename": r.get("source_filename", ""),
+                "import_hash": r.get("import_hash", ""), "imported_at": r.get("imported_at", ""),
+                "season": season_names.get(str(r.get("season_id")), ""),
+            } for r in rows_sb]
+            if session_type:
+                return [item for item in out if item.get("session_type") == session_type]
+            return out
     if guild_key not in _SESSION_META_CACHE or now - _SESSION_META_CACHE_TS.get(guild_key, 0.0) >= _SESSION_CACHE_TTL:
         out=[]
         for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
@@ -228,6 +258,24 @@ def get_sessions(guild_id,session_type=None):
 def get_session_results(session_id):
     session_key = str(session_id)
     now = time.monotonic()
+    if sheets.supabase_read_enabled():
+        sid = quote(session_key, safe="")
+        rows_sb = sheets.supabase_select(
+            "session_results",
+            f"?session_id=eq.{sid}&select=session_id,guild_id,round,circuit,session_type,division,pos,driver_number,driver_name,team_name,grid,time,gap,status,season_id,id&order=id.asc"
+        )
+        if isinstance(rows_sb, list):
+            seasons = sheets.supabase_select("seasons", "?select=id,season_number")
+            season_names = {str(s.get("id")): s.get("season_number") for s in seasons if isinstance(seasons, list) and s.get("id")}
+            return [{
+                "session_id": r.get("session_id", ""), "guild_id": r.get("guild_id", ""),
+                "round": r.get("round", ""), "circuit": r.get("circuit", ""),
+                "session_type": r.get("session_type", ""), "division": r.get("division", ""),
+                "pos": r.get("pos"), "driver_number": r.get("driver_number", ""),
+                "driver": r.get("driver_name", ""), "team": r.get("team_name", ""),
+                "grid": r.get("grid"), "time": r.get("time", ""), "gap": r.get("gap", ""),
+                "status": r.get("status", ""), "season": season_names.get(str(r.get("season_id")), ""),
+            } for r in rows_sb]
     cached = _SESSION_RESULTS_CACHE.get(session_key)
     if cached is not None and now - _SESSION_RESULTS_CACHE_TS.get(session_key, 0.0) < _SESSION_CACHE_TTL:
         return list(cached)
