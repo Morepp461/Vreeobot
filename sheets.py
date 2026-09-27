@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 import re
 import threading
 import time
@@ -82,6 +86,61 @@ TICKET_LOG_HEADER = [
     "Opened By ID", "Opened By", "Opened At",
     "Closed By ID", "Closed By", "Closed At",
 ]
+
+_SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+_SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+_SUPABASE_BASE = f"{_SUPABASE_URL}/rest/v1" if _SUPABASE_URL and _SUPABASE_KEY else ""
+_SUPABASE_NAMESPACE = uuid.UUID("4a7c9f54-5db0-4c34-8b6d-f6b4b7f4f1d8")
+
+
+def _supabase_request(method: str, table: str, payload=None, query: str = "", prefer: str | None = None):
+    if not _SUPABASE_BASE:
+        return None
+    body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "apikey": _SUPABASE_KEY,
+        "Authorization": f"Bearer {_SUPABASE_KEY}",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if prefer:
+        headers["Prefer"] = prefer
+    req = Request(f"{_SUPABASE_BASE}/{table}{query}", data=body, method=method, headers=headers)
+    try:
+        with urlopen(req, timeout=30) as response:
+            raw = response.read()
+            return json.loads(raw.decode("utf-8")) if raw else None
+    except (HTTPError, URLError, ValueError) as exc:
+        print(f"Supabase shadow sync failed for {table}: {exc}")
+        return None
+
+
+def supabase_upsert(table: str, rows: list[dict], conflict: str) -> bool:
+    """Best-effort runtime shadow write. Google Sheets remains authoritative until cutover."""
+    if not _SUPABASE_BASE or not rows:
+        return False
+    for start in range(0, len(rows), 250):
+        chunk = rows[start:start + 250]
+        result = _supabase_request(
+            "POST", table, chunk,
+            query=f"?on_conflict={conflict}",
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+        if result is None and _SUPABASE_BASE:
+            return False
+    return True
+
+
+def supabase_delete(table: str, query: str) -> bool:
+    """Best-effort shadow delete. Caller keeps Google Sheets authoritative."""
+    if not _SUPABASE_BASE:
+        return False
+    return _supabase_request("DELETE", table, query=query, prefer="return=minimal") is not None
+
+
+def supabase_stable_uuid(kind: str, key: str) -> str:
+    return str(uuid.uuid5(_SUPABASE_NAMESPACE, f"{kind}:{str(key).strip().casefold()}"))
+
 
 _client = None
 _development_write_lock = threading.Lock()
