@@ -863,12 +863,17 @@ def _ensure_market_value_protection_formula(ws, row_no: int) -> None:
     formula = str(formula)
     marker = f"M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})"
     if marker in formula:
+        # Existing bot-generated wrappers from the previous implementation used
+        # comma separators. The Market sheet uses semicolon separators, so
+        # normalize that wrapper in-place without touching the user's base formula.
+        if "," in formula:
+            ws.update_cell(row_no, 12, formula.replace(",", ";"))
         return
     base_formula = formula[1:]
     ws.update_cell(
         row_no,
         12,
-        f'=IF(({base_formula})="","",IF(M{row_no}="",MAX({MARKET_DECLINE_FLOOR},({base_formula})),MAX({MARKET_DECLINE_FLOOR},MAX(({base_formula}),M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})))))',
+        f'=IF(({base_formula})="";"";IF(M{row_no}="";MAX({MARKET_DECLINE_FLOOR};({base_formula}));MAX({MARKET_DECLINE_FLOOR};MAX(({base_formula});M{row_no}*(1-{MARKET_MAX_DECLINE_RATE})))))',
     )
 
 
@@ -880,12 +885,16 @@ def _ensure_market_adjustment_formula(ws, row_no: int) -> None:
     formula = str(formula)
     marker = f"O{row_no}"
     if marker in formula:
+        # Existing bot-generated wrappers used comma separators. Normalize only
+        # that wrapper for the semicolon-based Market sheet locale.
+        if formula.startswith("=IF((") and "," in formula:
+            ws.update_cell(row_no, 11, formula.replace(",", ";"))
         return
     base_formula = formula[1:]
     ws.update_cell(
         row_no,
         11,
-        f'=IF(({base_formula})="","",({base_formula})+O{row_no})',
+        f'=IF(({base_formula})="";"";({base_formula})+O{row_no})',
     )
 
 def _sync_market_race_scores_once(
