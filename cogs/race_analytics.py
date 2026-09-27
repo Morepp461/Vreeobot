@@ -370,7 +370,7 @@ class RaceAnalytics(commands.Cog):
         if not races or not results:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
-        season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
+        season = max((int(float(str(r.get("season", 0)).strip())) for r in races if str(r.get("season", "")).strip()), default=1)
         latest = races[-1]
         latest_rows = [r for r in results if r["race_id"] == latest["race_id"]]
         ranked = rank_drivers(results, races)
@@ -611,7 +611,17 @@ class RaceAnalytics(commands.Cog):
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
         season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
-        standings = await asyncio.to_thread(championship_standings, results, races, season)
+        try:
+            standings = await asyncio.wait_for(
+                asyncio.to_thread(championship_standings, results, races, season),
+                timeout=20.0,
+            )
+        except asyncio.TimeoutError:
+            await interaction.followup.send(
+                "❌ Championship terlalu lama membaca data. Request dihentikan agar tidak stuck.",
+                ephemeral=True,
+            )
+            return
         drivers = standings["drivers"]
         teams = standings["teams"]
         division_label = division.value if division and division.value != "ALL" else "Semua Divisi"
