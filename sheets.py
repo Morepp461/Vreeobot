@@ -138,6 +138,24 @@ def supabase_delete(table: str, query: str) -> bool:
         return False
     return _supabase_request("DELETE", table, query=query, prefer="return=minimal") is not None
 
+def supabase_replace(table: str, parent_column: str, parent_value: str, rows: list[dict]) -> bool:
+    """Replace one event's child rows in the shadow database."""
+    if not _SUPABASE_BASE:
+        return False
+    if not supabase_delete(table, f"?{parent_column}=eq.{urllib.parse.quote(str(parent_value), safe='')}"):
+        return False
+    if not rows:
+        return True
+    for start in range(0, len(rows), 250):
+        chunk = rows[start:start + 250]
+        result = _supabase_request(
+            "POST", table, chunk,
+            prefer="return=minimal",
+        )
+        if result is None:
+            return False
+    return True
+
 
 def supabase_stable_uuid(kind: str, key: str) -> str | None:
     """Resolve the real migrated UUID by its stable business key; never invent FK IDs."""
