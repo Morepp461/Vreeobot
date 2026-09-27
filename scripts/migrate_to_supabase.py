@@ -521,7 +521,8 @@ def build_payload(snapshot):
     for row in snapshot["main"].get("RaceSessionResults", []):
         if len(row) < 15 or not clean(row[0]):
             continue
-        season = int_or_none(row[15]) or current_season
+        season = int_or_none(row[15]) if len(row) > 15 else current_season
+        season = season or current_season
         sid = season_ids.setdefault(season, stable_uuid("season", str(season)))
         driver = clean(row[8]); team = clean(row[9])
         session_results.append({
