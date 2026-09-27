@@ -699,7 +699,7 @@ def market_value_scores(
                 continue
             driver = str(row.get("driver", "")).strip()
             pos = _int(row.get("pos"))
-            if not driver or pos not in (1, 2, 3):
+            if not driver or pos not in (1, 2, 3) or not is_classified(row):
                 continue
             achievement[_key(driver)] += {1: 5.0, 2: 3.0, 3: 1.0}[pos]
 
