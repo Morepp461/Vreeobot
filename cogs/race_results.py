@@ -10,7 +10,7 @@ from discord.ext import commands
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
 from race_sessions_data import delete_session, find_session_by_hash, save_session
-from race_news import publish_race_news, publish_session_news, delete_race_news, delete_session_news
+from race_news import publish_race_news, publish_session_news, delete_race_news, delete_session_news, retract_race_news
 from race_results_parser import ParsedRace, _canonicalize, _normalize_gap, _normalize_time
 
 
@@ -1147,7 +1147,8 @@ class RaceResults(commands.GroupCog, name="race"):
                 race_id,
                 str(interaction.guild_id),
             )
-            await asyncio.to_thread(delete_race_news, str(interaction.guild_id), race_id)
+            deliveries = await asyncio.to_thread(delete_race_news, str(interaction.guild_id), race_id)
+            await retract_race_news(interaction.client, deliveries)
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
@@ -1231,7 +1232,8 @@ class RaceResults(commands.GroupCog, name="race"):
         await interaction.response.defer(ephemeral=True)
         try:
             summary = await asyncio.to_thread(delete_session, session_id.strip(), str(interaction.guild_id))
-            await asyncio.to_thread(delete_session_news, str(interaction.guild_id), session_id.strip())
+            deliveries = await asyncio.to_thread(delete_session_news, str(interaction.guild_id), session_id.strip())
+            await retract_race_news(interaction.client, deliveries)
         except ValueError as exc:
             await interaction.followup.send(f"❌ {exc}", ephemeral=True)
             return
