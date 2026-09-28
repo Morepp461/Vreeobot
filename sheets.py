@@ -254,6 +254,8 @@ def get_client():
         )
     elif GOOGLE_SERVICE_ACCOUNT_JSON:
         info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
+        print(f"[MarketDiag] Google service account: {info.get('client_email', '<missing>')}", flush=True)
+        print(f"[MarketDiag] Market spreadsheet ID: {MARKET_SPREADSHEET_ID}", flush=True)
         creds = Credentials.from_service_account_info(info, scopes=SCOPES)
     else:
         creds = Credentials.from_service_account_file(GOOGLE_SERVICE_ACCOUNT_FILE, scopes=SCOPES)
