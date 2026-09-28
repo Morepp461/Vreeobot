@@ -15,13 +15,14 @@ from race_results_parser import ParsedRace, _canonicalize, _normalize_gap, _norm
 
 
 def _sync_market_race_scores(guild_id: str) -> None:
-    from race_analytics_data import get_analytics_snapshot, market_value_scores, market_value_adjustments
+    from race_analytics_data import get_analytics_snapshot, market_value_scores
 
     races, results = get_analytics_snapshot(guild_id)
     season = sheets.get_development_config().get("season", 1)
     performance, achievement = market_value_scores(results, races, season)
-    adjustments = market_value_adjustments(results, races, season)
-    sheets.sync_market_race_scores(performance, achievement, adjustments)
+    # Race input owns only Market Value columns E (Performance) and G (Achievement).
+    # F/Overall Skill remains Development-owned; K/L/M/N/O remain Sheet-owned.
+    sheets.sync_market_race_scores(performance, achievement)
 
 
 
