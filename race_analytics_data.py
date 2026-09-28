@@ -732,151 +732,49 @@ def market_value_scores(
     races: list[dict[str, Any]],
     season: int | str,
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Return Market Value Performance and decayed Achievement scores.
+    """Return Market Value Performance and cumulative Achievement scores.
 
-    Performance remains the driver's current Championship total. Achievement
-    starts from +5/+3/+1 podium and +1 DOTD scoring, then applies the
-    round-based decay schedule below.
+    Performance is the driver's current Championship total.
+    Achievement is cumulative across the current season:
+    P1 = +5, P2 = +3, P3 = +1, Driver of the Day = +1.
+    There is intentionally no race-age decay and no hidden adjustment layer.
     """
     standings = championship_standings(results, races, season)
     performance = {
         _key(row["name"]): float(row["points"])
         for row in standings["drivers"]
     }
+
     achievement: dict[str, float] = defaultdict(float)
-    ordered = sorted(
-        races,
-        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
-    )
-
-    # Achievement value decays by completed season round, not by raw race rows.
-    # Premio and Zwei can share a round, so both divisions age together.
-    round_keys: list[str] = []
-    seen_rounds: set[str] = set()
-    for race in ordered:
-        round_key = str(race.get("round", "")).strip()
-        if round_key not in seen_rounds:
-            seen_rounds.add(round_key)
-            round_keys.append(round_key)
-    round_index = {round_key: index for index, round_key in enumerate(round_keys)}
-    latest_round_index = len(round_keys) - 1
-
-    def achievement_decay(age: int) -> float:
-        if age <= 2:
-            return 1.0
-        if age <= 4:
-            return 0.75
-        if age <= 6:
-            return 0.50
-        if age <= 8:
-            return 0.25
-        return 0.0
+    season_key = _season_key(season)
+    season_races = [
+        race for race in races
+        if _season_key(race.get("season")) == season_key
+    ]
+    season_ids = {str(race.get("race_id", "")) for race in season_races}
 
     achievement_base = {1: 5.0, 2: 3.0, 3: 1.0}
 
-    for race in ordered:
+    for race in season_races:
         race_id = str(race.get("race_id", ""))
-        round_key = str(race.get("round", "")).strip()
-        race_index = round_index.get(round_key, latest_round_index)
-        age = max(0, latest_round_index - race_index)
-        decay = achievement_decay(age)
-
-        if decay <= 0:
-            continue
-
         for row in results:
-            if str(row.get("race_id", "")) != race_id:
+            if (
+                _season_key(row.get("season")) != season_key
+                or str(row.get("race_id", "")) not in season_ids
+                or str(row.get("race_id", "")) != race_id
+            ):
                 continue
             driver = str(row.get("driver", "")).strip()
             pos = _int(row.get("pos"))
-            if not driver or pos not in (1, 2, 3) or not is_classified(row):
+            if not driver or pos not in achievement_base or not is_classified(row):
                 continue
-            achievement[_key(driver)] += achievement_base[pos] * decay
+            achievement[_key(driver)] += achievement_base[pos]
 
         dotd = str(race.get("driver_of_the_day", "")).strip()
         if dotd:
-            achievement[_key(dotd)] += 1.0 * decay
+            achievement[_key(dotd)] += 1.0
 
     return performance, dict(achievement)
-
-
-def market_value_adjustments(
-    results: list[dict[str, Any]],
-    races: list[dict[str, Any]],
-    season: int | str,
-) -> dict[str, float]:
-    """Return bounded negative MV-score adjustments from recent race form.
-
-    The six-factor sheet weights stay intact. This modifier handles the
-    downward-only signals that cannot be represented by cumulative points:
-    recent-form/consistency deterioration, repeated DNF, and championship
-    rank loss. A single bad race gets a grace period.
-    """
-    season_key = _season_key(season)
-    season_races = [r for r in races if _season_key(r.get("season")) == season_key]
-    season_ids = {str(r.get("race_id", "")) for r in season_races}
-    season_results = [
-        r for r in results
-        if _season_key(r.get("season")) == season_key
-        and str(r.get("race_id", "")) in season_ids
-    ]
-    ordered = sorted(
-        season_races,
-        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
-    )
-    if not ordered:
-        return {}
-
-    adjustments: dict[str, float] = defaultdict(float)
-    latest_round = str(ordered[-1].get("round", "")).strip()
-    current_races = [r for r in ordered if str(r.get("round", "")).strip() == latest_round]
-    current_ids = {str(r.get("race_id", "")) for r in current_races}
-    current_results = [r for r in season_results if str(r.get("race_id", "")) in current_ids]
-    current_names = {_key(r.get("driver", "")) for r in current_results if str(r.get("driver", "")).strip()}
-    if not current_names:
-        return {}
-
-    current_standings = championship_standings(season_results, ordered, season)["drivers"]
-    current_rank = {str(row["name"]).casefold(): i + 1 for i, row in enumerate(current_standings)}
-
-    # Premio and Zwei share a round. The pre-update snapshot must therefore
-    # exclude the entire latest round, not whichever division happens to sort last.
-    before_races = [r for r in ordered if str(r.get("round", "")).strip() != latest_round]
-    before_ids = {str(r.get("race_id", "")) for r in before_races}
-    before_results = [r for r in season_results if str(r.get("race_id", "")) in before_ids]
-    before_rank_rows = championship_standings(before_results, before_races, season)["drivers"]
-    before_rank = {str(row["name"]).casefold(): i + 1 for i, row in enumerate(before_rank_rows)}
-
-    for name_key in current_names:
-        rows = [
-            r for r in results
-            if _key(r.get("driver", "")) == name_key
-            and str(r.get("race_id", "")) in {str(x.get("race_id", "")) for x in ordered}
-        ]
-        rows.sort(key=lambda r: _int(r.get("round")) if _int(r.get("round")) is not None else 9999)
-        dnf_rows = [r for r in rows[-3:] if str(r.get("status", "")).strip().upper() == "DNF"]
-        # One isolated DNF is the grace-period case; repeated DNF starts the penalty.
-        if len(dnf_rows) >= 2:
-            adjustments[name_key] -= min(1.5, 0.75 * (len(dnf_rows) - 1))
-
-        if len(rows) >= 6:
-            previous = [_int(r.get("pos")) for r in rows[-6:-3]]
-            recent = [_int(r.get("pos")) for r in rows[-3:]]
-            previous = [p for p in previous if p is not None and p > 0]
-            recent = [p for p in recent if p is not None and p > 0]
-            if len(previous) >= 2 and len(recent) >= 2:
-                previous_avg = sum(previous) / len(previous)
-                recent_avg = sum(recent) / len(recent)
-                deterioration = recent_avg - previous_avg
-                if deterioration >= 2:
-                    adjustments[name_key] -= min(2.5, deterioration * 0.5)
-
-        old = before_rank.get(name_key)
-        new = current_rank.get(name_key)
-        if old is not None and new is not None and new - old >= 2:
-            adjustments[name_key] -= min(2.0, (new - old) * 0.5)
-
-    return {key: value for key, value in adjustments.items() if value < 0}
 
 
 def race_record_events(results: list[dict[str, Any]], races: list[dict[str, Any]], race_id: str) -> list[dict[str, Any]]:
