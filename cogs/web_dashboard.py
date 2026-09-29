@@ -115,8 +115,8 @@ main{{max-width:1000px;margin:auto;padding:32px}}
             await interaction.response.send_message("Gagal menyimpan dashboard.", ephemeral=True)
             return
         await interaction.response.send_message(
-            "Dashboard aktif. URL: http://<RAILWAY-DOMAIN>/dashboard/"
-            f"{interaction.guild_id}?token={token}. Simpan token ini; setup ulang akan menggantinya.",
+            ("Dashboard aktif. URL: https://" + os.getenv("RAILWAY_PUBLIC_DOMAIN", "worker-production-d487.up.railway.app") + "/dashboard/"
+            f"{interaction.guild_id}?token={token}. Simpan token ini; setup ulang akan menggantinya."),
             ephemeral=True,
         )
 
