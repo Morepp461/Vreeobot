@@ -51,6 +51,8 @@ class Calendar(commands.GroupCog, name="calendar"):
         guild_id = str(interaction.guild_id)
         await asyncio.to_thread(sheets.replace_calendar, guild_id, parsed)
         await asyncio.to_thread(sheets.upsert_guild_config, guild_id, current_round=parsed[0][0])
+        from race_news import publish_schedule_news
+        await publish_schedule_news(self.bot, guild_id)
         _CALENDAR_CACHE.pop(guild_id, None)
 
         listing = "\n".join(f"Round {r}: {c}" for r, c in parsed)
@@ -128,6 +130,8 @@ class Calendar(commands.GroupCog, name="calendar"):
 
         next_r = rounds[idx + 1]
         await asyncio.to_thread(sheets.upsert_guild_config, guild_id, current_round=next_r["round"])
+        from race_news import publish_schedule_news
+        await publish_schedule_news(self.bot, guild_id)
         await interaction.followup.send(f"Maju ke **Round {next_r['round']}: {next_r['circuit']}** ✅", ephemeral=True)
 
     @app_commands.command(name="set-current", description="Loncat langsung ke round tertentu")
@@ -141,6 +145,8 @@ class Calendar(commands.GroupCog, name="calendar"):
             await interaction.followup.send(f"Round {round} gak ketemu di jadwal.", ephemeral=True)
             return
         await asyncio.to_thread(sheets.upsert_guild_config, guild_id, current_round=round)
+        from race_news import publish_schedule_news
+        await publish_schedule_news(self.bot, guild_id)
         await interaction.followup.send(f"Current round di-set ke **Round {match['round']}: {match['circuit']}** ✅", ephemeral=True)
 
 
@@ -171,6 +177,8 @@ class Calendar(commands.GroupCog, name="calendar"):
             )
             return
         await asyncio.to_thread(sheets.add_calendar_round, guild_id, round, circuit)
+        from race_news import publish_schedule_news
+        await publish_schedule_news(self.bot, guild_id)
         _CALENDAR_CACHE.pop(guild_id, None)
         await interaction.followup.send(f"Round {round}: **{circuit}** ditambahin ke jadwal ✅", ephemeral=True)
 
@@ -189,6 +197,8 @@ class Calendar(commands.GroupCog, name="calendar"):
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
         if cfg and cfg.get("current_round") == round:
             await asyncio.to_thread(sheets.upsert_guild_config, guild_id, current_round="")
+            from race_news import publish_schedule_news
+            await publish_schedule_news(self.bot, guild_id)
             await interaction.followup.send(
                 f"Round {round} dihapus ✅ (itu tadi current round, jadi di-reset — set ulang pakai `/calendar set-current`)",
                 ephemeral=True,
