@@ -25,7 +25,7 @@ def _safe_color(value: str) -> str:
             pass
     return "#5865F2"
 
-class DashboardGroup(commands.GroupCog, name="dashboard"):
+class DashboardGroup(commands.GroupCog, name="webdashboard"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.host = os.getenv("DASHBOARD_HOST", "0.0.0.0")
