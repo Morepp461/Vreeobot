@@ -47,7 +47,7 @@ revoke all on public.community_settings from anon, authenticated;
 grant all on public.community_settings to service_role;
 
 create or replace function public.set_community_wiki_updated_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = public as $
 begin
   new.updated_at = now();
   return new;
