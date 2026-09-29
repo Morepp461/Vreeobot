@@ -272,6 +272,12 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             "division": "division",
         }
         field = aliases.get(field, field)
+        if field == "grid" and self.import_view.session_type == "RACE":
+            await interaction.response.send_message(
+                "❌ Grid Race otomatis mengikuti hasil Qualification. Grid tidak perlu dan tidak bisa diisi manual.",
+                ephemeral=True,
+            )
+            return
         allowed = {
             "driver", "driver_number", "team", "grid", "time", "gap", "status", "pos",
             "fastest_lap_driver", "fastest_lap_time",
