@@ -6,7 +6,6 @@ from urllib.parse import quote
 import urllib.parse
 from datetime import datetime
 from itertools import combinations
-from math import ceil
 
 import discord
 
@@ -609,7 +608,12 @@ def _market_refresh_article() -> dict | None:
             "MARKET UPDATE",
         )
     top = changed[:5]
-    body = [f"**{row['name']}**: ¢p {row['previous_mv']:,.0f} → ¢p {row['market_value']:,.0f} ({row['change']:+,.0f})." for row in top]
+    body = [
+        f"**{row['name']}**: "
+        f"{('¢p {:,.0f}'.format(row['previous_mv']) if row['previous_mv'] is not None else '—')} → "
+        f"¢p {row['market_value']:,.0f} ({row['change']:+,.0f})."
+        for row in top
+    ]
     return _article(
         "Market Value Diperbarui",
         f"Resync Market menghasilkan {len(changed)} perubahan Market Value yang terdeteksi.",
