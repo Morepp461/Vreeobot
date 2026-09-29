@@ -42,6 +42,7 @@ INITIAL_EXTENSIONS = [
     "cogs.custom_commands",
     "cogs.pro_community",
     "cogs.ai_platform",
+    "cogs.web_dashboard",
 ]
 
 
