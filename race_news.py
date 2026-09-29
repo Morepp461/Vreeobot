@@ -420,14 +420,12 @@ def _queued_items(guild_id: str) -> list[tuple[str, str, dict, int]]:
 
 def _remove_queued_row(row_index: int):
     _queue_sheet().delete_rows(row_index)
-_MIN_NEWS_COOLDOWN_MINUTES = 10
-_DAILY_NEWS_WINDOW_MINUTES = 24 * 60
+_MIN_NEWS_COOLDOWN_MINUTES = 5
 
 
 def _news_cooldown_minutes(planned_total: int) -> int:
-    """Spread the planned daily queue across the day, never faster than 10m."""
-    planned = max(1, min(int(planned_total), 50))
-    return max(_MIN_NEWS_COOLDOWN_MINUTES, ceil(_DAILY_NEWS_WINDOW_MINUTES / planned))
+    """Fixed five-minute gap between consecutive Paddock articles."""
+    return _MIN_NEWS_COOLDOWN_MINUTES
 
 
 def _queue_news(guild_id: str, source_id: str, stories: list[tuple[str, dict]]) -> int:
@@ -559,6 +557,81 @@ def get_news_queue_length(guild_id: str) -> int:
     return len(_queued_items(guild_id))
 
 
+def _schedule_article(guild_id: str):
+    import sheets
+    rounds = sheets.get_calendar(str(guild_id))
+    if not rounds:
+        return None
+    cfg = sheets.get_guild_config(str(guild_id)) or {}
+    current = str(cfg.get("current_round") or "").strip()
+    current_idx = next((i for i, item in enumerate(rounds) if str(item.get("round")) == current), -1)
+    upcoming = rounds[current_idx:current_idx + 4] if current_idx >= 0 else rounds[:4]
+    lines = [f"Round {item['round']}: **{item['circuit']}**" for item in upcoming]
+    current_item = rounds[current_idx] if current_idx >= 0 else rounds[0]
+    next_item = rounds[current_idx + 1] if current_idx >= 0 and current_idx + 1 < len(rounds) else None
+    lead = f"Jadwal terkini menempatkan **Round {current_item['round']}: {current_item['circuit']}** sebagai round aktif."
+    if next_item:
+        lines.append(f"Berikutnya: Round {next_item['round']}: **{next_item['circuit']}**")
+    article = _article(
+        "Jadwal Race Terbaru Vreeo",
+        lead,
+        lines,
+        [f"Current round: {current or '—'}", f"Total round: {len(rounds)}", f"Next: {next_item['circuit'] if next_item else '—'}"],
+        "SCHEDULE UPDATE",
+    )
+    import hashlib
+    schedule_key = hashlib.sha1((str(current) + "|" + "|".join(f"{r['round']}:{r['circuit']}" for r in rounds)).encode()).hexdigest()[:12]
+    return f"CALENDAR-{schedule_key}", article
+
+
+async def publish_schedule_news(bot, guild_id: str):
+    """Queue the current calendar as a paced Paddock article after schedule changes."""
+    item = await asyncio.to_thread(_schedule_article, str(guild_id))
+    if not item:
+        return {"published": 0, "queued": 0, "skipped": 0}
+    source_id, article = item
+    added = await asyncio.to_thread(_queue_news, str(guild_id), source_id, [("schedule_update", article)])
+    if added:
+        _start_news_worker(bot, str(guild_id))
+    return {"published": 0, "queued": added, "skipped": 1 - added}
+
+
+def _market_refresh_article() -> dict | None:
+    rows = _market_rows()
+    changed = [row for row in rows if row["change"] not in (None, 0) and row["market_value"] is not None]
+    changed.sort(key=lambda row: abs(row["change"]), reverse=True)
+    if not changed:
+        return _article(
+            "Market Value Berhasil Diperbarui",
+            "Data Performance dan Achievement sudah disinkronkan ke Market Value.",
+            ["Tidak ada perubahan Market Value terukur pada pembaruan ini."],
+            [f"Driver tersinkron: {len(rows)}"],
+            "MARKET UPDATE",
+        )
+    top = changed[:5]
+    body = [f"**{row['name']}**: ¢p {row['previous_mv']:,.0f} → ¢p {row['market_value']:,.0f} ({row['change']:+,.0f})." for row in top]
+    return _article(
+        "Market Value Diperbarui",
+        f"Resync Market menghasilkan {len(changed)} perubahan Market Value yang terdeteksi.",
+        body,
+        [f"Perubahan terdeteksi: {len(changed)}", f"Driver terbaca: {len(rows)}"],
+        "MARKET UPDATE",
+    )
+
+
+async def publish_market_refresh_news(bot, guild_id: str):
+    """Publish a fresh Market update after an explicit resync operation."""
+    article = await asyncio.to_thread(_market_refresh_article)
+    if not article:
+        return {"published": 0, "queued": 0, "skipped": 0}
+    import sheets
+    source_id = f"MARKET-RESYNC-{datetime.now(sheets.WIB).strftime('%Y%m%d%H%M%S%f')}"
+    added = await asyncio.to_thread(_queue_news, str(guild_id), source_id, [("market_resync", article)])
+    if added:
+        _start_news_worker(bot, str(guild_id))
+    return {"published": 0, "queued": added, "skipped": 1 - added}
+
+
 async def resume_news_workers(bot) -> None:
     rows = await asyncio.to_thread(lambda: _queue_sheet().get_all_values())
     guild_ids = {item[0] for item in rows[1:] if item and item[0]}
@@ -654,32 +727,9 @@ async def publish_session_news(
         print(f"Immediate session news error: {exc}")
         published = 0
     queued_stories = stories[1:] if published else stories
-    # Guarantee one secondary angle gets a real delivery immediately. The
-    # remaining angles still use the paced queue so Paddock is not spammy.
+    # Only the first confirmed result is immediate. Every following article,
+    # including secondary session angles, goes through the five-minute queue.
     secondary_published = 0
-    if published and queued_stories:
-        priority = next(
-            (
-                item for item in queued_stories
-                if item[0].startswith(("record_", "achievement_", "rivalry"))
-                or item[0] in {
-                    "record_cabinet",
-                    "championship_swing",
-                    "closest_championship_battle",
-                    "market_value_milestone",
-                }
-            ),
-            queued_stories[0],
-        )
-        try:
-            secondary_published = 1 if await _publish_immediate_story(
-                bot, guild_id, session_id, priority[0], priority[1],
-                enforce_daily_limit=True,
-            ) else 0
-        except Exception as exc:
-            print(f"Immediate secondary session news error: {exc}")
-        if secondary_published:
-            queued_stories = [item for item in queued_stories if item != priority]
 
     added = await asyncio.to_thread(_queue_news, guild_id, session_id, queued_stories)
     if added:
@@ -1341,32 +1391,10 @@ async def publish_race_news(
         print(f"Immediate race news error: {exc}")
         published = 0
     queued_stories = stories[1:] if published else stories
-    # Guarantee one secondary angle gets a real delivery immediately. Prefer
-    # record/rivalry/achievement/championship events when the race produced one.
+    # Only the first confirmed result is immediate. Every following article,
+    # including achievements/records/rivalries, goes through the five-minute
+    # durable queue so one article never lands immediately after another.
     secondary_published = 0
-    if published and queued_stories:
-        priority = next(
-            (
-                item for item in queued_stories
-                if item[0].startswith(("record_", "achievement_", "rivalry"))
-                or item[0] in {
-                    "record_cabinet",
-                    "championship_swing",
-                    "closest_championship_battle",
-                    "market_value_milestone",
-                }
-            ),
-            queued_stories[0],
-        )
-        try:
-            secondary_published = 1 if await _publish_immediate_story(
-                bot, guild_id, race_id, priority[0], priority[1],
-                enforce_daily_limit=True,
-            ) else 0
-        except Exception as exc:
-            print(f"Immediate secondary race news error: {exc}")
-        if secondary_published:
-            queued_stories = [item for item in queued_stories if item != priority]
 
     added = await asyncio.to_thread(_queue_news, guild_id, race_id, queued_stories)
     if added:
