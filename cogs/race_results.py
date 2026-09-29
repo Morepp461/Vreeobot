@@ -100,6 +100,69 @@ def _warning_items(view: "RaceImportView") -> list[dict[str, object]]:
     return items
 
 
+def _strict_import_validation(view: "RaceImportView") -> list[str]:
+    """Final data-integrity gate before any Race/Session ledger write."""
+    rows = view.parsed.results
+    errors: list[str] = []
+    expected = {str(name).strip().casefold() for name in view.known_drivers if str(name).strip()}
+    actual = {
+        str(row.get("driver", "")).strip().casefold()
+        for row in rows
+        if str(row.get("driver", "")).strip()
+    }
+
+    if expected and len(rows) != len(expected):
+        errors.append(f"Jumlah hasil {len(rows)} tidak sama dengan roster {len(expected)} driver.")
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    if missing:
+        errors.append("Driver roster belum terbaca: " + ", ".join(missing[:8]) + ".")
+    if extra:
+        errors.append("Driver di luar roster event: " + ", ".join(extra[:8]) + ".")
+
+    seen_positions: dict[int, int] = {}
+    for index, row in enumerate(rows, start=1):
+        driver = str(row.get("driver", "")).strip()
+        status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
+        pos = str(row.get("pos", "")).strip().upper()
+        grid = str(row.get("grid", "")).strip()
+        number = str(row.get("driver_number", "")).strip()
+        time_value = str(row.get("time", "")).strip()
+        team = str(row.get("team", "")).strip()
+
+        if not driver:
+            errors.append(f"Baris {index}: driver belum diisi.")
+            continue
+        if not team:
+            errors.append(f"{driver}: team belum diisi.")
+        if not re.fullmatch(r"\\d+", number):
+            errors.append(f"{driver}: Driver Number harus angka.")
+        if not re.fullmatch(r"\\d+", grid):
+            errors.append(f"{driver}: grid harus angka.")
+        if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
+            errors.append(f"{driver}: status tidak valid ({status}).")
+
+        if status == "FINISHED":
+            if not pos or not re.fullmatch(r"\\d+", pos):
+                errors.append(f"{driver}: posisi FINISHED harus angka.")
+            elif int(pos) in seen_positions:
+                errors.append(
+                    f"{driver}: posisi {pos} duplikat dengan baris {seen_positions[int(pos)]}."
+                )
+            else:
+                seen_positions[int(pos)] = index
+            if not time_value or not _normalize_time(time_value):
+                errors.append(f"{driver}: waktu finish tidak valid.")
+        else:
+            if pos and pos != "DNF" and not re.fullmatch(r"\\d+", pos):
+                errors.append(f"{driver}: posisi harus angka, DNF, atau kosong untuk {status}.")
+
+        if view.session_type in {"RACE", "SPRINT"} and not str(row.get("tyres", "")).strip():
+            errors.append(f"{driver}: compound tyre tidak terbaca.")
+
+    return errors
+
+
 def _warning_progress(view: "RaceImportView") -> str:
     current = len(_warning_items(view))
     total = max(view.initial_warning_count, current)
