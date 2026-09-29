@@ -158,9 +158,15 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
             "data": data,
         })
         # Shadow-write the already validated session into Supabase. Sheets remains authoritative.
+        season_rows = sheets.supabase_select(
+            "seasons",
+            f"?season_number=eq.{season}&select=id&limit=1",
+        )
+        season_id = season_rows[0].get("id") if isinstance(season_rows, list) and season_rows else None
         supabase_session = {
             "session_id": sid,
             "guild_id": guild_id,
+            "season_id": season_id,
             "round": int(float(round_no)),
             "circuit": circuit,
             "session_type": session_type,
