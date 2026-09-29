@@ -39,6 +39,7 @@ INITIAL_EXTENSIONS = [
     "cogs.notifications",
     "cogs.community",
     "cogs.automod",
+    "cogs.custom_commands",
 ]
 
 
