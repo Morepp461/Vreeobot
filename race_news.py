@@ -724,7 +724,7 @@ def _race_article(race, rows):
     if winner_name == pole:
         headline = f"{winner_name} Tahan Pole sampai P1 di {circuit}"
     elif biggest_gain[0] >= 5 and biggest_gain[1].casefold() != winner_name.casefold():
-        headline = f"{winner_name Menang, {biggest_gain[1]} Naik {biggest_gain[0]} Posisi"
+        headline = f"{winner_name} Menang, {biggest_gain[1]} Naik {biggest_gain[0]} Posisi"
     elif closest and closest[0] <= 1.0:
         headline = f"{winner_name} Menang saat Finis Dipisahkan {closest[0]:.3f} Detik"
     elif fastest != winner_name and fastest != "—":
