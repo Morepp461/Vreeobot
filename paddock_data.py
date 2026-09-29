@@ -269,11 +269,15 @@ def get_article_count_today(guild_id: str) -> int:
             f"?guild_id=eq.{urllib.parse.quote(str(guild_id), safe='')}"
             f"&published_at=gte.{urllib.parse.quote(day_start, safe='')}"
             f"&published_at=lte.{urllib.parse.quote(day_end, safe='')}"
-            "&select=id"
+            "&select=id,message_ids,channel_ids"
         )
         news = sheets.supabase_select("race_news_logs", q2)
         if isinstance(stories, list) and isinstance(news, list):
-            return len(stories) + len(news)
+            delivered_news = [
+                row for row in news
+                if row.get("message_ids") and row.get("channel_ids")
+            ]
+            return len(stories) + len(delivered_news)
 
     total = 0
     story_ws = _sheet(PADDOCK_STORY_SHEET, PADDOCK_STORY_HEADER)
@@ -309,7 +313,7 @@ def get_last_published_article(guild_id: str) -> dict[str, str] | None:
         )
         news = sheets.supabase_select(
             "race_news_logs",
-            f"?guild_id=eq.{gid}&published_at=gte.{day_start}&published_at=lte.{day_end}&select=race_id,story_type,published_at&order=published_at.desc&limit=1",
+            f"?guild_id=eq.{gid}&published_at=gte.{day_start}&published_at=lte.{day_end}&select=race_id,story_type,published_at,message_ids,channel_ids&order=published_at.desc&limit=20",
         )
         candidates = []
         if isinstance(stories, list):
@@ -323,7 +327,7 @@ def get_last_published_article(guild_id: str) -> dict[str, str] | None:
                 "title": f"Race {x.get('race_id', '')}",
                 "type": str(x.get("story_type") or ""),
                 "published_at": str(x.get("published_at") or ""),
-            } for x in news)
+            } for x in news if x.get("message_ids") and x.get("channel_ids"))
         if candidates:
             return max(candidates, key=lambda x: x.get("published_at", ""))
 
