@@ -851,8 +851,8 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
             # DNS/DSQ did not take part in the race, so no race result fields
             # beyond the status are required.
             continue
-        if status in {"DNF", "FINISHED"} and not str(row.get("grid", "")).strip():
-            errors.append(f"{driver}: grid belum diisi.")
+        if view.session_type == "RACE" and status in {"DNF", "FINISHED"} and not str(row.get("grid", "")).strip():
+            errors.append(f"{driver}: grid Qualification belum tersedia.")
         if status in {"DNS", "DSQ"}:
             pos = str(row.get("pos", "")).strip().upper()
             if pos and pos != "DNF" and not re.fullmatch(r"\d+", pos):
@@ -870,12 +870,15 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
                     else:
                         positions[pos] = index
         grid = str(row.get("grid", "")).strip()
-        if not re.fullmatch(r"\d+", grid):
-            errors.append(f"{driver}: grid harus angka.")
-        else:
-            grid_value = int(grid)
-            if grid_value < 0 or grid_value > len(view.known_drivers):
-                errors.append(f"{driver}: grid harus 0-{len(view.known_drivers)}.")
+        if view.session_type == "QUALIFICATION":
+            if not re.fullmatch(r"\d+", grid):
+                errors.append(f"{driver}: grid harus angka.")
+            else:
+                grid_value = int(grid)
+                if grid_value < 0 or grid_value > len(view.known_drivers):
+                    errors.append(f"{driver}: grid harus 0-{len(view.known_drivers)}.")
+        elif view.session_type == "RACE" and grid and not re.fullmatch(r"\d+", grid):
+            errors.append(f"{driver}: grid Qualification tidak valid.")
         status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
         if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
             errors.append(f"{driver}: status harus FINISHED, DNF, DNS, atau DSQ.")
@@ -979,15 +982,18 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         self.input_view = view
         self.row_index = row_index
         row = view.parsed.results[row_index]
+        if view.session_type == "RACE":
+            self.remove_item(self.grid)
+        else:
+            self.grid.default = str(row.get("grid", ""))
         self.position.default = str(row.get("pos", ""))
-        self.grid.default = str(row.get("grid", ""))
         self.time.default = str(row.get("time", ""))
         self.gap.default = str(row.get("gap", ""))
 
     async def on_submit(self, interaction: discord.Interaction):
         row = self.input_view.parsed.results[self.row_index]
         position = str(self.position.value).strip().upper()
-        grid = str(self.grid.value).strip()
+        grid = str(self.grid.value).strip() if self.input_view.session_type == "QUALIFICATION" else str(row.get("grid", "")).strip()
         raw_time = str(self.time.value).strip()
         raw_gap = str(self.gap.value).strip()
 
@@ -999,7 +1005,7 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         if position and position != "DNF" and not re.fullmatch(r"\d+", position):
             await interaction.response.send_message("❌ Posisi harus angka, DNF, DNS, atau DSQ.", ephemeral=True)
             return
-        if status not in {"DNS", "DSQ"}:
+        if self.input_view.session_type == "QUALIFICATION" and status not in {"DNS", "DSQ"}:
             if not re.fullmatch(r"\d+", grid):
                 await interaction.response.send_message("❌ Grid harus angka.", ephemeral=True)
                 return
@@ -1297,6 +1303,25 @@ class ManualRaceInputView(discord.ui.View):
         await self.refresh_message()
 
 
+def _qualification_grid_map(guild_id: str, round_no: str, division: str) -> dict[str, str]:
+    """Return driver -> Qualification grid for the exact event/division."""
+    season = sheets.get_development_config().get("season", 1)
+    qual = find_session_by_event(guild_id, season, round_no, "QUALIFICATION", division)
+    if not qual:
+        raise ValueError(
+            f"Qualification Round {round_no} ({division}) belum diimport. "
+            "Import Qualification dulu sebelum Race."
+        )
+    rows = get_session_results(qual["session_id"])
+    grids = {}
+    for row in rows:
+        driver = str(row.get("driver", "")).strip()
+        grid = str(row.get("grid", "")).strip()
+        if driver and grid:
+            grids[driver.casefold()] = grid
+    return grids
+
+
 async def _start_manual_input(
     interaction: discord.Interaction,
     division: app_commands.Choice[str],
@@ -1321,6 +1346,25 @@ async def _start_manual_input(
             raise ValueError(
                 f"Input hanya boleh untuk Calendar Current (Round {current_round}), bukan Round {selected_round}."
             )
+        grid_map = (
+            await asyncio.to_thread(
+                _qualification_grid_map,
+                str(interaction.guild_id),
+                selected_round,
+                division.value,
+            )
+            if session_type == "RACE"
+            else {}
+        )
+        missing_grid = [
+            driver for driver in known_drivers
+            if driver.casefold() not in grid_map
+        ]
+        if session_type == "RACE" and missing_grid:
+            raise ValueError(
+                "Grid Qualification belum tersedia untuk: " + ", ".join(missing_grid[:8])
+            )
+
         view = ManualRaceInputView(
             interaction.user.id,
             str(interaction.guild_id),
@@ -1331,6 +1375,9 @@ async def _start_manual_input(
             known_drivers,
             team_map,
         )
+        if session_type == "RACE":
+            for row in view.parsed.results:
+                row["grid"] = grid_map.get(str(row.get("driver", "")).casefold(), "")
         message = await interaction.edit_original_response(
             content=None,
             embed=_manual_preview_embed(view),
@@ -1437,6 +1484,24 @@ class RaceResults(commands.GroupCog, name="race"):
             await interaction.edit_original_response(content=f"❌ Round {selected_round} tidak ada di Calendar.")
             return
         parsed.circuit = match["circuit"]
+        if session_type == "RACE":
+            grid_map = await asyncio.to_thread(
+                _qualification_grid_map,
+                guild_id,
+                selected_round,
+                division.value,
+            )
+            missing_grid = [
+                driver for driver in known_drivers
+                if driver.casefold() not in grid_map
+            ]
+            if missing_grid:
+                await interaction.edit_original_response(
+                    content="❌ Grid Qualification belum tersedia untuk: " + ", ".join(missing_grid[:8])
+                )
+                return
+            for row in parsed.results:
+                row["grid"] = grid_map.get(str(row.get("driver", "")).casefold(), "")
         view = RaceImportView(interaction.user.id, guild_id, screenshot.filename, import_hash, parsed, selected_round, known_drivers, division.value, session_type=session_type)
         message = await interaction.edit_original_response(content=None, embed=_preview_embed(parsed, selected_round, division.value, view), view=view)
         view.message = message
