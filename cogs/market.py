@@ -166,10 +166,13 @@ class Market(commands.GroupCog, name="market"):
             )
             return
 
+        from race_news import publish_market_refresh_news
+        news_result = await publish_market_refresh_news(self.bot, str(interaction.guild_id))
         await interaction.followup.send(
             f"Market Performance/Achievement berhasil di-resync. "
             f"Performance: **{performance_count}** driver • "
-            f"Achievement: **{achievement_count}** driver.",
+            f"Achievement: **{achievement_count}** driver. "
+            f"Paddock update: **{news_result['queued']}** berita masuk antrean.",
             ephemeral=True,
         )
     @app_commands.command(name="overview", description="Ringkasan statistik Market Value semua member")
