@@ -182,18 +182,28 @@ class PollView(discord.ui.View):
         self.page = page
         options = poll.get("options") or []
         start = page * 25
-        for idx, label in list(enumerate(options[start:start+25], start=start)):
-            self.add_item(PollSelect(self, idx, str(label)))
+        page_options = [
+            discord.SelectOption(label=str(label)[:100], value=str(idx))
+            for idx, label in list(enumerate(options[start:start + 25], start=start))
+        ]
+        if page_options:
+            max_values = len(page_options) if poll.get("poll_type") == "multiple" else 1
+            self.add_item(PollSelect(self, page_options, max_values))
         if start + 25 < len(options):
             self.add_item(PollPage(self, "next"))
         if page > 0:
             self.add_item(PollPage(self, "prev"))
 
+
 class PollSelect(discord.ui.Select):
-    def __init__(self, parent, index, label):
+    def __init__(self, parent, options, max_values):
         self.parent_view = parent
-        self.index = index
-        super().__init__(placeholder="Pilih jawaban...", options=[discord.SelectOption(label=label[:100], value=str(index))], min_values=1, max_values=1)
+        super().__init__(
+            placeholder="Pilih jawaban...",
+            options=options,
+            min_values=1,
+            max_values=max_values,
+        )
 
     async def callback(self, interaction: discord.Interaction):
         poll = self.parent_view.poll
@@ -201,31 +211,52 @@ class PollSelect(discord.ui.Select):
             await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
             return
         try:
-            idx = int(self.values[0])
+            indexes = [int(x) for x in self.values]
         except ValueError:
             await interaction.response.send_message("Pilihan invalid.", ephemeral=True)
             return
-        existing = await asyncio.to_thread(sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}")
+        existing = await asyncio.to_thread(
+            sheets.supabase_select, "poll_votes",
+            f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}"
+        )
         if poll.get("poll_type") == "single" and existing:
             await interaction.response.send_message("Kamu sudah vote.", ephemeral=True)
             return
+        if poll.get("poll_type") == "multiple" and existing:
+            await asyncio.to_thread(
+                sheets.supabase_delete, "poll_votes",
+                f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}"
+            )
+        rows = [
+            {"poll_id": poll["id"], "user_id": str(interaction.user.id), "option_index": idx}
+            for idx in indexes
+        ]
         await asyncio.to_thread(
-            sheets.supabase_upsert, "poll_votes",
-            [{"poll_id": poll["id"], "user_id": str(interaction.user.id), "option_index": idx}],
-            "poll_id,user_id,option_index"
+            sheets.supabase_upsert, "poll_votes", rows, "poll_id,user_id,option_index"
         )
-        votes = await asyncio.to_thread(sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}")
-        await interaction.response.edit_message(embed=poll_embed(poll, votes or []), view=self.parent_view)
+        votes = await asyncio.to_thread(
+            sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}"
+        )
+        await interaction.response.edit_message(
+            embed=poll_embed(poll, votes or []), view=self.parent_view
+        )
+
 
 class PollPage(discord.ui.Button):
     def __init__(self, parent, direction):
         self.parent_view = parent
         self.direction = direction
-        super().__init__(label="Next" if direction == "next" else "Prev", style=discord.ButtonStyle.secondary)
+        super().__init__(
+            label="Next" if direction == "next" else "Prev",
+            style=discord.ButtonStyle.secondary
+        )
 
     async def callback(self, interaction: discord.Interaction):
         page = self.parent_view.page + (1 if self.direction == "next" else -1)
-        await interaction.response.edit_message(view=PollView(self.parent_view.poll, max(0, page)))
+        await interaction.response.edit_message(
+            view=PollView(self.parent_view.poll, max(0, page))
+        )
+
 
 def poll_embed(poll, votes):
     counts = [0] * len(poll.get("options") or [])
