@@ -58,7 +58,7 @@ class Market(commands.GroupCog, name="market"):
         embed.add_field(name="Performance", value=_fmt_num(data["performance"]), inline=True)
         embed.add_field(name="Overall Skill", value=_fmt_num(data["skill"]), inline=True)
         embed.add_field(name="Achievement", value=_fmt_num(data["achievement"]), inline=True)
-        embed.add_field(name="Demand", value=_fmt_num(data["activity"]), inline=True)
+        embed.add_field(name="Activity", value=_fmt_num(data["activity"]), inline=True)
         embed.add_field(name="License Score", value=_fmt_num(data["license_score"]), inline=True)
         embed.add_field(name="Contract Score", value=_fmt_num(data["contract_score"]), inline=True)
 
