@@ -131,17 +131,21 @@ class AdminTools(commands.Cog):
         if remaining_sprints > remaining_rounds:
             await interaction.response.send_message("Jumlah Sprint tidak boleh melebihi jumlah round tersisa.", ephemeral=True)
             return
+        if interaction.guild_id is None:
+            await interaction.response.send_message("Command ini hanya bisa dipakai di server Vreeo.", ephemeral=True)
+            return
         await interaction.response.defer(ephemeral=True, thinking=True)
         season = await asyncio.to_thread(_season_number)
         try:
-            await asyncio.to_thread(
-                _calculate,
-                str(interaction.guild_id),
-                season,
-                int(remaining_rounds),
-                int(remaining_sprints),
-                None,
-            )
+            for target_division in ("Premio", "Zwei"):
+                await asyncio.to_thread(
+                    _calculate,
+                    str(interaction.guild_id),
+                    season,
+                    int(remaining_rounds),
+                    int(remaining_sprints),
+                    target_division,
+                )
             cfg = await asyncio.to_thread(
                 set_config,
                 str(interaction.guild_id),
