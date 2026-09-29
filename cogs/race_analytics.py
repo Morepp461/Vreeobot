@@ -415,7 +415,30 @@ class RaceAnalytics(commands.Cog):
     ):
         await interaction.response.defer()
         races, results = await self._load(str(interaction.guild_id))
-        races, results = filter_race_division(races, results, division.value if division else None)
+        requested_division = division.value if division else ""
+        if not requested_division:
+            members = await asyncio.to_thread(sheets.get_all_members_live)
+
+            def team_divisions(team_name: str) -> set[str]:
+                return {
+                    str(m.get("division", "")).strip().casefold()
+                    for m in members
+                    if str(m.get("team", "")).strip().casefold() == team_name.casefold()
+                    and str(m.get("division", "")).strip().casefold() in {"premio", "zwei"}
+                }
+
+            div_a = team_divisions(team_a)
+            div_b = team_divisions(team_b)
+            known = div_a | div_b
+            if len(known) == 1:
+                requested_division = next(iter(known)).title()
+            elif len(known) > 1 and div_a and div_b and div_a.isdisjoint(div_b):
+                await interaction.followup.send(
+                    "❌ Kedua team berasal dari Division berbeda. Pilih Division secara eksplisit agar analytics tidak mencampur Premio dan Zwei.",
+                    ephemeral=True,
+                )
+                return
+        races, results = filter_race_division(races, results, requested_division)
         a = find_team(results, team_a)
         b = find_team(results, team_b)
         if not a or not b or a.casefold() == b.casefold():
@@ -430,7 +453,7 @@ class RaceAnalytics(commands.Cog):
 
         embed = discord.Embed(
             title=f"🏁 Team Compare • {a} vs {b}",
-            description=f"Division: **{division.value if division else 'semua data yang dipilih'}**",
+            description=f"Division: **{requested_division or 'semua data yang dipilih'}**",
             color=discord.Color.dark_teal(),
         )
         embed.add_field(
