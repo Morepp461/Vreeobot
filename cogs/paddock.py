@@ -390,5 +390,42 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         ))
 
 
+    @app_commands.command(
+        name="backfill-race",
+        description="Generate missing Paddock stories for an existing race.",
+    )
+    @app_commands.checks.has_permissions(administrator=True)
+    async def backfill_race(
+        self,
+        interaction: discord.Interaction,
+        race_id: str,
+    ):
+        await interaction.response.defer(ephemeral=True)
+        guild_id = str(interaction.guild_id)
+        try:
+            from race_news import publish_race_news
+
+            result = await publish_race_news(
+                self.bot,
+                guild_id,
+                str(race_id).strip(),
+            )
+        except Exception as exc:
+            print(f"Paddock race backfill error for {race_id}: {exc}")
+            await interaction.edit_original_response(
+                content=f"Backfill Paddock gagal: {exc}"
+            )
+            return
+
+        await interaction.edit_original_response(
+            content=(
+                f"Backfill Paddock selesai untuk race `{race_id}`. "
+                f"Published: **{result.get('published', 0)}** • "
+                f"Queued: **{result.get('queued', 0)}** • "
+                f"Skipped: **{result.get('skipped', 0)}**."
+            )
+        )
+
+
 async def setup(bot: commands.Bot):
     await bot.add_cog(PaddockNews(bot))
