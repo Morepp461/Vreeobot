@@ -175,6 +175,22 @@ class Market(commands.GroupCog, name="market"):
             f"Paddock update: **{news_result['queued']}** berita masuk antrean.",
             ephemeral=True,
         )
+    @app_commands.command(name="backfill-resync-news", description="Buat berita Paddock dari hasil resync Market terakhir.")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def backfill_resync_news(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            from race_news import publish_market_refresh_news
+            result = await publish_market_refresh_news(self.bot, str(interaction.guild_id))
+        except Exception as exc:
+            await interaction.followup.send(f"Backfill berita Market gagal: \`{exc}\`", ephemeral=True)
+            return
+        if result["queued"]:
+            message = "Berita Market dari hasil resync sudah masuk antrean Paddock."
+        else:
+            message = "Tidak ada berita Market yang ditambahkan ke antrean."
+        await interaction.followup.send(message, ephemeral=True)
+
     @app_commands.command(name="overview", description="Ringkasan statistik Market Value semua member")
     async def overview(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
