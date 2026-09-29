@@ -1,0 +1,178 @@
+from __future__ import annotations
+import asyncio
+import json
+import os
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+import sheets
+
+def gid(i: discord.Interaction) -> str:
+    return str(i.guild_id)
+
+async def ai_text(instructions: str, prompt: str) -> str:
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("OPENAI_API_KEY belum diset.")
+    payload = json.dumps({
+        "model": os.getenv("OPENAI_MODEL", "gpt-5.6-luna"),
+        "instructions": instructions[:12000],
+        "input": prompt[:20000],
+        "store": False,
+    }).encode()
+    req = Request(
+        os.getenv("OPENAI_API_URL", "https://api.openai.com/v1/responses"),
+        data=payload, method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    def call():
+        with urlopen(req, timeout=45) as response:
+            return json.loads(response.read().decode())
+    data = await asyncio.to_thread(call)
+    if data.get("output_text"):
+        return str(data["output_text"])[:4000]
+    out = []
+    for item in data.get("output", []):
+        for part in item.get("content", []):
+            if part.get("type") == "output_text":
+                out.append(part.get("text", ""))
+    return "\n".join(out)[:4000] or "Model tidak mengembalikan teks."
+
+class AIGroup(commands.GroupCog, name="ai"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    async def wiki_context(self, guild_id: str) -> str:
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "community_wiki",
+            f"?guild_id=eq.{guild_id}&order=updated_at.desc&limit=12"
+        )
+        rows = rows if isinstance(rows, list) else []
+        return "\n".join(
+            f"[{r.get('category','General')}] {r.get('title','')}: {r.get('content','')}"
+            for r in rows
+        )[:12000]
+
+    @app_commands.command(name="ask", description="AI Server Brain")
+    async def ask(self, interaction: discord.Interaction, question: str):
+        await interaction.response.defer()
+        try:
+            context = await self.wiki_context(gid(interaction))
+            answer = await ai_text(
+                "You are Vreeobot Server Brain. Use supplied server knowledge when relevant. Never invent server facts.",
+                f"Server knowledge:\n{context}\n\nQuestion:\n{question}",
+            )
+            await interaction.followup.send(answer)
+        except Exception as exc:
+            await interaction.followup.send(f"AI belum aktif: {exc}", ephemeral=True)
+
+    @app_commands.command(name="search", description="Cari knowledge server")
+    async def search(self, interaction: discord.Interaction, query: str):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "community_wiki",
+            f"?guild_id=eq.{gid(interaction)}&order=updated_at.desc&limit=100"
+        )
+        rows = rows if isinstance(rows, list) else []
+        qv = query.casefold()
+        matches = [
+            r for r in rows
+            if qv in str(r.get("title","")).casefold()
+            or qv in str(r.get("content","")).casefold()
+            or qv in str(r.get("category","")).casefold()
+        ]
+        await interaction.response.send_message(
+            "\n".join(f"- {r.get('slug')} — {r.get('title')}" for r in matches[:20])
+            or "Gak ada knowledge yang cocok."
+        )
+
+    @app_commands.command(name="onboarding", description="Aktif/nonaktifkan AI Member Onboarding")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def onboarding(self, interaction: discord.Interaction, enabled: bool):
+        row = {"guild_id": gid(interaction), "onboarding_enabled": enabled, "updated_by": str(interaction.user.id)}
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "ai_settings", [row], "guild_id")
+        await interaction.response.send_message(
+            f"AI onboarding {'aktif' if enabled else 'mati'}." if ok else "Gagal menyimpan.",
+            ephemeral=True,
+        )
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "ai_settings",
+            f"?guild_id=eq.{member.guild.id}&onboarding_enabled=eq.true&limit=1"
+        )
+        if not isinstance(rows, list) or not rows:
+            return
+        try:
+            text = await ai_text(
+                "Write a short friendly Discord welcome message. Do not invent server rules.",
+                f"Welcome {member.display_name} to {member.guild.name}.",
+            )
+            await member.send(text[:1900])
+        except Exception:
+            pass
+
+class AgentGroup(commands.GroupCog, name="agent"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="create", description="Buat custom AI Agent")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def create(self, interaction: discord.Interaction, name: str, instructions: str, trigger_mode: str = "manual"):
+        name = name.strip()
+        if not 2 <= len(name) <= 60 or not instructions.strip():
+            await interaction.response.send_message("Nama 2-60 karakter dan instructions wajib.", ephemeral=True)
+            return
+        if trigger_mode not in {"manual", "mention"}:
+            await interaction.response.send_message("Trigger hanya manual atau mention.", ephemeral=True)
+            return
+        row = {
+            "guild_id": gid(interaction), "name": name, "description": "",
+            "instructions": instructions[:12000], "knowledge": [], "actions": ["reply"],
+            "trigger_mode": trigger_mode, "channel_ids": [], "enabled": True,
+            "created_by": str(interaction.user.id),
+        }
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "ai_agents", [row], "guild_id,name")
+        await interaction.response.send_message(
+            f"Agent {name} {'dibuat' if ok else 'gagal dibuat'}.", ephemeral=True
+        )
+
+    @app_commands.command(name="list", description="Lihat AI Agents")
+    async def list_agents(self, interaction: discord.Interaction):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "ai_agents",
+            f"?guild_id=eq.{gid(interaction)}&order=name.asc"
+        )
+        rows = rows if isinstance(rows, list) else []
+        await interaction.response.send_message(
+            "\n".join(
+                f"- {r.get('name')} — {r.get('trigger_mode')} — {'on' if r.get('enabled') else 'off'}"
+                for r in rows[:25]
+            ) or "Belum ada agent."
+        )
+
+    @app_commands.command(name="ask", description="Jalankan custom AI Agent")
+    async def ask(self, interaction: discord.Interaction, name: str, prompt: str):
+        await interaction.response.defer()
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "ai_agents",
+            f"?guild_id=eq.{gid(interaction)}&name=eq.{quote(name.strip(), safe='')}&enabled=eq.true&limit=1"
+        )
+        if not isinstance(rows, list) or not rows:
+            await interaction.followup.send("Agent gak ketemu atau nonaktif.", ephemeral=True)
+            return
+        agent = rows[0]
+        try:
+            answer = await ai_text(str(agent.get("instructions") or ""), prompt)
+            await interaction.followup.send(answer)
+        except Exception as exc:
+            await interaction.followup.send(f"AI belum aktif: {exc}", ephemeral=True)
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AIGroup(bot))
+    await bot.add_cog(AgentGroup(bot))
