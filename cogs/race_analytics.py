@@ -90,18 +90,37 @@ class RaceAnalytics(commands.Cog):
         else:
             await interaction.response.send_message(f"❌ {message}", ephemeral=True)
 
-    @group.command(name="driver", description="Driver Career/Profile/Form/Achievement Card.")
+    @group.command(name="driver", description="Driver Career/Profile/Form/Market/Achievement Card.")
     @app_commands.describe(driver="Nama driver persis seperti di Race Result.")
     async def driver(self, interaction: discord.Interaction, driver: str):
         await interaction.response.defer()
-        races, results = await self._load(str(interaction.guild_id))
+        guild_id = str(interaction.guild_id)
+        races, results = await self._load(guild_id)
         canonical = find_driver(results, driver)
         if not canonical:
             await interaction.followup.send("❌ Driver belum punya Race Result.", ephemeral=True)
             return
+
+        members, market, license = await asyncio.gather(
+            asyncio.to_thread(sheets.get_all_members_live),
+            asyncio.to_thread(sheets.get_market_data, canonical),
+            asyncio.to_thread(sheets.get_license_data, canonical),
+        )
+        member = next(
+            (m for m in members if str(m.get("name", "")).strip().casefold() == canonical.casefold()),
+            None,
+        )
+        division = str(member.get("division", "") if member else "").strip()
+        if division.casefold() in {"premio", "zwei"}:
+            races, results = filter_race_division(races, results, division)
+
         stats = enrich_driver_stats(driver_stats(results, canonical), races)
-        recent_ids = [r["race_id"] for r in races[-5:]]
-        recent = [r for r in results if r["race_id"] in recent_ids and r["driver"].casefold() == canonical.casefold()]
+        recent_ids = {str(r["race_id"]) for r in races[-5:]}
+        recent = [
+            r for r in results
+            if str(r.get("race_id")) in recent_ids
+            and str(r.get("driver", "")).casefold() == canonical.casefold()
+        ]
         recent.sort(key=lambda r: int(r["round"]) if str(r["round"]).isdigit() else 9999)
         form = []
         for row in recent:
@@ -113,10 +132,48 @@ class RaceAnalytics(commands.Cog):
                 pass
             form.append(f"R{row.get('round','?')}: P{pos}{gain}")
 
+        season = (await asyncio.to_thread(sheets.get_development_config)).get("season", 1)
+        standings = await asyncio.to_thread(championship_standings, results, races, season)
+        driver_standing = next(
+            (item for item in standings.get("drivers", []) if str(item.get("name", "")).casefold() == canonical.casefold()),
+            None,
+        )
+        team_name = str(member.get("team", "") if member else "").strip()
+        if not team_name and recent:
+            team_name = str(recent[-1].get("team", "")).strip()
+
         embed = discord.Embed(
-            title=f"🏎️ Driver Career Card • {canonical}",
-            description="Race Result derived profile — data berubah otomatis mengikuti hasil race yang tersimpan.",
+            title=f"🏎️ Driver Profile • {canonical}",
+            description="Profile memakai Members, Market/License, dan Race Result yang sudah tersimpan.",
             color=discord.Color.blurple(),
+        )
+        embed.add_field(
+            name="Identity",
+            value=(
+                f"Team: **{team_name or '—'}**\n"
+                f"Division: **{division or '—'}**\n"
+                f"Status: **{member.get('status', '—') if member else '—'}**"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="Market / License",
+            value=(
+                f"Market Value: **{_fmt(sheets._parse_mv(market.get('market_value')) if market else None)}**\n"
+                f"Performance: **{_fmt(market.get('performance')) if market else '—'}**\n"
+                f"Achievement: **{_fmt(market.get('achievement')) if market else '—'}**\n"
+                f"License: **{market.get('license_tier') if market else (license.get('lisensi') if license else '—')}**"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="Championship",
+            value=(
+                f"Season: **S{season}**\n"
+                f"Position: **P{(standings.get('drivers', []).index(driver_standing) + 1) if driver_standing in standings.get('drivers', []) else '—'}**\n"
+                f"Points: **{driver_standing.get('points', 0) if driver_standing else 0}**"
+            ),
+            inline=True,
         )
         embed.add_field(
             name="Career",
