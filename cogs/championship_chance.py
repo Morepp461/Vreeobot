@@ -54,31 +54,51 @@ def _future_cap(scoring: dict[str, Any], rounds: int, sprints: int, drivers: int
 def _chance_rows(entries: list[dict[str, Any]], future: dict[str, int]) -> list[dict[str, Any]]:
     if not entries:
         return []
+
     leader = max(int(x.get("points", 0)) for x in entries)
     rows = []
+
     for item in entries:
         name = str(item.get("name", "Unknown"))
         key = name.casefold()
         points = int(item.get("points", 0))
-        cap = points + int(future.get(key, 0))
+        own_future = max(0, int(future.get(key, 0)))
+        maximum = points + own_future
+
         opponent_max = max(
-            (int(o.get("points", 0)) + int(future.get(str(o.get("name", "")).casefold(), 0))
-             for o in entries if str(o.get("name", "")).casefold() != key),
+            (
+                int(o.get("points", 0))
+                + max(0, int(future.get(str(o.get("name", "")).casefold(), 0)))
+                for o in entries
+                if str(o.get("name", "")).casefold() != key
+            ),
             default=-1,
         )
-        if cap < leader:
+
+        # Exact mathematical states always override the index.
+        if maximum < leader:
             chance, state = 0.0, "ELIMINATED"
         elif points > opponent_max:
             chance, state = 100.0, "CLINCHED"
+        elif own_future <= 0:
+            # No points remain: only the current leader can still win.
+            chance = 100.0 if points == leader else 0.0
+            state = "CLINCHED" if chance == 100.0 else "ELIMINATED"
         else:
-            gap = max(0, leader - points)
-            own_future = int(future.get(key, 0))
-            if own_future <= 0:
-                chance = 100.0 if points == leader else 0.0
-            else:
-                chance = max(0.0, min(100.0, 100.0 * (1 - gap / own_future)))
+            # No performance probabilities are assumed. This is a deterministic
+            # mathematical index: points already secured / total personal ceiling.
+            chance = 100.0 * points / maximum if maximum > 0 else 0.0
+            chance = max(0.0, min(99.9, chance))
             state = "ALIVE"
-        rows.append({"name": name, "points": points, "maximum": cap, "chance": round(chance, 1), "state": state})
+
+        rows.append({
+            "name": name,
+            "points": points,
+            "maximum": maximum,
+            "chance": round(chance, 1),
+            "state": state,
+        })
+
     return sorted(rows, key=lambda x: (-x["chance"], -x["points"], x["name"].casefold()))
 
 
@@ -121,8 +141,8 @@ def _embed(data: dict[str, Any]) -> discord.Embed:
             f"Sisa **{data['rounds']} round** + **{data['sprints']} sprint**. "
             f"GP max P1: **{max(scoring.get('gp_points', []), default=0)}** + Pole **{scoring.get('pole_bonus', 0)}** · "
             f"Sprint max P1: **{max(scoring.get('sprint_points', []), default=0)}**.\n\n"
-            "Persentase adalah **indeks matematis**, bukan probabilitas statistik. "
-            "100%/0% menandai kondisi juara terkunci/gugur secara matematis."
+            "Persentase adalah **chance index matematis**, bukan probabilitas performa. "
+            "100% hanya saat juara sudah terkunci; 0% saat sudah gugur secara matematis."
         ),
         color=discord.Color.gold(),
     )
