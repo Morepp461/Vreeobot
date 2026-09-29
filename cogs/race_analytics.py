@@ -479,36 +479,6 @@ class RaceAnalytics(commands.Cog):
         )
         await interaction.followup.send(embed=embed)
 
-    @group.command(name="compare-team", description="Team Comparison + Team vs Team Tracker.")
-    @app_commands.describe(team_a="Team pertama.", team_b="Team kedua.", division="Divisi team yang dianalisis.")
-    @app_commands.choices(division=[
-        app_commands.Choice(name="Semua Divisi", value="ALL"),
-        app_commands.Choice(name="Premio", value="Premio"),
-        app_commands.Choice(name="Zwei", value="Zwei"),
-    ])
-    async def compare_team(self, interaction: discord.Interaction, team_a: str, team_b: str, division: app_commands.Choice[str] | None = None):
-        await interaction.response.defer()
-        races, results = await self._load(str(interaction.guild_id))
-        _, results = filter_race_division(races, results, division.value if division else None)
-        a = find_team(results, team_a)
-        b = find_team(results, team_b)
-        if not a or not b or a.casefold() == b.casefold():
-            await interaction.followup.send("❌ Kedua team harus berbeda dan punya Race Result.", ephemeral=True)
-            return
-        sa, sb = team_stats(results, a), team_stats(results, b)
-        embed = discord.Embed(title=f"🤝 Team Comparison • {a} vs {b}", color=discord.Color.green())
-        for name, stats in ((a, sa), (b, sb)):
-            embed.add_field(
-                name=name,
-                value=(
-                    f"Wins **{stats['wins']}** • Podiums **{stats['podiums']}**\n"
-                    f"Top 5 **{stats['top5']}** • Avg Finish **{_fmt(stats['avg_finish'])}**\n"
-                    f"Best Finish **P{stats['best_finish'] or '—'}** • DNF **{stats['dnf']}**"
-                ),
-                inline=True,
-            )
-        await interaction.followup.send(embed=embed)
-
     @group.command(name="ranking", description="Driver/Team Performance Ranking berbasis data race.")
     @app_commands.describe(division="Divisi ranking yang dianalisis.")
     @app_commands.choices(division=[
