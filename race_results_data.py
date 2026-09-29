@@ -185,7 +185,7 @@ def save_race(
         rows = [[
             race_id, guild_id, round_no, circuit, result.get("pos", ""), result.get("driver_number", ""),
             result.get("driver", ""), result.get("team", ""), result.get("grid", ""), result.get("time", ""),
-            result.get("gap", ""), result.get("status", ""), "", division, str(season),
+            result.get("gap", ""), result.get("status", ""), result.get("tyres", ""), division, str(season),
         ] for result in results]
 
         data = [{
@@ -241,7 +241,7 @@ def save_race(
                 "time": str(result.get("time", "")),
                 "gap": str(result.get("gap", "")),
                 "status": str(result.get("status", "")),
-                "tyres": "",
+                "tyres": str(result.get("tyres", "")),
                 "division": division,
                 "driver_key": driver_name.casefold(),
             })
