@@ -8,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
+from race_analytics_data import get_analytics_snapshot
 from paddock_data import get_article_count_today, get_daily_article_limit
 from race_news import get_news_queue_length
 
@@ -59,7 +60,7 @@ class AdminTools(commands.Cog):
             ),
             check(
                 "Race Analytics",
-                lambda: __import__("race_analytics_data").get_analytics_snapshot(guild_id),
+                lambda: get_analytics_snapshot(guild_id),
                 lambda value: f"{len(value[0])} races • {len(value[1])} results",
             ),
             check(
