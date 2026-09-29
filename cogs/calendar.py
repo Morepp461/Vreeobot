@@ -161,6 +161,8 @@ class Calendar(commands.GroupCog, name="calendar"):
             await interaction.followup.send(f"Round {round} gak ketemu di jadwal.", ephemeral=True)
             return
         _CALENDAR_CACHE.pop(guild_id, None)
+        from race_news import publish_schedule_news
+        await publish_schedule_news(self.bot, guild_id)
         await interaction.followup.send(f"Round {round} di-update jadi **{circuit}** ✅", ephemeral=True)
 
     @app_commands.command(name="add", description="KHUSUS ADMIN. Tambah 1 round baru tanpa nimpa yang lain")
@@ -204,6 +206,8 @@ class Calendar(commands.GroupCog, name="calendar"):
                 ephemeral=True,
             )
             return
+        from race_news import publish_schedule_news
+        await publish_schedule_news(self.bot, guild_id)
         await interaction.followup.send(f"Round {round} dihapus dari jadwal ✅", ephemeral=True)
 
 
