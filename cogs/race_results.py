@@ -9,7 +9,7 @@ from discord.ext import commands
 
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
-from race_sessions_data import delete_session, find_session_by_hash, save_session
+from race_sessions_data import delete_session, find_session_by_hash, find_session_by_event, get_session_results, save_session
 from race_news import publish_race_news, publish_session_news, delete_race_news, delete_session_news, retract_race_news
 from race_results_parser import ParsedRace, _canonicalize, _normalize_gap, _normalize_time
 
@@ -137,8 +137,12 @@ def _strict_import_validation(view: "RaceImportView") -> list[str]:
             errors.append(f"{driver}: team belum diisi.")
         if not re.fullmatch(r"\\d+", number):
             errors.append(f"{driver}: Driver Number harus angka.")
-        if not re.fullmatch(r"\\d+", grid):
-            errors.append(f"{driver}: grid harus angka.")
+        if view.session_type == "QUALIFICATION":
+            if not re.fullmatch(r"\\d+", grid):
+                errors.append(f"{driver}: grid harus angka.")
+        elif view.session_type == "RACE":
+            if grid and not re.fullmatch(r"\\d+", grid):
+                errors.append(f"{driver}: grid hasil Qualification tidak valid.")
         if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
             errors.append(f"{driver}: status tidak valid ({status}).")
 
@@ -320,14 +324,48 @@ class EditRaceDataModal(discord.ui.Modal, title="Edit Race Data"):
             return
 
         if field in {"fastest_lap_time", "pole_time", "time"}:
-            normalized_time = _normalize_time(raw_value)
-            if not normalized_time:
-                await interaction.response.send_message(
-                    "❌ Format waktu tidak valid. Contoh: `1:35.825` atau `1:35:825`.",
-                    ephemeral=True,
-                )
-                return
-            raw_value = normalized_time
+            if field == "time":
+                row_text_for_time = str(self.row_number.value).strip()
+                try:
+                    row_index_for_time = int(row_text_for_time) - 1
+                except ValueError:
+                    row_index_for_time = -1
+                current_status = ""
+                if 0 <= row_index_for_time < len(self.import_view.parsed.results):
+                    current_status = str(
+                        self.import_view.parsed.results[row_index_for_time].get("status", "")
+                    ).strip().upper()
+                if current_status in {"DNF", "DNS", "DSQ"}:
+                    normalized_laps = _normalize_gap(raw_value)
+                    if normalized_laps and "Laps" in normalized_laps:
+                        raw_value = normalized_laps
+                    else:
+                        normalized_time = _normalize_time(raw_value)
+                        if not normalized_time:
+                            await interaction.response.send_message(
+                                "❌ Untuk DNF/DNS/DSQ, Time boleh `+14 Laps` atau waktu valid.",
+                                ephemeral=True,
+                            )
+                            return
+                        raw_value = normalized_time
+                else:
+                    normalized_time = _normalize_time(raw_value)
+                    if not normalized_time:
+                        await interaction.response.send_message(
+                            "❌ Format waktu tidak valid. Contoh: `1:35.825` atau `1:35:825`.",
+                            ephemeral=True,
+                        )
+                        return
+                    raw_value = normalized_time
+            else:
+                normalized_time = _normalize_time(raw_value)
+                if not normalized_time:
+                    await interaction.response.send_message(
+                        "❌ Format waktu tidak valid. Contoh: `1:35.825` atau `1:35:825`.",
+                        ephemeral=True,
+                    )
+                    return
+                raw_value = normalized_time
 
         if field in {"driver", "fastest_lap_driver", "pole_driver", "driver_of_the_day"}:
             canonical = _canonicalize(raw_value, self.import_view.known_drivers, threshold=0.94)
@@ -585,6 +623,48 @@ class RaceImportView(discord.ui.View):
                 invalid.append(f"Baris {index}: **{canonical}** duplikat dengan baris {seen[key]}.")
             else:
                 seen[key] = index
+
+        if self.session_type == "RACE":
+            try:
+                qualification = await asyncio.to_thread(
+                    find_session_by_event,
+                    self.guild_id,
+                    int(float(sheets.get_development_config().get("season", 1))),
+                    self.round_no,
+                    "QUALIFICATION",
+                    self.division,
+                )
+                if not qualification:
+                    invalid.append(
+                        f"Qualification Round {self.round_no} {self.division} belum tersimpan; "
+                        "Race tidak bisa mengambil Grid otomatis."
+                    )
+                else:
+                    qualification_results = await asyncio.to_thread(
+                        get_session_results, qualification["session_id"]
+                    )
+                    grid_by_driver = {
+                        str(row.get("driver", "")).strip().casefold(): str(row.get("grid", "")).strip()
+                        for row in qualification_results
+                        if str(row.get("driver", "")).strip()
+                    }
+                    missing_grid = []
+                    for row in self.parsed.results:
+                        driver_key = str(row.get("driver", "")).strip().casefold()
+                        inherited_grid = grid_by_driver.get(driver_key, "")
+                        if not inherited_grid:
+                            missing_grid.append(str(row.get("driver", "")).strip() or "Unknown")
+                        else:
+                            row["grid"] = inherited_grid
+                    if missing_grid:
+                        invalid.append(
+                            "Grid Qualification tidak ditemukan untuk: "
+                            + ", ".join(missing_grid[:8]) + "."
+                        )
+            except Exception as exc:
+                invalid.append(
+                    f"Gagal mengambil Grid dari Qualification: {type(exc).__name__}: {exc}"
+                )
 
         invalid.extend(_strict_import_validation(self))
         if invalid:
