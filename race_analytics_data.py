@@ -79,12 +79,32 @@ def get_analytics_snapshot(guild_id: str, season: int | str | None = None) -> tu
     return list(races), list(results)
 
 
+def _race_order_key(race: dict[str, Any]) -> tuple[int, str, int, str]:
+    """Order race history chronologically by the actual import timestamp.
+
+    Round alone is not unique because Premio and Zwei share the same round.
+    The timestamp is therefore the authoritative tie-breaker for cross-division
+    history while round remains a stable fallback for legacy rows without it.
+    """
+    imported = str(race.get("imported_at", "") or "").strip()
+    if imported:
+        try:
+            from datetime import datetime
+            normalized = imported.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(normalized)
+            return (0, dt.isoformat(), _int(race.get("round")) or 9999, str(race.get("race_id", "")))
+        except (TypeError, ValueError):
+            pass
+    round_no = _int(race.get("round"))
+    return (1, "", round_no if round_no is not None else 9999, str(race.get("race_id", "")))
+
+
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
     if sheets.supabase_read_enabled():
         gid = quote(str(guild_id), safe="")
         rows_sb = sheets.supabase_select(
             "races",
-            f"?guild_id=eq.{gid}&select=race_id,guild_id,round,circuit,fastest_lap_driver_id,fastest_lap_time,pole_driver_id,pole_time,driver_of_the_day_id,source_filename,import_hash,imported_at,division,season_id&order=round.asc"
+            f"?guild_id=eq.{gid}&select=race_id,guild_id,round,circuit,fastest_lap_driver_id,fastest_lap_time,pole_driver_id,pole_time,driver_of_the_day_id,source_filename,import_hash,imported_at,division,season_id&order=imported_at.asc"
         )
         if isinstance(rows_sb, list):
             drivers = sheets.supabase_select("drivers", "?select=id,current_name,driver_key")
@@ -109,6 +129,7 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
                     "imported_at": row.get("imported_at", ""), "division": row.get("division", ""),
                     "season": season_names.get(str(row.get("season_id")), ""),
                 })
+            rows.sort(key=lambda r: _race_order_key(r))
             return rows
 
     ws = _sheet("RaceMeta", RACE_META_HEADER)
@@ -124,7 +145,7 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
             "import_hash": row[10] if len(row) > 10 else "", "imported_at": row[11] if len(row) > 11 else "",
             "division": row[12] if len(row) > 12 else "", "season": row[13] if len(row) > 13 else "",
         })
-    rows.sort(key=lambda r: (_int(r["round"]) if _int(r["round"]) is not None else 9999, str(r["round"])))
+    rows.sort(key=lambda r: _race_order_key(r))
     return rows
 
 
