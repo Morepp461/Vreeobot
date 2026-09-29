@@ -53,7 +53,9 @@ def _field_lines(items: list[str], empty: str = "—") -> str:
 class RaceAnalytics(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self._analytics_slot = asyncio.Semaphore(1)
+        # Coalesce concurrent analytics reads for the same guild instead of
+        # serializing identical Sheets reads one after another.
+        self._analytics_tasks: dict[str, asyncio.Task] = {}
 
     group = app_commands.Group(
         name="race-analytics",
@@ -61,23 +63,23 @@ class RaceAnalytics(commands.Cog):
     )
 
     async def _load(self, guild_id: str):
-        await self._analytics_slot.acquire()
-        task = asyncio.create_task(asyncio.to_thread(get_analytics_snapshot, guild_id))
+        key = str(guild_id)
+        task = self._analytics_tasks.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(asyncio.to_thread(get_analytics_snapshot, key))
+            self._analytics_tasks[key] = task
+
         try:
             return await asyncio.wait_for(asyncio.shield(task), timeout=20.0)
         except asyncio.TimeoutError as exc:
-            task.add_done_callback(lambda _: self._analytics_slot.release())
+            # Do not cancel the shared read. It may finish and populate the
+            # snapshot cache for the next command.
             raise RuntimeError(
                 "Race Analytics terlalu lama membaca Race Result. Proses Sheets yang sedang berjalan dibiarkan selesai agar request berikutnya tidak menumpuk."
             ) from exc
-        except asyncio.CancelledError:
-            task.add_done_callback(lambda _: self._analytics_slot.release())
-            raise
-        except Exception:
-            self._analytics_slot.release()
-            raise
-        else:
-            self._analytics_slot.release()
+        finally:
+            if task.done() and self._analytics_tasks.get(key) is task:
+                self._analytics_tasks.pop(key, None)
 
     async def cog_app_command_error(
         self,
@@ -759,7 +761,14 @@ class RaceAnalytics(commands.Cog):
         if not results:
             await interaction.followup.send("Belum ada Race Result.", ephemeral=True)
             return
-        season = await asyncio.to_thread(lambda: sheets.get_development_config().get("season", 1))
+        season = next(
+            (
+                int(str(r.get("season")).strip())
+                for r in races
+                if str(r.get("season", "")).strip().isdigit()
+            ),
+            1,
+        )
         try:
             standings = await asyncio.wait_for(
                 asyncio.to_thread(championship_standings, results, races, season),
