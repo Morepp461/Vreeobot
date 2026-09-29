@@ -141,6 +141,37 @@ class Market(commands.GroupCog, name="market"):
             embed.add_field(name=label, value=desc or "—", inline=False)
         await interaction.followup.send(embed=embed)
 
+    @app_commands.command(name="resync-race-scores", description="Hitung ulang Performance dan Achievement dari data race yang tersimpan.")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def resync_race_scores(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            from race_analytics_data import get_analytics_snapshot, market_value_scores
+
+            def sync():
+                races, results = get_analytics_snapshot(str(interaction.guild_id))
+                season = sheets.get_development_config().get("season", 1)
+                performance, achievement = market_value_scores(results, races, season)
+                sheets.sync_market_race_scores(performance, achievement)
+                return len(performance), len(achievement)
+
+            performance_count, achievement_count = await asyncio.wait_for(
+                asyncio.to_thread(sync),
+                timeout=30.0,
+            )
+        except Exception as exc:
+            await interaction.followup.send(
+                f"Resync Market gagal: `{exc}`",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.followup.send(
+            f"Market Performance/Achievement berhasil di-resync. "
+            f"Performance: **{performance_count}** driver • "
+            f"Achievement: **{achievement_count}** driver.",
+            ephemeral=True,
+        )
     @app_commands.command(name="overview", description="Ringkasan statistik Market Value semua member")
     async def overview(self, interaction: discord.Interaction):
         await interaction.response.defer(thinking=True)
