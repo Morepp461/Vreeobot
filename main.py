@@ -38,6 +38,7 @@ INITIAL_EXTENSIONS = [
     "cogs.championship_chance",
     "cogs.notifications",
     "cogs.community",
+    "cogs.automod",
 ]
 
 
