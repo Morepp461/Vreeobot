@@ -52,6 +52,11 @@ class AutoModGroup(commands.GroupCog, name="automod"):
 
     @staticmethod
     def excluded(message: discord.Message, rule: dict) -> bool:
+        if message.author.guild_permissions.administrator or message.author.guild_permissions.manage_guild:
+            return True
+        scoped = {str(x) for x in rule.get("channel_ids", [])}
+        if scoped and str(message.channel.id) not in scoped:
+            return True
         if str(message.channel.id) in {str(x) for x in rule.get("channel_exemptions", [])}:
             return True
         role_ids = {str(r.id) for r in message.author.roles}
@@ -124,6 +129,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         pattern: str,
         action: str = "delete",
         duration_seconds: int = 600,
+        channel: discord.TextChannel | None = None,
     ):
         trigger, action, name, pattern = trigger.casefold().strip(), action.casefold().strip(), name.strip(), pattern.strip()
         if not name or len(name) > 80 or trigger not in TRIGGERS or action not in ACTIONS or len(pattern) > 500:
@@ -141,7 +147,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         row = {
             "guild_id": gid(interaction), "name": name, "enabled": True,
             "trigger_type": trigger, "pattern": pattern, "action": action,
-            "duration_seconds": duration_seconds, "channel_ids": [],
+            "duration_seconds": duration_seconds, "channel_ids": [str(channel.id)] if channel else [],
             "role_exemptions": [], "channel_exemptions": [],
             "created_by": str(interaction.user.id), "updated_by": str(interaction.user.id),
         }
