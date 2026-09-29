@@ -614,11 +614,38 @@ async def publish_session_news(
         print(f"Immediate session news error: {exc}")
         published = 0
     queued_stories = stories[1:] if published else stories
+    # Guarantee one secondary angle gets a real delivery immediately. The
+    # remaining angles still use the paced queue so Paddock is not spammy.
+    secondary_published = 0
+    if published and queued_stories:
+        priority = next(
+            (
+                item for item in queued_stories
+                if item[0].startswith(("record_", "achievement_", "rivalry"))
+                or item[0] in {
+                    "record_cabinet",
+                    "championship_swing",
+                    "closest_championship_battle",
+                    "market_value_milestone",
+                }
+            ),
+            queued_stories[0],
+        )
+        try:
+            secondary_published = 1 if await _publish_immediate_story(
+                bot, guild_id, session_id, priority[0], priority[1],
+                enforce_daily_limit=True,
+            ) else 0
+        except Exception as exc:
+            print(f"Immediate secondary session news error: {exc}")
+        if secondary_published:
+            queued_stories = [item for item in queued_stories if item != priority]
+
     added = await asyncio.to_thread(_queue_news, guild_id, session_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
     skipped = max(0, len(queued_stories) - added)
-    return {"published": published, "queued": added, "skipped": skipped}
+    return {"published": published + secondary_published, "queued": added, "skipped": skipped}
 
 
 def _article(headline: str, lead: str, body: list[str], facts: list[str], category: str) -> dict:
@@ -1214,8 +1241,35 @@ async def publish_race_news(
         print(f"Immediate race news error: {exc}")
         published = 0
     queued_stories = stories[1:] if published else stories
+    # Guarantee one secondary angle gets a real delivery immediately. Prefer
+    # record/rivalry/achievement/championship events when the race produced one.
+    secondary_published = 0
+    if published and queued_stories:
+        priority = next(
+            (
+                item for item in queued_stories
+                if item[0].startswith(("record_", "achievement_", "rivalry"))
+                or item[0] in {
+                    "record_cabinet",
+                    "championship_swing",
+                    "closest_championship_battle",
+                    "market_value_milestone",
+                }
+            ),
+            queued_stories[0],
+        )
+        try:
+            secondary_published = 1 if await _publish_immediate_story(
+                bot, guild_id, race_id, priority[0], priority[1],
+                enforce_daily_limit=True,
+            ) else 0
+        except Exception as exc:
+            print(f"Immediate secondary race news error: {exc}")
+        if secondary_published:
+            queued_stories = [item for item in queued_stories if item != priority]
+
     added = await asyncio.to_thread(_queue_news, guild_id, race_id, queued_stories)
     if added:
         _start_news_worker(bot, guild_id)
     skipped = max(0, len(queued_stories) - added)
-    return {"published": published, "queued": added, "skipped": max(0, len(queued_stories) - added)}
+    return {"published": published + secondary_published, "queued": added, "skipped": skipped}
