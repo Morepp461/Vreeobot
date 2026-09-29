@@ -456,64 +456,76 @@ def _last_published_at(guild_id: str) -> datetime | None:
 
 
 async def _news_worker(bot, guild_id: str):
+    """Drain the durable Google Sheets queue without dying on transient errors."""
     try:
         while True:
-            queue = await asyncio.to_thread(_queued_items, guild_id)
-            if not queue:
-                return
+            try:
+                queue = await asyncio.to_thread(_queued_items, guild_id)
+                if not queue:
+                    return
 
-            current_count = await asyncio.to_thread(get_article_count_today, guild_id)
-            daily_limit = await asyncio.to_thread(get_daily_article_limit)
-            if current_count >= daily_limit:
-                await asyncio.sleep(60)
-                continue
-
-            last = await asyncio.to_thread(_last_published_at, guild_id)
-            if last is not None:
-                import sheets
-                planned_total = current_count + len(queue)
-                cooldown = _news_cooldown_minutes(planned_total)
-                elapsed = (datetime.now(sheets.WIB) - last).total_seconds()
-                remaining = cooldown * 60 - elapsed
-                if remaining > 0:
-                    await asyncio.sleep(min(remaining, 300))
+                current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+                daily_limit = await asyncio.to_thread(get_daily_article_limit)
+                if current_count >= daily_limit:
+                    await asyncio.sleep(60)
                     continue
 
-            source_id, story_type, article, row_index = queue[0]
-            if await asyncio.to_thread(_published, guild_id, source_id, story_type):
-                await asyncio.to_thread(_remove_queued_row, row_index)
-                continue
+                last = await asyncio.to_thread(_last_published_at, guild_id)
+                if last is not None:
+                    import sheets
+                    planned_total = current_count + len(queue)
+                    cooldown = _news_cooldown_minutes(planned_total)
+                    elapsed = (datetime.now(sheets.WIB) - last).total_seconds()
+                    remaining = cooldown * 60 - elapsed
+                    if remaining > 0:
+                        await asyncio.sleep(min(remaining, 300))
+                        continue
 
-            cfg = await asyncio.to_thread(get_paddock_config, guild_id)
-            outputs = [item["channel_id"] for item in cfg["output_channels"]]
-            if not outputs:
-                return
-
-            embed = _embed(article)
-            deliveries = []
-            for channel_id in outputs:
-                channel = await _resolve_output_channel(bot, channel_id)
-                if channel is None:
+                source_id, story_type, article, row_index = queue[0]
+                if await asyncio.to_thread(_published, guild_id, source_id, story_type):
+                    await asyncio.to_thread(_remove_queued_row, row_index)
                     continue
-                try:
-                    message = await channel.send(
-                        embed=embed,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-                    deliveries.append((channel_id, message.id))
-                except (discord.Forbidden, discord.HTTPException) as exc:
-                    print(f"News output error in channel {channel_id}: {exc}")
 
-            if deliveries:
-                await asyncio.to_thread(_mark, guild_id, source_id, story_type, deliveries)
-                await asyncio.to_thread(_remove_queued_row, row_index)
-            else:
+                cfg = await asyncio.to_thread(get_paddock_config, guild_id)
+                outputs = [item["channel_id"] for item in cfg["output_channels"]]
+                if not outputs:
+                    return
+
+                embed = _embed(article)
+                deliveries = []
+                for channel_id in outputs:
+                    channel = await _resolve_output_channel(bot, channel_id)
+                    if channel is None:
+                        continue
+                    try:
+                        message = await channel.send(
+                            embed=embed,
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                        deliveries.append((channel_id, message.id))
+                    except (discord.Forbidden, discord.HTTPException) as exc:
+                        print(f"News output error in channel {channel_id}: {exc}")
+
+                if deliveries:
+                    await asyncio.to_thread(_mark, guild_id, source_id, story_type, deliveries)
+                    await asyncio.to_thread(_remove_queued_row, row_index)
+                else:
+                    await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # A transient Sheets/Supabase/Discord failure must not kill
+                # the worker permanently. The next iteration retries the
+                # same queued story instead of abandoning the queue.
+                print(
+                    f"News worker iteration error for guild {guild_id} "
+                    f"(queue retained): {type(exc).__name__}: {exc}"
+                )
                 await asyncio.sleep(60)
     except asyncio.CancelledError:
         raise
     finally:
         _NEWS_WORKERS.pop(guild_id, None)
-
 
 def get_news_queue_length(guild_id: str) -> int:
     return len(_queued_items(guild_id))
@@ -1138,7 +1150,16 @@ def build_race_news(guild_id, race_id):
                 "ACHIEVEMENT",
             )))
 
-    names = [row["driver"] for row in rows if row.get("driver")]
+    # Rivalries are season-wide. A driver does not need to appear in the
+    # current race to remain part of an established H2H story.
+    names = sorted(
+        {
+            str(row.get("driver", "")).strip()
+            for row in results
+            if str(row.get("driver", "")).strip()
+        },
+        key=str.casefold,
+    )
     best = None
     for first, second in combinations(names, 2):
         h2h = head_to_head(results, first, second)
