@@ -58,11 +58,14 @@ def _published(guild_id, race_id, story_type):
             f"?guild_id=eq.{quote(str(guild_id), safe='')}"
             f"&race_id=eq.{urllib.parse.quote(str(race_id), safe='')}"
             f"&story_type=eq.{urllib.parse.quote(str(story_type), safe='')}"
-            "&select=id&limit=1"
+            "&select=id,message_ids,channel_ids&limit=20"
         )
         sb = sheets.supabase_select("race_news_logs", query)
         if isinstance(sb, list):
-            return bool(sb)
+            return any(
+                bool(row.get("message_ids")) and bool(row.get("channel_ids"))
+                for row in sb
+            )
 
     return any(
         len(row) >= 3 and row[0] == guild_id and row[1] == race_id and row[2] == story_type
@@ -174,56 +177,101 @@ def _gap_seconds(value: str) -> float | None:
 
 
 def _session_article(session, rows):
+    """Build a data-driven session report with multiple narrative branches."""
     session_type = str(session.get("session_type", "")).upper()
     label = "Qualifying" if session_type == "QUALIFICATION" else "Sprint"
-    winner = next((row for row in rows if str(row.get("pos")) == "1"), None)
-    second = next((row for row in rows if str(row.get("pos")) == "2"), None)
-    third = next((row for row in rows if str(row.get("pos")) == "3"), None)
-    winner_name = winner.get("driver", "—") if winner else "—"
-    podium = [x.get("driver", "—") for x in (winner, second, third) if x]
-    division = session.get("division") or "—"
+    winner = next((row for row in rows if _int(row.get("pos")) == 1), None)
+    second = next((row for row in rows if _int(row.get("pos")) == 2), None)
+    third = next((row for row in rows if _int(row.get("pos")) == 3), None)
+    winner_name = str(winner.get("driver", "—") if winner else "—").strip()
+    podium_rows = [x for x in (winner, second, third) if x]
+    podium = [str(x.get("driver", "—")).strip() for x in podium_rows]
+    division = str(session.get("division") or "—").strip()
     round_no = session.get("round", "?")
-    circuit = session.get("circuit") or "Race Weekend"
+    circuit = str(session.get("circuit") or "Race Weekend").strip()
 
     if label == "Qualifying":
+        pole_time = str(winner.get("time", "—") if winner else "—").strip()
         gap = _gap_seconds(second.get("gap", "")) if second else None
-        if gap is not None:
-            headline = f"{winner_name} Meraih Pole — Selisih {gap:.3f} Detik"
-            lead = f"{winner_name} mengunci P1 di {circuit}; P2 tertinggal {gap:.3f} detik pada Qualifying R{round_no}."
+        pole_team = str(winner.get("team", "")).strip() if winner else ""
+        second_team = str(second.get("team", "")).strip() if second else ""
+        same_team_top2 = bool(pole_team and second_team and pole_team.casefold() == second_team.casefold())
+
+        if same_team_top2:
+            headline = f"{pole_team} Amankan Baris Terdepan di {circuit}"
+            lead = f"{winner_name} mengambil pole untuk {pole_team}, sementara {second.get('driver', '—')} mengunci P2. Dua posisi teratas Qualifying R{round_no} datang dari tim yang sama."
+        elif gap is not None and gap <= 0.150:
+            headline = f"{winner_name} Rebut Pole dengan Margin Tipis di {circuit}"
+            lead = f"Pole Qualifying R{round_no} ditentukan hanya oleh {gap:.3f} detik: {winner_name} berada di depan {second.get('driver', '—')}."
+        elif gap is not None and gap >= 1.000:
+            headline = f"{winner_name} Buka Jarak Besar di Qualifying {circuit}"
+            lead = f"{winner_name} memimpin Qualifying R{round_no} dengan jarak {gap:.3f} detik dari P2, {second.get('driver', '—')}."
+        elif gap is not None:
+            headline = f"{winner_name} Kuasai Pole di {circuit}"
+            lead = f"{winner_name} menutup Qualifying R{round_no} sebagai P1 dengan keunggulan {gap:.3f} detik atas {second.get('driver', '—')}."
         else:
-            headline = f"{winner_name} Kunci Pole di {circuit}"
-            lead = f"{winner_name} memimpin hasil Qualifying R{round_no} di {circuit}."
+            headline = f"{winner_name} Pegang Pole di {circuit}"
+            lead = f"{winner_name} memimpin hasil Qualifying R{round_no}; pole time tercatat {pole_time}."
+
         body = [
-            f"P1 **{winner_name}**, disusul {second.get('driver', '—') if second else '—'} dan {third.get('driver', '—') if third else '—'}.",
-            f"Pole time: **{winner.get('time', '—') if winner else '—'}**.",
-            "Pole ini menjadi basis bonus 2 poin Championship sesuai aturan scoring.",
+            f"Urutan teratas: **P1 {winner_name} • P2 {second.get('driver', '—') if second else '—'} • P3 {third.get('driver', '—') if third else '—'}**.",
+            f"Pole time: **{pole_time}**.",
         ]
+        if gap is not None:
+            body.append(f"Jarak P1–P2: **{gap:.3f} detik**.")
+        if same_team_top2:
+            body.append(f"Baris depan dikuasai **{pole_team}**.")
+        body.append("Pole menjadi basis bonus 2 poin Championship sesuai aturan scoring.")
         facts = [
             f"Pole: {winner_name}",
-            f"Pole time: {winner.get('time', '—') if winner else '—'}",
+            f"Pole time: {pole_time}",
             f"P2: {second.get('driver', '—') if second else '—'}",
             f"Gap P1-P2: {second.get('gap', '—') if second else '—'}",
             f"Divisi: {division}",
         ]
     else:
         grid = _int(winner.get("grid")) if winner else None
-        finish = _int(winner.get("pos")) if winner else None
-        gain = grid - finish if grid is not None and finish is not None else 0
-        fastest = session.get("fastest_lap_driver") or "—"
-        if gain >= 3:
-            headline = f"{winner_name} Membalikkan Keadaan: +{gain} Posisi di Sprint"
-            lead = f"{winner_name} menang di Sprint R{round_no} setelah start dari grid P{grid} dan finis P1."
-        elif winner_name and winner_name == fastest:
-            headline = f"{winner_name} Lengkap: Menang dan Fastest Lap"
-            lead = f"{winner_name} memimpin Sprint R{round_no} sekaligus tercatat sebagai pemilik fastest lap."
+        fastest = str(session.get("fastest_lap_driver") or "—").strip()
+        fastest_time = str(session.get("fastest_lap_time") or "").strip()
+        close = _gap_seconds(second.get("gap", "")) if second else None
+        dnf_count = sum(1 for row in rows if str(row.get("status", "")).strip().upper() in {"DNF", "DSQ", "DNS", "DQ", "DISQUALIFIED"})
+        podium_team_counts = {}
+        for row in podium_rows:
+            team = str(row.get("team", "")).strip()
+            if team:
+                podium_team_counts[team] = podium_team_counts.get(team, 0) + 1
+        double_podium_team = next((team for team, count in podium_team_counts.items() if count >= 2), None)
+        gain = grid - 1 if grid is not None else None
+
+        if gain is not None and gain >= 5:
+            headline = f"{winner_name} Naik {gain} Posisi untuk Menang di Sprint"
+            lead = f"{winner_name} mengubah start P{grid} menjadi kemenangan pada Sprint R{round_no} di {circuit}. Pergerakan bersihnya mencapai +{gain} posisi."
+        elif close is not None and close <= 0.500:
+            headline = f"{winner_name} Menang dalam Sprint yang Diputus Tipis"
+            lead = f"{winner_name} finis P1 di {circuit}; P2 hanya berjarak {close:.3f} detik pada Sprint R{round_no}."
+        elif fastest.casefold() == winner_name.casefold() and fastest != "—":
+            headline = f"{winner_name} Sapu Kemenangan dan Fastest Lap"
+            lead = f"{winner_name} tidak hanya memimpin Sprint R{round_no}, tetapi juga tercatat sebagai pemegang fastest lap."
+        elif double_podium_team:
+            headline = f"{winner_name} Menang saat {double_podium_team} Amankan Double Podium"
+            lead = f"{winner_name} memimpin Sprint R{round_no}, sementara {double_podium_team} menempatkan dua driver di tiga besar."
+        elif dnf_count >= 2:
+            headline = f"{winner_name} Menang dalam Sprint dengan {dnf_count} Hasil Non-Finis"
+            lead = f"{winner_name} mengambil P1 di {circuit} dalam Sprint R{round_no}; ledger mencatat {dnf_count} hasil berstatus non-finis."
         else:
-            headline = f"{winner_name} Menang di Sprint {circuit}"
-            lead = f"{winner_name} memimpin Sprint R{round_no} di {circuit}, dengan {len(rows)} hasil masuk ledger."
-        body = [
-            f"Podium Sprint: **P1 {winner_name} • P2 {second.get('driver', '—') if second else '—'} • P3 {third.get('driver', '—') if third else '—'}**.",
-            f"Start P{grid if grid is not None else '—'} → finish P1 untuk {winner_name}.",
-            f"Fastest lap: **{fastest}**" + (f" ({session.get('fastest_lap_time')})." if session.get("fastest_lap_time") else "."),
-        ]
+            headline = f"{winner_name} Ambil P1 di Sprint {circuit}"
+            lead = f"{winner_name} memimpin Sprint R{round_no} di {circuit}, diikuti {second.get('driver', '—') if second else '—'} dan {third.get('driver', '—') if third else '—'}."
+
+        body = [f"Podium Sprint: **P1 {winner_name} • P2 {second.get('driver', '—') if second else '—'} • P3 {third.get('driver', '—') if third else '—'}**."]
+        if grid is not None:
+            body.append(f"Start pemenang: **P{grid} → P1**.")
+        if close is not None:
+            body.append(f"Gap P1–P2: **{close:.3f} detik**.")
+        body.append(f"Fastest lap: **{fastest}**" + (f" ({fastest_time})." if fastest_time else "."))
+        if double_podium_team:
+            body.append(f"Double podium: **{double_podium_team}**.")
+        if dnf_count:
+            body.append(f"Non-finish/DSQ/DNS tercatat: **{dnf_count}**.")
         facts = [
             f"Pemenang: {winner_name}",
             f"Grid → Finish: P{grid if grid is not None else '—'} → P1",
@@ -269,11 +317,54 @@ def build_session_news(guild_id, session_id):
     if not session:
         return []
     rows = _session_rows(session_id)
+    if not rows:
+        return []
+
     stories = [("session_result", _session_article(session, rows))]
-    highlight = _session_highlight(session, rows)
-    if highlight:
-        stories.append(("session_highlight", highlight))
+    session_type = str(session.get("session_type", "")).upper()
+
+    if session_type == "QUALIFICATION":
+        second = next((row for row in rows if _int(row.get("pos")) == 2), None)
+        third = next((row for row in rows if _int(row.get("pos")) == 3), None)
+        if second and third:
+            gap23 = _gap_seconds(third.get("gap", ""))
+            if gap23 is not None and gap23 <= 0.500:
+                stories.append(("qualifying_battle", _article(
+                    f"Pertarungan P2–P3 Cuma {gap23:.3f} Detik",
+                    f"{second.get('driver', '—')} bertahan di P2, hanya {gap23:.3f} detik di depan {third.get('driver', '—')}.",
+                    [f"P2: **{second.get('driver', '—')}**.", f"P3: **{third.get('driver', '—')}**.", f"Gap: **{gap23:.3f} detik**."],
+                    [f"P2: {second.get('driver', '—')}", f"P3: {third.get('driver', '—')}", f"Gap: {gap23:.3f}s"],
+                    "QUALIFYING BATTLE",
+                )))
+    elif session_type == "SPRINT":
+        highlight = _session_highlight(session, rows)
+        if highlight:
+            stories.append(("session_highlight", highlight))
+        else:
+            second = next((row for row in rows if _int(row.get("pos")) == 2), None)
+            if second:
+                gap = _gap_seconds(second.get("gap", ""))
+                if gap is not None and gap <= 1.000:
+                    winner = next((row for row in rows if _int(row.get("pos")) == 1), None)
+                    stories.append(("sprint_close_finish", _article(
+                        f"{winner.get('driver', '—') if winner else 'P1'} Menang dengan Margin {gap:.3f} Detik",
+                        f"Selisih antara P1 dan P2 pada Sprint R{session.get('round', '?')} hanya {gap:.3f} detik.",
+                        [f"P1: **{winner.get('driver', '—') if winner else '—'}**.", f"P2: **{second.get('driver', '—')}**.", f"Margin: **{gap:.3f} detik**."],
+                        [f"Gap P1-P2: {gap:.3f}s"],
+                        "SPRINT CLOSE FINISH",
+                    )))
     return stories
+
+
+async def _resolve_output_channel(bot, channel_id):
+    channel = bot.get_channel(int(channel_id))
+    if channel is not None:
+        return channel
+    try:
+        return await bot.fetch_channel(int(channel_id))
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException, ValueError) as exc:
+        print(f"News output channel fetch error for {channel_id}: {exc}")
+        return None
 
 
 NEWS_QUEUE_SHEET = "RaceNewsQueue"
@@ -401,7 +492,7 @@ async def _news_worker(bot, guild_id: str):
             embed = _embed(article)
             deliveries = []
             for channel_id in outputs:
-                channel = bot.get_channel(int(channel_id))
+                channel = await _resolve_output_channel(bot, channel_id)
                 if channel is None:
                     continue
                 try:
@@ -460,7 +551,7 @@ async def _publish_immediate_story(bot, guild_id, source_id, story_type, article
     embed = _embed(article)
     deliveries = []
     for channel_id in outputs:
-        channel = bot.get_channel(int(channel_id))
+        channel = await _resolve_output_channel(bot, channel_id)
         if channel is None:
             continue
         try:
