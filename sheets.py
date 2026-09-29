@@ -212,41 +212,16 @@ def _invalidate_market_cache() -> None:
 
 
 def _market_records() -> list[list]:
-    """Read Market Value via the public Google Sheets visualization endpoint.
-
-    The service-account Drive/Sheets API can list the workbook but currently
-    returns 404 when resolving its file ID. The workbook is intentionally
-    link-accessible, so use the published visualization read path as a
-    read-only fallback for Market commands.
-    """
+    """Read Market Value through the authenticated spreadsheet client."""
     global _MARKET_RECORD_CACHE
     now = time.monotonic()
     if _MARKET_RECORD_CACHE and now - _MARKET_RECORD_CACHE[0] < _MARKET_RECORD_TTL:
         return _MARKET_RECORD_CACHE[1]
 
-    file_id = str(MARKET_SPREADSHEET_ID or "").strip()
-    sheet_name = urllib.parse.quote(str(MARKET_SHEET_NAME or "Market Value"), safe="")
-    url = (
-        f"https://docs.google.com/spreadsheets/d/{file_id}/gviz/tq"
-        f"?tqx=out:csv&sheet={sheet_name}"
-    )
-    try:
-        with urlopen(Request(url, headers={"User-Agent": "VreeoBot/1.0"}), timeout=15) as resp:
-            raw = resp.read().decode("utf-8-sig")
-        import csv
-        records = list(csv.reader(raw.splitlines()))
-        if not records:
-            raise RuntimeError("Market Value Sheet returned empty data")
-        _MARKET_RECORD_CACHE = (now, records)
-        return records
-    except Exception as exc:
-        # Preserve the normal authenticated path as a fallback if Google changes
-        # the public visualization behavior.
-        print(f"[MarketDiag] gviz Market read failed: {type(exc).__name__}: {exc}", flush=True)
-        ws = get_market_sheet()
-        records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-        _MARKET_RECORD_CACHE = (now, records)
-        return records
+    ws = get_market_sheet()
+    records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+    _MARKET_RECORD_CACHE = (now, records)
+    return records
 
 def _cache_get(key: str):
     item = _READ_CACHE.get(key)
