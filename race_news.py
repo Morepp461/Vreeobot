@@ -20,6 +20,7 @@ from race_analytics_data import (
     get_all_races,
     get_all_results,
     get_analytics_snapshot,
+    filter_race_division,
     head_to_head,
     rivalry_profile,
     race_record_events,
@@ -1098,6 +1099,15 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
 def build_race_news(guild_id, race_id):
     races, results = get_analytics_snapshot(guild_id)
     race = next((item for item in races if item["race_id"] == race_id), None)
+    if not race:
+        return []
+
+    # Every race-news story is scoped to the race's division. Championship,
+    # rivalry, record, achievement, and historical trend calculations must not
+    # combine Premio and Zwei into one dataset.
+    division = str(race.get("division", "")).strip().casefold()
+    races, results = filter_race_division(races, results, division)
+    race = next((item for item in races if str(item.get("race_id")) == str(race_id)), None)
     if not race:
         return []
 
