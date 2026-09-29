@@ -134,8 +134,22 @@ class AdminTools(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         season = await asyncio.to_thread(_season_number)
         try:
-            cfg = await asyncio.to_thread(set_config, str(interaction.guild_id), season, int(remaining_rounds), int(remaining_sprints), str(interaction.user.id))
-            await asyncio.to_thread(_calculate, str(interaction.guild_id), season, int(remaining_rounds), int(remaining_sprints), None)
+            await asyncio.to_thread(
+                _calculate,
+                str(interaction.guild_id),
+                season,
+                int(remaining_rounds),
+                int(remaining_sprints),
+                None,
+            )
+            cfg = await asyncio.to_thread(
+                set_config,
+                str(interaction.guild_id),
+                season,
+                int(remaining_rounds),
+                int(remaining_sprints),
+                str(interaction.user.id),
+            )
         except Exception as exc:
             await interaction.followup.send(f"Setting Championship Chance gagal divalidasi: {type(exc).__name__}: {exc}", ephemeral=True)
             return
