@@ -407,8 +407,30 @@ def get_client():
             )
         except Exception as exc:
             print(f"[MarketDiag] public export probe failed: {type(exc).__name__}: {exc}", flush=True)
-    # Compare the same runtime credential against IDs already configured for the bot.\n    # Diagnostic only; no application behavior depends on these probes.\n    for probe_name, probe_id in {\n        "TARGET_MARKET": file_id,\n        "MAIN": SPREADSHEET_ID,\n        "MEMBERS": MEMBERS_SPREADSHEET_ID,\n        "DEVELOPMENT": DEVELOPMENT_SPREADSHEET_ID,\n    }.items():\n        if not str(probe_id or "").strip() or str(probe_id).strip() == file_id:\n            continue\n        try:\n            probe = session.get(\n                f"https://www.googleapis.com/drive/v3/files/{probe_id}",\n                params={"fields": "id,name,mimeType,driveId,trashed,webViewLink,resourceKey,capabilities"},\n                timeout=15,\n            )\n            print(f"[MarketDiag] PROBE {probe_name} drive.files.get status={probe.status_code} body={probe.text[:1800]}", flush=True)\n            if probe.ok:\n                probe_sheets = session.get(\n                    f"https://sheets.googleapis.com/v4/spreadsheets/{probe_id}",\n                    params={"fields": "spreadsheetId,properties.title,sheets.properties.title"},\n                    timeout=15,\n                )\n                print(f"[MarketDiag] PROBE {probe_name} sheets.get status={probe_sheets.status_code} body={probe_sheets.text[:1800]}", flush=True)\n        except Exception as probe_exc:\n            print(f"[MarketDiag] PROBE {probe_name} failed: {type(probe_exc).__name__}: {probe_exc}", flush=True)\n    except Exception as exc:\n        print(f"[MarketDiag] API access diagnostic failed: {type(exc).__name__}: {exc}", flush=True)
-
+        # Compare the same credential against configured spreadsheets.
+        for probe_name, probe_id in {
+            "MAIN": SPREADSHEET_ID,
+            "MEMBERS": MEMBERS_SPREADSHEET_ID,
+            "DEVELOPMENT": DEVELOPMENT_SPREADSHEET_ID,
+        }.items():
+            if not str(probe_id or "").strip() or str(probe_id).strip() == file_id:
+                continue
+            try:
+                probe = session.get(
+                    f"https://www.googleapis.com/drive/v3/files/{probe_id}",
+                    params={"fields": "id,name,mimeType,driveId,trashed,webViewLink,resourceKey,capabilities"},
+                    timeout=15,
+                )
+                print(f"[MarketDiag] PROBE {probe_name} drive.files.get status={probe.status_code} body={probe.text[:1800]}", flush=True)
+                if probe.ok:
+                    probe_sheets = session.get(
+                        f"https://sheets.googleapis.com/v4/spreadsheets/{probe_id}",
+                        params={"fields": "spreadsheetId,properties.title,sheets.properties.title"},
+                        timeout=15,
+                    )
+                    print(f"[MarketDiag] PROBE {probe_name} sheets.get status={probe_sheets.status_code} body={probe_sheets.text[:1800]}", flush=True)
+            except Exception as probe_exc:
+                print(f"[MarketDiag] PROBE {probe_name} failed: {type(probe_exc).__name__}: {probe_exc}", flush=True)
     _client = gspread.authorize(creds)
     return _client
 
