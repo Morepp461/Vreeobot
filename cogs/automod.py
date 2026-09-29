@@ -192,3 +192,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         ok = await asyncio.to_thread(sheets.supabase_upsert, "automod_rules", [row], "guild_id,name")
         self.invalidate(gid(interaction))
         await interaction.response.send_message(f"Rule {name} {'diaktifkan' if enabled else 'dinonaktifkan'}." if ok else "Gagal update rule.", ephemeral=True)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AutoModGroup(bot))
