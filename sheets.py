@@ -431,6 +431,9 @@ def get_client():
                     print(f"[MarketDiag] PROBE {probe_name} sheets.get status={probe_sheets.status_code} body={probe_sheets.text[:1800]}", flush=True)
             except Exception as probe_exc:
                 print(f"[MarketDiag] PROBE {probe_name} failed: {type(probe_exc).__name__}: {probe_exc}", flush=True)
+    except Exception as exc:
+        print(f"[MarketDiag] API access diagnostic failed: {type(exc).__name__}: {exc}", flush=True)
+
     _client = gspread.authorize(creds)
     return _client
 
