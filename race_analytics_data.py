@@ -79,24 +79,19 @@ def get_analytics_snapshot(guild_id: str, season: int | str | None = None) -> tu
     return list(races), list(results)
 
 
-def _race_order_key(race: dict[str, Any]) -> tuple[int, str, int, str]:
-    """Order race history chronologically by the actual import timestamp.
-
-    Round alone is not unique because Premio and Zwei share the same round.
-    The timestamp is therefore the authoritative tie-breaker for cross-division
-    history while round remains a stable fallback for legacy rows without it.
-    """
+def _race_order_key(race: dict[str, Any]) -> tuple[int, float, int, str]:
+    """Order race history by import time, with round as a legacy fallback."""
     imported = str(race.get("imported_at", "") or "").strip()
     if imported:
         try:
             from datetime import datetime
             normalized = imported.replace("Z", "+00:00")
-            dt = datetime.fromisoformat(normalized)
-            return (0, dt.isoformat(), _int(race.get("round")) or 9999, str(race.get("race_id", "")))
-        except (TypeError, ValueError):
+            timestamp = datetime.fromisoformat(normalized).timestamp()
+            return (0, timestamp, _int(race.get("round")) or 9999, str(race.get("race_id", "")))
+        except (TypeError, ValueError, OverflowError):
             pass
     round_no = _int(race.get("round"))
-    return (1, "", round_no if round_no is not None else 9999, str(race.get("race_id", "")))
+    return (1, 0.0, round_no if round_no is not None else 9999, str(race.get("race_id", "")))
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
