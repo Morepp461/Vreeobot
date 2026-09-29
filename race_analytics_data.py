@@ -129,7 +129,7 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
 
     ws = _sheet("RaceMeta", RACE_META_HEADER)
     rows: list[dict[str, Any]] = []
-    for row in ws.get_all_values()[1:]:
+    for row in sheets.get_all_values_with_retry(ws)[1:]:
         if len(row) < 4 or str(row[1]) != str(guild_id):
             continue
         rows.append({
@@ -164,7 +164,7 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
 
     ws = _sheet("RaceResults", RACE_RESULTS_HEADER)
     rows: list[dict[str, Any]] = []
-    for row in ws.get_all_values()[1:]:
+    for row in sheets.get_all_values_with_retry(ws)[1:]:
         if len(row) < 8 or str(row[1]) != str(guild_id):
             continue
         rows.append({
