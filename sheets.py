@@ -407,6 +407,25 @@ def get_client():
             )
         except Exception as exc:
             print(f"[MarketDiag] public export probe failed: {type(exc).__name__}: {exc}", flush=True)
+        # Target-only compatibility diagnostics.
+        try:
+            v2 = session.get(
+                f"https://www.googleapis.com/drive/v2/files/{file_id}",
+                params={"alt": "json", "fields": "id,title,mimeType,resourceKey,labels,modifiedDate"},
+                timeout=15,
+            )
+            print(f"[MarketDiag] Drive v2 files.get status={v2.status_code} body={v2.text[:2500]}", flush=True)
+        except Exception as v2_exc:
+            print(f"[MarketDiag] Drive v2 probe failed: {type(v2_exc).__name__}: {v2_exc}", flush=True)
+        try:
+            perms = session.get(
+                f"https://www.googleapis.com/drive/v3/files/{file_id}/permissions",
+                params={"pageSize": 100, "supportsAllDrives": "true", "fields": "permissions(id,type,emailAddress,role,allowFileDiscovery,pendingOwner,expirationTime)"},
+                timeout=15,
+            )
+            print(f"[MarketDiag] permissions.list status={perms.status_code} body={perms.text[:4000]}", flush=True)
+        except Exception as perm_exc:
+            print(f"[MarketDiag] permissions.list probe failed: {type(perm_exc).__name__}: {perm_exc}", flush=True)
         # Compare the same credential against configured spreadsheets.
         for probe_name, probe_id in {
             "MAIN": SPREADSHEET_ID,
