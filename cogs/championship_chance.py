@@ -21,14 +21,17 @@ def _season_number() -> int:
     return max(1, int(float(sheets.get_development_config().get("season", 1))))
 
 
-def _team_driver_counts(members: list[dict[str, Any]], results: list[dict[str, Any]]) -> dict[str, int]:
+def _team_driver_counts(members: list[dict[str, Any]], results: list[dict[str, Any]], division: str | None) -> dict[str, int]:
     counts: dict[str, set[str]] = {}
     for m in members:
         status = str(m.get("status", "")).strip().casefold()
         cat = str(m.get("category", "")).strip().casefold()
         role = str(m.get("role", "")).strip().casefold()
+        member_division = str(m.get("division", "")).strip().casefold()
         team = str(m.get("team", "")).strip()
         name = str(m.get("name", "")).strip()
+        if division and member_division and member_division != division.strip().casefold():
+            continue
         if status not in {"", "active"} or ("driver" not in cat and "driver" not in role) or not team or not name:
             continue
         counts.setdefault(team.casefold(), set()).add(name.casefold())
@@ -52,7 +55,6 @@ def _chance_rows(entries: list[dict[str, Any]], future: dict[str, int]) -> list[
     if not entries:
         return []
     leader = max(int(x.get("points", 0)) for x in entries)
-    max_future = max(future.values(), default=0)
     rows = []
     for item in entries:
         name = str(item.get("name", "Unknown"))
@@ -68,11 +70,14 @@ def _chance_rows(entries: list[dict[str, Any]], future: dict[str, int]) -> list[
             chance, state = 0.0, "ELIMINATED"
         elif points > opponent_max:
             chance, state = 100.0, "CLINCHED"
-        elif max_future <= 0:
-            chance, state = 100.0 if points == leader else 0.0, "ALIVE"
         else:
             gap = max(0, leader - points)
-            chance, state = max(0.0, min(100.0, 100.0 * (1 - gap / max_future))), "ALIVE"
+            own_future = int(future.get(key, 0))
+            if own_future <= 0:
+                chance = 100.0 if points == leader else 0.0
+            else:
+                chance = max(0.0, min(100.0, 100.0 * (1 - gap / own_future)))
+            state = "ALIVE"
         rows.append({"name": name, "points": points, "maximum": cap, "chance": round(chance, 1), "state": state})
     return sorted(rows, key=lambda x: (-x["chance"], -x["points"], x["name"].casefold()))
 
@@ -85,7 +90,7 @@ def _calculate(guild_id: str, season: int, rounds: int, sprints: int, division: 
     df = _future_cap(scoring, rounds, sprints, 1)
     driver_future = {str(x["name"]).casefold(): df for x in standings["drivers"]}
 
-    counts = _team_driver_counts(sheets.get_all_members_live(), results)
+    counts = _team_driver_counts(sheets.get_all_members_live(), results, division)
     team_future = {
         str(x["name"]).casefold(): _future_cap(
             scoring, rounds, sprints, counts.get(str(x["name"]).casefold(), 1)
@@ -114,8 +119,8 @@ def _embed(data: dict[str, Any]) -> discord.Embed:
         title=f"Championship Chance — S{data['season']} • {data['division']}",
         description=(
             f"Sisa **{data['rounds']} round** + **{data['sprints']} sprint**. "
-            f"GP max P1: **{max(scoring.get('gp_points', [0]))}** + Pole **{scoring.get('pole_bonus', 0)}** · "
-            f"Sprint max P1: **{max(scoring.get('sprint_points', [0]))}**.\n\n"
+            f"GP max P1: **{max(scoring.get('gp_points', []), default=0)}** + Pole **{scoring.get('pole_bonus', 0)}** · "
+            f"Sprint max P1: **{max(scoring.get('sprint_points', []), default=0)}**.\n\n"
             "Persentase adalah **indeks matematis**, bukan probabilitas statistik. "
             "100%/0% menandai kondisi juara terkunci/gugur secara matematis."
         ),
