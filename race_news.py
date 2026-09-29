@@ -671,6 +671,7 @@ def _article(headline: str, lead: str, body: list[str], facts: list[str], catego
 
 
 def _race_article(race, rows):
+    """Write a race report around the actual shape of the result, not a fixed recap."""
     winner = next((row for row in rows if row.get("pos") == "1"), None)
     podium = [row for row in rows if str(row.get("pos")).isdigit() and int(row["pos"]) <= 3]
     winner_name = winner.get("driver", "—") if winner else "—"
@@ -680,14 +681,13 @@ def _race_article(race, rows):
     fastest = race.get("fastest_lap_driver") or "—"
     dotd = race.get("driver_of_the_day") or "—"
 
-    gainers = []
+    movements = []
     for row in rows:
         grid, pos = _int(row.get("grid")), _int(row.get("pos"))
         if grid is not None and pos is not None:
-            gainers.append((grid - pos, row.get("driver", "—"), grid, pos))
-    biggest_gain = max(gainers, default=(0, "—", 0, 0))
-    losers = [item for item in gainers if item[0] < 0]
-    biggest_loss = min(losers, default=(0, "—", 0, 0))
+            movements.append((grid - pos, row.get("driver", "—"), grid, pos))
+    biggest_gain = max(movements, default=(0, "—", 0, 0))
+    biggest_loss = min(movements, default=(0, "—", 0, 0))
 
     close = []
     for row in rows:
@@ -697,33 +697,58 @@ def _race_article(race, rows):
             close.append((gap, row.get("driver", "—"), pos))
     closest = min(close, default=None)
 
-    if winner_name == pole:
-        headline = f"{winner_name} Convert Pole Jadi Kemenangan di {circuit}"
-        lead = f"Pole berubah menjadi kemenangan untuk {winner_name} pada R{round_no}; start terdepan berhasil dikonversi menjadi P1."
-    elif biggest_gain[0] >= 5:
-        headline = f"{winner_name} Menang, {biggest_gain[1]} Mengamuk dari P{biggest_gain[2]}"
-        lead = f"{winner_name} mengambil kemenangan di {circuit}, sementara {biggest_gain[1]} mencatat gain terbesar: +{biggest_gain[0]} posisi."
-    elif closest and closest[0] <= 1.0:
-        headline = f"{winner_name} Menang dalam Finis Ketat di {circuit}"
-        lead = f"R{round_no} di {circuit} ditutup dengan margin {closest[0]:.3f} detik untuk {closest[1]} di P{closest[2]}."
-    elif fastest != winner_name:
-        headline = f"{winner_name} Menang, {fastest} Rebut Fastest Lap"
-        lead = f"{winner_name} membawa P1 di {circuit}, tetapi fastest lap jatuh kepada {fastest}."
+    winner_grid = _int(winner.get("grid")) if winner else None
+    winner_story = []
+    if winner_grid is not None and winner_grid > 1:
+        winner_story.append(
+            f"{winner_name} mengubah start P{winner_grid} menjadi P1, jadi kemenangan ini datang dari luar baris terdepan."
+        )
+    elif winner_name.casefold() == pole.casefold() and winner_name != "—":
+        winner_story.append(
+            f"{winner_name} mempertahankan posisi terdepan yang didapat lewat qualifying sampai garis finis."
+        )
     else:
-        headline = f"{winner_name} Menang di {circuit}"
-        lead = f"{winner_name} keluar sebagai pemenang R{round_no} di {circuit}."
+        winner_story.append(
+            f"{winner_name} keluar dari R{round_no} sebagai nama terakhir yang tersisa di P1 setelah seluruh result dikunci."
+        )
+
+    if fastest != "—" and fastest.casefold() != winner_name.casefold():
+        winner_story.append(
+            f"Fastest lap justru menjadi milik {fastest}, sehingga dua indikator utama race ini terbagi antara pemenang dan pemburu lap tercepat."
+        )
+    if dotd != "—" and dotd.casefold() != winner_name.casefold():
+        winner_story.append(
+            f"Driver of the Day juga jatuh kepada {dotd}, memberi sorotan lain di luar P1."
+        )
+
+    if winner_name == pole:
+        headline = f"{winner_name} Tahan Pole sampai P1 di {circuit}"
+    elif biggest_gain[0] >= 5 and biggest_gain[1].casefold() != winner_name.casefold():
+        headline = f"{winner_name Menang, {biggest_gain[1]} Naik {biggest_gain[0]} Posisi"
+    elif closest and closest[0] <= 1.0:
+        headline = f"{winner_name} Menang saat Finis Dipisahkan {closest[0]:.3f} Detik"
+    elif fastest != winner_name and fastest != "—":
+        headline = f"{winner_name} Ambil P1, {fastest} Catat Fastest Lap"
+    else:
+        headline = f"{winner_name} Menutup R{round_no} di P1"
 
     podium_text = " • ".join(f"P{row['pos']} {row.get('driver', '—')}" for row in podium)
-    body = [
-        f"Podium: **{podium_text or 'belum lengkap'}**.",
-        f"Pole: **{pole}** • Fastest Lap: **{fastest}** • DOTD: **{dotd}**.",
-    ]
+    body = winner_story
+    if podium_text:
+        body.append(f"Urutan podium yang tersimpan: **{podium_text}**.")
     if biggest_gain[0] > 0:
-        body.append(f"Pergerakan terbesar ke depan: **{biggest_gain[1]} +{biggest_gain[0]}** (P{biggest_gain[2]} → P{biggest_gain[3]}).")
+        body.append(
+            f"Perubahan grid paling besar datang dari **{biggest_gain[1]}**, bergerak P{biggest_gain[2]} → P{biggest_gain[3]} "
+            f"(**+{biggest_gain[0]}**)."
+        )
     if biggest_loss[0] < 0:
-        body.append(f"Penurunan posisi terbesar: **{biggest_loss[1]} {biggest_loss[0]}**.")
+        body.append(
+            f"Di sisi sebaliknya, **{biggest_loss[1]}** kehilangan {abs(biggest_loss[0])} posisi dari P{biggest_loss[2]} ke P{biggest_loss[3]}."
+        )
     if closest and closest[0] <= 1.0:
-        body.append(f"Margin finis paling rapat yang terbaca: **{closest[0]:.3f} detik**.")
+        body.append(
+            f"Finis paling rapat yang terdeteksi adalah **{closest[0]:.3f} detik**, melibatkan {closest[1]} di P{closest[2]}."
+        )
 
     facts = [
         f"Pemenang: {winner_name}",
@@ -732,8 +757,13 @@ def _race_article(race, rows):
         f"Fastest lap: {fastest}",
         f"DOTD: {dotd}",
     ]
-    return _article(headline, lead, body, facts, "RACE REPORT")
-
+    return _article(
+        headline,
+        f"R{round_no} di {circuit} punya cerita yang ditentukan oleh hubungan antara start, hasil akhir, dan performa lap yang tercatat.",
+        body,
+        facts,
+        "RACE REPORT",
+    )
 
 
 def _market_rows():
@@ -805,7 +835,9 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
         stories.append(("grid_gain", _article(
             f"{name} Lompat {gain} Posisi di {circuit}",
             f"Dari P{grid} ke P{pos}, {name} mencatat lonjakan grid terbesar pada R{round_no}.",
-            [f"Start **P{grid}** → finis **P{pos}**.", f"Net gain: **+{gain} posisi**.", "Angka diambil langsung dari Grid dan Posisi final."],
+            [f"Start P{grid} menjadi finis P{pos}; {name} mengambil kembali {gain} posisi sepanjang race.",
+             f"Selisih **{gain} posisi** adalah perpindahan terbesar di result kali ini.",
+             f"Pergerakan ini menempatkan {name} sebagai salah satu perubahan posisi paling mencolok di R{round_no}."],
             [f"Driver: {name}", f"Gain: +{gain}", f"Grid: P{grid}", f"Finish: P{pos}"],
             "GRID GAIN",
         )))
@@ -814,7 +846,9 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
         stories.append(("grid_loss", _article(
             f"{name} Terpental {abs(loss)} Posisi dari Grid",
             f"{name} berakhir di P{pos} setelah start P{grid}; ini penurunan terbesar di R{round_no}.",
-            [f"Perubahan: **P{grid} → P{pos}**.", f"Net loss: **{loss} posisi**.", "Tidak ada interpretasi subjektif di balik angka ini."],
+            [f"{name} turun dari **P{grid} ke P{pos}**, kehilangan {abs(loss)} posisi dari grid awal.",
+             f"Penurunan tersebut menjadi loss terbesar yang tercatat pada R{round_no}.",
+             f"Result ini membuat {name} menjadi titik paling jelas di sisi negatif perubahan grid."],
             [f"Driver: {name}", f"Loss: {loss}", f"Grid: P{grid}", f"Finish: P{pos}"],
             "GRID LOSS",
         )))
@@ -856,7 +890,9 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
         stories.append(("podium_frequency", _article(
             f"{name} Menjaga Podium Rate {freq * 100:.1f}%",
             f"Podium di R{round_no} membuat catatan {name} menjadi {podiums} podium dari {starts} start.",
-            [f"Podium frequency: **{freq * 100:.1f}%**.", f"Catatan kumulatif: **{podiums}/{starts}** race di tiga besar.", "Persentase dihitung dari race result tersimpan."],
+            [f"Dengan podium terbaru, {name} sekarang punya **{podiums} podium dari {starts} start**.",
+             f"Artinya sekitar **{freq * 100:.1f}%** dari start yang tercatat berakhir di tiga besar.",
+             f"R{round_no} menambah satu hasil yang langsung mengubah catatan kumulatif tersebut."],
             [f"Driver: {name}", f"Podiums: {podiums}", f"Starts: {starts}", f"Rate: {freq * 100:.1f}%"],
             "PODIUM FREQUENCY",
         )))
@@ -872,7 +908,9 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
         stories.append(("position_progress", _article(
             f"{name} Naik {gain} Tingkat di Klasemen",
             f"R{round_no} menggeser {name} dari P{old} ke P{new} Championship.",
-            [f"Sebelum race: **P{old}**.", f"Sesudah race: **P{new}**.", f"Perubahan: **+{gain} posisi**."],
+            [f"Sebelum R{round_no}, {name} berada di **P{old}** championship.",
+             f"Setelah poin race masuk, posisinya berubah menjadi **P{new}**.",
+             f"Perpindahan {gain} tingkat ini berasal dari perubahan poin aktual, bukan proyeksi klasemen."],
             [f"Driver: {name}", f"Before: P{old}", f"After: P{new}", f"Gain: +{gain}"],
             "POSITION PROGRESS",
         )))
@@ -933,7 +971,9 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
             stories.append(("most_improved", _article(
                 f"{name} Sedang Menanjak",
                 f"Rata-rata finisnya membaik dari P{prior_avg:.1f} ke P{recent_avg:.1f} pada dua blok tiga race terakhir.",
-                [f"Blok sebelumnya: **P{prior_avg:.1f}**.", f"Tiga race terbaru: **P{recent_avg:.1f}**.", f"Perbaikan: **{delta:.1f} posisi/race**."],
+                [f"Rata-rata finish tiga race sebelumnya berada di **P{prior_avg:.1f}**.",
+             f"Pada tiga race terbaru, angka itu berubah menjadi **P{recent_avg:.1f}**.",
+             f"Perbedaannya **{delta:.1f} posisi per race**, menunjukkan arah perubahan yang konsisten di sample ini."],
                 [f"Driver: {name}", f"Previous avg: {prior_avg:.1f}", f"Recent avg: {recent_avg:.1f}"],
                 "MOST IMPROVED",
             )))
@@ -951,7 +991,9 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
         stories.append(("team_consistency", _article(
             f"{team} Paling Stabil di Finishing Order",
             f"{team} memiliki sebaran posisi finis paling rapat di antara tim dengan minimal enam result.",
-            [f"Standard deviation posisi: **{spread:.2f}**.", f"Rata-rata finis: **P{mean:.2f}**.", f"Sample: **{starts} result**."],
+            [f"Dari **{starts} result**, rata-rata posisi {team} adalah **P{mean:.2f}**.",
+             f"Sebaran posisi berada di **{spread:.2f}** poin deviasi standar.",
+             f"Ukuran ini menggambarkan seberapa rapat hasil finis tim tersebut di sample yang tersedia."],
             [f"Team: {team}", f"Spread: {spread:.2f}", f"Avg finish: P{mean:.2f}"],
             "TEAM CONSISTENCY",
         )))
@@ -1131,7 +1173,7 @@ def build_race_news(guild_id, race_id):
                 f"{event['name']} sekarang memegang angka tertinggi yang tercatat untuk **{event['label'].split(':')[0]}** setelah R{race['round']}.",
                 [
                     f"Catatan baru: **{event['label']}**.",
-                    "Perubahan ini hanya dipublikasikan ketika statistik setelah race benar-benar melewati rekor sebelumnya.",
+                    f"Angka **{event['value']}** melewati catatan sebelumnya; karena itu event ini tercatat sebagai perubahan rekor pada R{race['round']}.",
                 ],
                 [f"Driver: {event['name']}", f"Record: {event['label']}", f"Value: {event['value']}"],
                 "RECORD BREAKER",
@@ -1144,7 +1186,7 @@ def build_race_news(guild_id, race_id):
                 f"{event['name']} melewati milestone **{event['label']}** setelah R{race['round']} di {race['circuit']}.",
                 [
                     f"Milestone yang baru tercapai: **{event['label']}**.",
-                    "Pencapaian hanya dipicu ketika angka sebelum race masih di bawah threshold dan hasil race membuatnya melewati threshold tersebut.",
+                    f"Threshold **{event['label']}** baru terlewati setelah hasil R{race['round']} masuk ke statistik season.",
                 ],
                 [f"Driver: {event['name']}", f"Milestone: {event['label']}", f"Value: {event['value']}"],
                 "ACHIEVEMENT",
