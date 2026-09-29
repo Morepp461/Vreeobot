@@ -33,6 +33,21 @@ NEWS_HEADER = ["Guild ID", "Race ID", "Story Type", "Published At", "Message IDs
 MEDIA_NAME = "VREEO PADDOCK"
 
 
+def _key(value: str) -> str:
+    return str(value or "").strip().casefold()
+
+
+def _race_order_key(race: dict) -> tuple[int, float, int, str]:
+    imported = str(race.get("imported_at", "") or "").strip()
+    if imported:
+        try:
+            normalized = imported.replace("Z", "+00:00")
+            return (0, datetime.fromisoformat(normalized).timestamp(), _int(race.get("round")) or 9999, str(race.get("race_id", "")))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return (1, 0.0, _int(race.get("round")) or 9999, str(race.get("race_id", "")))
+
+
 def _sheet():
     import gspread
     import sheets
@@ -805,7 +820,7 @@ def _championship_snapshot(results, races):
 def _standings_before(results, races, race_id):
     ordered = sorted(
         races,
-        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+        key=_race_order_key,
     )
     target_idx = next((i for i, item in enumerate(ordered) if str(item.get("race_id")) == str(race_id)), -1)
     if target_idx <= 0:
@@ -855,7 +870,7 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
 
     ordered_races = sorted(
         races,
-        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+        key=_race_order_key,
     )
     target_idx = next((i for i, item in enumerate(ordered_races) if str(item.get("race_id")) == str(race.get("race_id"))), -1)
     if target_idx >= 0:
@@ -951,7 +966,7 @@ def _news_analytics_stories(guild_id, race, rows, results, races):
     # 28 — Recent average finish improvement.
     ordered_races = sorted(
         races,
-        key=lambda r: (_int(r.get("round")) if _int(r.get("round")) is not None else 9999, str(r.get("round"))),
+        key=_race_order_key,
     )
     race_ids = [str(r.get("race_id")) for r in ordered_races]
     if len(race_ids) >= 6:
