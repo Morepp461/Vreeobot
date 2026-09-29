@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import gspread
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as UserCredentials
+from google.auth.transport.requests import AuthorizedSession
 
 from config import (
     SPREADSHEET_ID,
@@ -259,6 +260,32 @@ def get_client():
         creds = Credentials.from_service_account_info(info, scopes=SCOPES)
     else:
         creds = Credentials.from_service_account_file(GOOGLE_SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+
+    # Temporary Market access diagnostic: verify the same runtime credential can
+    # resolve the target file through both Drive and Sheets APIs.
+    try:
+        session = AuthorizedSession(creds)
+        file_id = str(MARKET_SPREADSHEET_ID or "").strip()
+        drive_resp = session.get(
+            f"https://www.googleapis.com/drive/v3/files/{file_id}",
+            params={"fields": "id,name,mimeType,trashed,driveId"},
+            timeout=15,
+        )
+        print(
+            f"[MarketDiag] Drive files.get status={drive_resp.status_code} body={drive_resp.text[:500]}",
+            flush=True,
+        )
+        sheets_resp = session.get(
+            f"https://sheets.googleapis.com/v4/spreadsheets/{file_id}",
+            params={"fields": "spreadsheetId,properties.title,sheets.properties.title"},
+            timeout=15,
+        )
+        print(
+            f"[MarketDiag] Sheets spreadsheets.get status={sheets_resp.status_code} body={sheets_resp.text[:500]}",
+            flush=True,
+        )
+    except Exception as exc:
+        print(f"[MarketDiag] API access diagnostic failed: {type(exc).__name__}: {exc}", flush=True)
 
     _client = gspread.authorize(creds)
     return _client
