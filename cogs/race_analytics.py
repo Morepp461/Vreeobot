@@ -253,15 +253,56 @@ class RaceAnalytics(commands.Cog):
         await interaction.followup.send(embed=embed)
 
     @group.command(name="compare-driver", description="Driver Comparison + Rivalry Tracker lengkap.")
-    @app_commands.describe(driver_a="Driver pertama.", driver_b="Driver kedua.")
-    async def compare_driver(self, interaction: discord.Interaction, driver_a: str, driver_b: str):
+    @app_commands.describe(
+        driver_a="Driver pertama.",
+        driver_b="Driver kedua.",
+        division="Opsional; batasi analytics ke satu division.",
+    )
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def compare_driver(
+        self,
+        interaction: discord.Interaction,
+        driver_a: str,
+        driver_b: str,
+        division: app_commands.Choice[str] | None = None,
+    ):
         await interaction.response.defer()
         guild_id = str(interaction.guild_id)
         races, results = await self._load(guild_id)
+        members = await asyncio.to_thread(sheets.get_all_members_live)
+
+        def member_division(name: str) -> str:
+            item = next(
+                (m for m in members if str(m.get("name", "")).strip().casefold() == name.casefold()),
+                None,
+            )
+            return str(item.get("division", "") if item else "").strip().casefold()
+
+        requested_division = division.value if division else ""
         a = find_driver(results, driver_a)
         b = find_driver(results, driver_b)
         if not a or not b or a.casefold() == b.casefold():
             await interaction.followup.send("❌ Kedua driver harus berbeda dan punya Race Result.", ephemeral=True)
+            return
+
+        div_a = member_division(a)
+        div_b = member_division(b)
+        if div_a in {"premio", "zwei"} and div_b in {"premio", "zwei"} and div_a != div_b:
+            await interaction.followup.send(
+                "❌ Driver berasal dari Division berbeda. Compare lintas division diblok supaya Championship/Rivalry tidak mencampur Premio dan Zwei.",
+                ephemeral=True,
+            )
+            return
+
+        effective_division = requested_division or (div_a.title() if div_a == div_b and div_a in {"premio", "zwei"} else "")
+        races, results = filter_race_division(races, results, effective_division)
+        a = find_driver(results, a)
+        b = find_driver(results, b)
+        if not a or not b:
+            await interaction.followup.send("❌ Salah satu driver tidak memiliki data di Division yang dipilih.", ephemeral=True)
             return
 
         season = await asyncio.to_thread(_current_season)
@@ -285,6 +326,7 @@ class RaceAnalytics(commands.Cog):
         embed = discord.Embed(
             title=f"⚔️ Rivalry Tracker • {a} vs {b}",
             description=(
+                f"Division: **{effective_division or 'data tersedia'}** • "
                 f"**{rivalry['meetings']}** race bersama • "
                 f"Race H2H: **{race['a_wins']}–{race['b_wins']}**"
                 + (f" • **{race['ties']}** tie" if race["ties"] else "")
@@ -328,27 +370,20 @@ class RaceAnalytics(commands.Cog):
             value=(
                 f"H2H: {battle_line(sprint)}\n"
                 f"Last 5: **{rivalry['last5_sprint'][a]}–{rivalry['last5_sprint'][b]}**\n"
-                f"Streak: {streak_line(rivalry['sprint_streak'])}\n"
-                f"Points tetap masuk Championship gabungan."
+                "Points tetap masuk Championship gabungan."
             ),
             inline=True,
         )
         embed.add_field(
             name="🏆 Championship",
-            value=(
-                f"{a}: **{ch_a} pts**\n"
-                f"{b}: **{ch_b} pts**\n"
-                f"Gap: **{rivalry['championship']['gap']} pts**"
-            ),
+            value=f"{a}: **{ch_a} pts**\n{b}: **{ch_b} pts**\nGap: **{rivalry['championship']['gap']} pts**",
             inline=True,
         )
         embed.add_field(
             name="📈 Race Performance",
             value=(
-                f"{a}: {rs_a['wins']}W • {rs_a['podiums']}P • "
-                f"Avg P{_fmt(rs_a['avg_finish'])} • DNF {rs_a['dnf']}\n"
-                f"{b}: {rs_b['wins']}W • {rs_b['podiums']}P • "
-                f"Avg P{_fmt(rs_b['avg_finish'])} • DNF {rs_b['dnf']}\n"
+                f"{a}: {rs_a['wins']}W • {rs_a['podiums']}P • Avg P{_fmt(rs_a['avg_finish'])} • DNF {rs_a['dnf']}\n"
+                f"{b}: {rs_b['wins']}W • {rs_b['podiums']}P • Avg P{_fmt(rs_b['avg_finish'])} • DNF {rs_b['dnf']}\n"
                 f"Pole: **{rivalry['poles'][a]}–{rivalry['poles'][b]}** • "
                 f"FL: **{rivalry['fastest_laps'][a]}–{rivalry['fastest_laps'][b]}** • "
                 f"DOTD: **{rivalry['dotd'][a]}–{rivalry['dotd'][b]}**"
@@ -363,6 +398,62 @@ class RaceAnalytics(commands.Cog):
         }[rivalry["trend"]]
         embed.add_field(name="🔄 Momentum", value=trend_text, inline=False)
         embed.set_footer(text="Race, Qualification, dan Sprint dianalisis terpisah; Championship memakai total Race + Sprint.")
+        await interaction.followup.send(embed=embed)
+
+    @group.command(name="compare-team", description="Bandingkan dua team berdasarkan Race Result.")
+    @app_commands.describe(team_a="Team pertama.", team_b="Team kedua.", division="Opsional; batasi analytics ke satu division.")
+    @app_commands.choices(division=[
+        app_commands.Choice(name="Premio", value="Premio"),
+        app_commands.Choice(name="Zwei", value="Zwei"),
+    ])
+    async def compare_team(
+        self,
+        interaction: discord.Interaction,
+        team_a: str,
+        team_b: str,
+        division: app_commands.Choice[str] | None = None,
+    ):
+        await interaction.response.defer()
+        races, results = await self._load(str(interaction.guild_id))
+        races, results = filter_race_division(races, results, division.value if division else None)
+        a = find_team(results, team_a)
+        b = find_team(results, team_b)
+        if not a or not b or a.casefold() == b.casefold():
+            await interaction.followup.send("❌ Kedua team harus berbeda dan punya Race Result.", ephemeral=True)
+            return
+
+        sa, sb = team_stats(results, a), team_stats(results, b)
+        season = await asyncio.to_thread(_current_season)
+        standings = await asyncio.to_thread(championship_standings, results, races, season)
+        ta = next((x for x in standings.get("teams", []) if str(x.get("name", "")).casefold() == a.casefold()), None)
+        tb = next((x for x in standings.get("teams", []) if str(x.get("name", "")).casefold() == b.casefold()), None)
+
+        embed = discord.Embed(
+            title=f"🏁 Team Compare • {a} vs {b}",
+            description=f"Division: **{division.value if division else 'semua data yang dipilih'}**",
+            color=discord.Color.dark_teal(),
+        )
+        embed.add_field(
+            name="Championship",
+            value=(
+                f"{a}: **{ta.get('points', 0) if ta else 0} pts**\n"
+                f"{b}: **{tb.get('points', 0) if tb else 0} pts**"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="Race Record",
+            value=(
+                f"{a}: {sa['wins']}W • {sa['podiums']}P • Avg P{_fmt(sa['avg_finish'])} • DNF {sa['dnf']}\n"
+                f"{b}: {sb['wins']}W • {sb['podiums']}P • Avg P{_fmt(sb['avg_finish'])} • DNF {sb['dnf']}"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name="Drivers",
+            value=f"{a}: {', '.join(sa['drivers']) or '—'}\n{b}: {', '.join(sb['drivers']) or '—'}",
+            inline=False,
+        )
         await interaction.followup.send(embed=embed)
 
     @group.command(name="compare-team", description="Team Comparison + Team vs Team Tracker.")
