@@ -212,6 +212,14 @@ class PollSelect(discord.ui.Select):
         if poll.get("closed"):
             await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
             return
+        ends_at = poll.get("ends_at")
+        if ends_at:
+            try:
+                if datetime.fromisoformat(str(ends_at).replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+                    await interaction.response.send_message("Poll sudah berakhir.", ephemeral=True)
+                    return
+            except ValueError:
+                pass
         try:
             indexes = [int(x) for x in self.values]
         except ValueError:
@@ -317,6 +325,23 @@ class GuessSelect(discord.ui.Select):
         else:
             await interaction.response.send_message("Salah.", ephemeral=True)
 
+class PollAdminGroup(commands.GroupCog, name="polladmin"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="close", description="Tutup poll aktif")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def close(self, interaction: discord.Interaction, poll_id: str):
+        rows = await asyncio.to_thread(sheets.supabase_select, "polls", f"?id=eq.{q(poll_id.strip())}&guild_id=eq.{interaction.guild_id}&limit=1")
+        if not isinstance(rows, list) or not rows:
+            await interaction.response.send_message("Poll gak ketemu.", ephemeral=True)
+            return
+        row = rows[0]
+        row["closed"] = True
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "polls", [row], "id")
+        await interaction.response.send_message("Poll ditutup." if ok else "Gagal menutup poll.", ephemeral=True)
+
 class FunGroup(commands.GroupCog, name="fun"):
     def __init__(self, bot):
         self.bot = bot
@@ -350,4 +375,5 @@ async def setup(bot: commands.Bot):
     await bot.add_cog(WelcomeGroup(bot))
     await bot.add_cog(EmbedGroup(bot))
     await bot.add_cog(PollGroup(bot))
+    await bot.add_cog(PollAdminGroup(bot))
     await bot.add_cog(FunGroup(bot))
