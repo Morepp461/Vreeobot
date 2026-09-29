@@ -543,6 +543,18 @@ async def _news_worker(bot, guild_id: str):
     finally:
         _NEWS_WORKERS.pop(guild_id, None)
 
+def get_news_queue_items(guild_id: str) -> list[dict[str, str]]:
+    """Return queued race-news items for Paddock status/diagnostics."""
+    return [
+        {
+            "race_id": str(source_id),
+            "story_type": str(story_type),
+            "title": str(article.get("headline") or article.get("title") or story_type),
+        }
+        for source_id, story_type, article, _ in _queued_items(guild_id)
+    ]
+
+
 def get_news_queue_length(guild_id: str) -> int:
     return len(_queued_items(guild_id))
 
