@@ -11,11 +11,13 @@ CHANCE_SHEET = "ChampionshipChance"
 CHANCE_HEADER = ["Guild ID", "Season", "Remaining Rounds", "Remaining Sprints", "Updated At", "Updated By"]
 
 
-def _sheet():
+def _sheet(create: bool = True):
     sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
     try:
         ws = sh.worksheet(CHANCE_SHEET)
     except gspread.WorksheetNotFound:
+        if not create:
+            return None
         ws = sh.add_worksheet(title=CHANCE_SHEET, rows=1000, cols=len(CHANCE_HEADER) + 2)
         ws.append_row(CHANCE_HEADER)
         return ws
@@ -27,7 +29,9 @@ def _sheet():
 
 
 def get_config(guild_id: str, season: int) -> dict[str, Any] | None:
-    ws = _sheet()
+    ws = _sheet(create=False)
+    if ws is None:
+        return None
     for row in ws.get_all_values()[1:]:
         if len(row) >= 4 and row[0].strip() == str(guild_id) and row[1].strip() == str(int(season)):
             return {
