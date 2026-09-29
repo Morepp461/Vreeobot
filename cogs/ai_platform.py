@@ -2,6 +2,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -119,7 +120,33 @@ class AIGroup(commands.GroupCog, name="ai"):
 class AgentGroup(commands.GroupCog, name="agent"):
     def __init__(self, bot):
         self.bot = bot
+        self.cooldowns: dict[tuple[str, int], float] = {}
         super().__init__()
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if not message.guild or message.author.bot or self.bot.user not in message.mentions:
+            return
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "ai_agents",
+            f"?guild_id=eq.{message.guild.id}&enabled=eq.true&trigger_mode=eq.mention&limit=10"
+        )
+        now = time.monotonic()
+        for agent in rows if isinstance(rows, list) else []:
+            channels = {str(x) for x in (agent.get("channel_ids") or [])}
+            if channels and str(message.channel.id) not in channels:
+                continue
+            key = (str(agent.get("id") or agent.get("name")), message.author.id)
+            if now - self.cooldowns.get(key, 0) < 5:
+                continue
+            self.cooldowns[key] = now
+            prompt = message.content.replace(self.bot.user.mention, "").strip()
+            try:
+                answer = await ai_text(str(agent.get("instructions") or ""), prompt)
+                await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
+            except Exception:
+                pass
+            break
 
     @app_commands.command(name="create", description="Buat custom AI Agent")
     @app_commands.checks.has_permissions(manage_guild=True)
