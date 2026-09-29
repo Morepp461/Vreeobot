@@ -40,6 +40,7 @@ INITIAL_EXTENSIONS = [
     "cogs.community",
     "cogs.automod",
     "cogs.custom_commands",
+    "cogs.pro_community",
 ]
 
 
