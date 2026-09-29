@@ -163,3 +163,7 @@ class CustomCommandGroup(commands.GroupCog, name="customcmd"):
         if len(rows) > 25:
             lines.append(f"... {len(rows)-25} command lainnya.")
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(CustomCommandsGroup(bot))
