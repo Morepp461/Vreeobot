@@ -328,8 +328,8 @@ def get_client():
         target_meta = session.get(
             "https://www.googleapis.com/drive/v3/files",
             params={
-                "q": f"id = '{file_id}'",
-                "pageSize": 1,
+                "q": f"name = '{file_id}'",
+                "pageSize": 10,
                 "fields": "files(id,name,mimeType,driveId,resourceKey,permissionIds,permissions(id,type,emailAddress,role))",
                 "includeItemsFromAllDrives": "true",
                 "supportsAllDrives": "true",
