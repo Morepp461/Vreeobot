@@ -34,6 +34,7 @@ INITIAL_EXTENSIONS = [
     "cogs.paddock",
     "cogs.race_results",
     "cogs.race_analytics",
+    "cogs.admin_tools",
 ]
 
 
