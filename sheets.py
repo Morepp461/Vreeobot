@@ -352,22 +352,10 @@ def get_client():
             f"[MarketDiag] Drive name-list status={exact_list.status_code} body={exact_list.text[:8000]}",
             flush=True,
         )
-        target_meta = session.get(
-            "https://www.googleapis.com/drive/v3/files",
-            params={
-                "q": f"id = '{file_id}'",
-                "pageSize": 1,
-                "fields": "files(id,name,mimeType,driveId,resourceKey,permissionIds,permissions(id,type,emailAddress,role))",
-                "includeItemsFromAllDrives": "true",
-                "supportsAllDrives": "true",
-                "corpora": "allDrives",
-            },
-            timeout=15,
-        )
-        print(f"[MarketDiag] TARGET_META {target_meta.status_code} {target_meta.text[:5000]}", flush=True)
-        target_json = target_meta.json() if target_meta.ok else {}
-        target_files = target_json.get("files", [])
+        target_json = exact_list.json() if exact_list.ok else {}
+        target_files = [item for item in target_json.get("files", []) if item.get("id") == file_id]
         resource_key = target_files[0].get("resourceKey") if target_files else None
+        print(f"[MarketDiag] TARGET_META from exact-list resource_key={resource_key!r} target_found={bool(target_files)}", flush=True)
         resource_header = f"{file_id}/{resource_key}" if resource_key else None
         market_headers = {"X-Goog-Drive-Resource-Keys": resource_header} if resource_header else {}
         market_get = session.get(
