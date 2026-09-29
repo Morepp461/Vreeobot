@@ -46,7 +46,7 @@ class AdminTools(commands.Cog):
             )
             return
 
-        active_drivers = {
+        all_member_names = {
             str(m.get("name", "")).strip().casefold()
             for m in members
             if m.get("name")
@@ -83,7 +83,7 @@ class AdminTools(commands.Cog):
             missing_team = [str(r.get("driver", "")) for r in race_rows if not str(r.get("team", "")).strip()]
             if missing_team:
                 findings.append(("WARNING", f"{race_id}: team kosong untuk {', '.join(missing_team[:5])}"))
-            unknown_driver = sorted({n for n in names if n and n not in active_drivers})
+            unknown_driver = sorted({n for n in names if n and n not in all_member_names})
             if unknown_driver:
                 findings.append(("WARNING", f"{race_id}: driver tidak ditemukan di Members aktif: {', '.join(unknown_driver[:5])}"))
             if division not in {"premio", "zwei"}:
