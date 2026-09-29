@@ -2,6 +2,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from urllib.parse import quote
 from collections import defaultdict
 from datetime import timedelta
 
