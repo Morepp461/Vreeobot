@@ -1139,15 +1139,33 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
             }
     return None
 
-def get_race_roster(division: str) -> dict[str, list[str]]:
-    """Return the event roster from the Development workbook's team-block layout."""
-    division_key = str(division or "").strip().casefold()
-    cache_key = f"race_roster:{division_key}"
-    cached = _cache_get(cache_key)
-    if cached is not None:
-        return cached
+def get_all_members_live() -> list[dict]:
+    """Read the master Members sheet directly, bypassing the Supabase read cache."""
+    ws = get_members_sheet()
+    result = []
+    for row in ws.get_all_values()[1:]:
+        if len(row) < 7 or not str(row[2]).strip():
+            continue
+        result.append({
+            "discord_user_id": re.sub(r"\D", "", str(row[0])),
+            "member_id": str(row[1]).strip(),
+            "name": str(row[2]).strip(),
+            "role": str(row[3]).strip(),
+            "team": str(row[4]).strip(),
+            "category": str(row[5]).strip(),
+            "status": str(row[6]).strip(),
+        })
+    return result
 
-    members = get_all_members()
+
+def get_race_roster(division: str) -> dict[str, list[str]]:
+    """Return the current event roster from live Members + Development sheets."""
+    division_key = str(division or "").strip().casefold()
+
+    # Race input must see member changes immediately. Do not use the normal
+    # Supabase-backed member cache here because the master Members sheet can be
+    # edited independently between race events.
+    members = get_all_members_live()
     active = [
         m for m in members
         if m.get("status", "").strip().casefold() in {"", "active"}
@@ -1178,11 +1196,6 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
         zwei_drivers: set[str] = set()
         division_teams: set[str] = set()
 
-        # Development workbook uses a team sheet followed by that team's
-        # driver sheets. A normal team has four driver slots: first two are
-        # Premio and next two are Zwei. A short block (currently Ardent GP has
-        # one driver) belongs to Zwei instead of accidentally becoming Premio
-        # merely because it is the first sheet after the team.
         team_titles = {name.casefold() for name in team_names}
         for index, ws in enumerate(worksheets):
             team = next(
@@ -1200,19 +1213,15 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
                 member = driver_by_key.get(title_key)
                 if member:
                     block_drivers.append(member)
-                # Ignore non-driver/support sheets inside the block.
                 if len(block_drivers) >= 4:
                     break
 
-            if len(block_drivers) >= 4:
-                premio_block = block_drivers[:2]
-                zwei_block = block_drivers[2:4]
-            else:
-                # A team with fewer than four active driver sheets is a
-                # Zwei-only block. This prevents a one-driver team such as
-                # Ardent GP from leaking into Premio.
-                premio_block = []
-                zwei_block = block_drivers
+            # Division is determined by slot order, not by current driver
+            # count. A team with 1/2/3 active drivers keeps the same slot
+            # semantics; there is no special-case assumption that a short team
+            # belongs entirely to Zwei.
+            premio_block = block_drivers[:2]
+            zwei_block = block_drivers[2:4]
 
             for member in premio_block:
                 premio_drivers.add(member["name"])
@@ -1234,22 +1243,18 @@ def get_race_roster(division: str) -> dict[str, list[str]]:
             selected_drivers = set(all_driver_names)
             selected_teams = set(team_names)
 
-        result = {
+        return {
             "drivers": sorted(selected_drivers, key=str.casefold),
-            "teams": sorted(selected_teams or set(team_names), key=str.casefold),
+            "teams": sorted(selected_teams, key=str.casefold),
         }
-        if division_key not in {"premio", "zwei"} or result["drivers"]:
-            return _cache_set(cache_key, result)
     except Exception:
-        pass
-
-    # Never silently broaden a selected division to all active drivers. If a
-    # previous roster exists it is safer than changing the division behind the
-    # user's back; otherwise return an explicit empty roster.
-    if division_key in {"premio", "zwei"}:
-        return {"drivers": [], "teams": []}
-    return _cache_set(cache_key, {"drivers": all_driver_names, "teams": team_names})
-
+        # Never silently broaden a selected division to all active drivers.
+        if division_key in {"premio", "zwei"}:
+            return {"drivers": [], "teams": []}
+        return {
+            "drivers": all_driver_names,
+            "teams": team_names,
+        }
 
 def get_all_members() -> list[dict]:
     key = "all_members"
