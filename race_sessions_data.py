@@ -138,7 +138,7 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
         rows=[[
             sid,guild_id,round_no,circuit,session_type,division,
             r.get("pos",""),r.get("driver_number",""),r.get("driver",""),r.get("team",""),
-            r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),"",str(season)
+            r.get("grid",""),r.get("time",""),r.get("gap",""),r.get("status",""),r.get("tyres",""),str(season)
         ] for r in results]
         data=[{
             "range": f"'{SESSION_META_SHEET}'!A{meta_row}:N{meta_row}",
@@ -195,7 +195,7 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
                 "time": str(result.get("time", "")),
                 "gap": str(result.get("gap", "")),
                 "status": str(result.get("status", "")),
-                "tyres": "",
+                "tyres": str(result.get("tyres", "")),
                 "driver_key": driver_name.casefold(),
             })
         sheets.supabase_replace("session_results", "session_id", sid, supabase_results)
