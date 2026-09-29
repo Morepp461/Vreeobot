@@ -41,6 +41,7 @@ INITIAL_EXTENSIONS = [
     "cogs.automod",
     "cogs.custom_commands",
     "cogs.pro_community",
+    "cogs.ai_platform",
 ]
 
 
