@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import discord
+from discord import app_commands
+from discord.ext import commands, tasks
+
+import sheets
+
+WIB = ZoneInfo("Asia/Jakarta")
+MAX_WIKI_CONTENT = 4000
+MAX_WIKI_RESULTS = 10
+
+
+def _slugify(value: str) -> str:
+    value = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+    return value[:80] or "entry"
+
+
+def _gid(interaction: discord.Interaction) -> str:
+    return str(interaction.guild_id)
+
+
+def _wiki_rows(guild_id: str, limit: int = 100) -> list[dict]:
+    rows = sheets.supabase_select("community_wiki", f"?guild_id=eq.{guild_id}&order=updated_at.desc&limit={limit}")
+    return rows if isinstance(rows, list) else []
+
+
+def _find_wiki(guild_id: str, slug: str) -> dict | None:
+    rows = sheets.supabase_select("community_wiki", f"?guild_id=eq.{guild_id}&slug=eq.{slug}&limit=1")
+    return rows[0] if isinstance(rows, list) and rows else None
+
+
+def _tags(raw: str) -> list[str]:
+    return [x.strip().casefold() for x in raw.split(",") if x.strip()][:10]
+
+
+def _wiki_embed(row: dict) -> discord.Embed:
+    embed = discord.Embed(
+        title=str(row.get("title") or "Wiki"),
+        description=str(row.get("content") or ""),
+        color=discord.Color.blurple(),
+    )
+    embed.add_field(name="Kategori", value=str(row.get("category") or "General"), inline=True)
+    embed.add_field(name="Slug", value=f"`{row.get('slug', '')}`", inline=True)
+    if row.get("tags"):
+        embed.add_field(name="Tags", value=", ".join(f"`{x}`" for x in row["tags"]), inline=False)
+    return embed
+
+
+class WikiGroup(commands.GroupCog, name="wiki"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="add", description="Tambah artikel ke Server Wiki")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def add(self, interaction: discord.Interaction, title: str, content: str, category: str = "General", tags: str = ""):
+        if len(title.strip()) < 2 or len(content.strip()) < 2:
+            await interaction.response.send_message("Judul dan isi terlalu pendek.", ephemeral=True)
+            return
+        if len(content) > MAX_WIKI_CONTENT:
+            await interaction.response.send_message(f"Isi maksimal {MAX_WIKI_CONTENT} karakter.", ephemeral=True)
+            return
+        guild_id = _gid(interaction)
+        slug = _slugify(title)
+        if _find_wiki(guild_id, slug):
+            await interaction.response.send_message(f"Slug `{slug}` sudah ada. Pakai judul lain.", ephemeral=True)
+            return
+        ok = sheets.supabase_upsert("community_wiki", [{
+            "guild_id": guild_id, "slug": slug, "title": title.strip(), "content": content.strip(),
+            "category": category.strip()[:80] or "General", "tags": _tags(tags),
+            "created_by": str(interaction.user.id), "updated_by": str(interaction.user.id),
+        }], "guild_id,slug")
+        await interaction.response.send_message(f"Wiki `{slug}` {'berhasil dibuat' if ok else 'gagal disimpan'}.", ephemeral=True)
+
+    @app_commands.command(name="edit", description="Edit artikel Server Wiki")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def edit(self, interaction: discord.Interaction, slug: str, content: str, category: str = "General", tags: str = ""):
+        if len(content) > MAX_WIKI_CONTENT:
+            await interaction.response.send_message(f"Isi maksimal {MAX_WIKI_CONTENT} karakter.", ephemeral=True)
+            return
+        guild_id = _gid(interaction)
+        row = _find_wiki(guild_id, _slugify(slug))
+        if not row:
+            await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
+            return
+        ok = sheets.supabase_upsert("community_wiki", [{
+            "guild_id": guild_id, "slug": row["slug"], "title": row["title"], "content": content.strip(),
+            "category": category.strip()[:80] or "General", "tags": _tags(tags),
+            "created_by": row.get("created_by") or str(interaction.user.id), "updated_by": str(interaction.user.id),
+        }], "guild_id,slug")
+        await interaction.response.send_message("Artikel di-update." if ok else "Gagal update artikel.", ephemeral=True)
+
+    @app_commands.command(name="delete", description="Hapus artikel Server Wiki")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def delete(self, interaction: discord.Interaction, slug: str):
+        guild_id = _gid(interaction)
+        slug = _slugify(slug)
+        if not _find_wiki(guild_id, slug):
+            await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
+            return
+        ok = sheets.supabase_delete("community_wiki", f"?guild_id=eq.{guild_id}&slug=eq.{slug}")
+        await interaction.response.send_message("Artikel dihapus." if ok else "Gagal menghapus artikel.", ephemeral=True)
+
+    @app_commands.command(name="view", description="Baca artikel Server Wiki")
+    async def view(self, interaction: discord.Interaction, slug: str):
+        row = _find_wiki(_gid(interaction), _slugify(slug))
+        await interaction.response.send_message(embed=_wiki_embed(row)) if row else await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
+
+    @app_commands.command(name="search", description="Cari artikel Server Wiki")
+    async def search(self, interaction: discord.Interaction, query: str):
+        q = query.strip().casefold()
+        rows = _wiki_rows(_gid(interaction))
+        matches = [r for r in rows if q in str(r.get("title","")).casefold() or q in str(r.get("content","")).casefold() or q in str(r.get("category","")).casefold() or any(q in str(t).casefold() for t in (r.get("tags") or []))][:MAX_WIKI_RESULTS]
+        if not matches:
+            await interaction.response.send_message("Gak ada artikel yang cocok.", ephemeral=True)
+            return
+        embed = discord.Embed(title="Server Wiki", color=discord.Color.blurple())
+        embed.description = "\n".join(f"• `{r['slug']}` — **{r['title']}** · {r.get('category','General')}" for r in matches)
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="list", description="Lihat daftar artikel Server Wiki")
+    async def list_entries(self, interaction: discord.Interaction):
+        rows = _wiki_rows(_gid(interaction), 25)
+        if not rows:
+            await interaction.response.send_message("Wiki masih kosong.", ephemeral=True)
+            return
+        embed = discord.Embed(title="Server Wiki", color=discord.Color.blurple())
+        embed.description = "\n".join(f"• `{r['slug']}` — **{r['title']}** · {r.get('category','General')}" for r in rows)
+        await interaction.response.send_message(embed=embed)
+
+
+class ActivityGroup(commands.GroupCog, name="activity"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self._pending = defaultdict(lambda: {"messages": 0, "users": Counter(), "channels": Counter()})
+        self._loaded_days: set[tuple[str, str]] = set()
+        self._flush_lock = asyncio.Lock()
+        super().__init__()
+        self._digest_loop.start()
+
+    def cog_unload(self):
+        self._digest_loop.cancel()
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if not message.guild or message.author.bot:
+            return
+        key = (str(message.guild.id), datetime.now(WIB).date().isoformat())
+        b = self._pending[key]
+        b["messages"] += 1
+        b["users"][str(message.author.id)] += 1
+        b["channels"][str(message.channel.id)] += 1
+        if sum(x["messages"] for x in self._pending.values()) >= 100:
+            asyncio.create_task(self._flush_pending())
+
+    async def _flush_pending(self):
+        async with self._flush_lock:
+            if not self._pending:
+                return
+            pending, self._pending = self._pending, defaultdict(lambda: {"messages": 0, "users": Counter(), "channels": Counter()})
+            for (guild_id, day), bucket in pending.items():
+                existing = {}
+                if (guild_id, day) not in self._loaded_days:
+                    rows = sheets.supabase_select("community_activity_daily", f"?guild_id=eq.{guild_id}&day=eq.{day}&limit=1")
+                    existing = rows[0] if isinstance(rows, list) and rows else {}
+                    self._loaded_days.add((guild_id, day))
+                users = Counter({str(k): int(v) for k, v in (existing.get("user_counts") or {}).items()})
+                channels = Counter({str(k): int(v) for k, v in (existing.get("channel_counts") or {}).items()})
+                users.update(bucket["users"])
+                channels.update(bucket["channels"])
+                sheets.supabase_upsert("community_activity_daily", [{
+                    "guild_id": guild_id, "day": day,
+                    "message_count": int(existing.get("message_count") or 0) + bucket["messages"],
+                    "user_counts": dict(users), "channel_counts": dict(channels),
+                }], "guild_id,day")
+
+    async def _build_digest(self, guild_id: str, days: int = 7) -> discord.Embed:
+        today = datetime.now(WIB).date()
+        start = today - timedelta(days=days - 1)
+        rows = sheets.supabase_select("community_activity_daily", f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{today.isoformat()}&order=day.asc")
+        rows = rows if isinstance(rows, list) else []
+        total, users, channels = 0, Counter(), Counter()
+        for r in rows:
+            total += int(r.get("message_count") or 0)
+            users.update({str(k): int(v) for k, v in (r.get("user_counts") or {}).items()})
+            channels.update({str(k): int(v) for k, v in (r.get("channel_counts") or {}).items()})
+        embed = discord.Embed(title="Server Activity — 7 Hari", color=discord.Color.green())
+        embed.add_field(name="Messages", value=f"**{total:,}**", inline=True)
+        embed.add_field(name="Active Members", value=f"**{len(users):,}**", inline=True)
+        embed.add_field(name="Member Teraktif", value="\n".join(f"{i}. <@{u}> — {n:,}" for i,(u,n) in enumerate(users.most_common(5),1)) or "Belum ada data", inline=False)
+        embed.add_field(name="Channel Teraktif", value="\n".join(f"{i}. <#{c}> — {n:,}" for i,(c,n) in enumerate(channels.most_common(5),1)) or "Belum ada data", inline=False)
+        return embed
+
+    async def _digest_loop_body(self):
+        await self._flush_pending()
+        settings = sheets.supabase_select("community_settings", "?activity_enabled=eq.true&limit=100")
+        if not isinstance(settings, list):
+            return
+        now = datetime.now(WIB)
+        for cfg in settings:
+            if int(cfg.get("activity_weekday", 1)) != now.weekday() or int(cfg.get("activity_hour", 9)) != now.hour or not cfg.get("activity_channel_id"):
+                continue
+            key = f"{now.isocalendar().year}-W{now.isocalendar().week:02d}"
+            if cfg.get("last_digest_key") == key:
+                continue
+            guild = self.bot.get_guild(int(cfg["guild_id"]))
+            channel = guild.get_channel(int(cfg["activity_channel_id"])) if guild else None
+            if not isinstance(channel, discord.TextChannel):
+                continue
+            try:
+                await channel.send(embed=await self._build_digest(str(guild.id)))
+                sheets.supabase_upsert("community_settings", [{**cfg, "last_digest_key": key}], "guild_id")
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+    @tasks.loop(minutes=1)
+    async def _digest_loop(self):
+        try:
+            await self._digest_loop_body()
+        except Exception as exc:
+            print(f"Community activity loop error: {exc}")
+
+    @_digest_loop.before_loop
+    async def _before_digest_loop(self):
+        await self.bot.wait_until_ready()
+
+    @app_commands.command(name="show", description="Lihat statistik aktivitas server 7 hari terakhir")
+    async def show(self, interaction: discord.Interaction):
+        await self._flush_pending()
+        await interaction.response.send_message(embed=await self._build_digest(_gid(interaction)))
+
+    @app_commands.command(name="setup", description="Set channel dan jadwal digest aktivitas otomatis")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def setup(self, interaction: discord.Interaction, channel: discord.TextChannel, weekday: app_commands.Range[int,0,6] = 1, hour: app_commands.Range[int,0,23] = 9):
+        ok = sheets.supabase_upsert("community_settings", [{
+            "guild_id": _gid(interaction), "activity_channel_id": str(channel.id), "activity_enabled": True,
+            "activity_weekday": weekday, "activity_hour": hour, "last_digest_key": None,
+        }], "guild_id")
+        days = ["Senin","Selasa","Rabu","Kamis","Jumat","Sabtu","Minggu"]
+        await interaction.response.send_message(f"Activity digest {'diaktifkan' if ok else 'gagal disimpan'} di {channel.mention}, setiap {days[weekday]} jam {hour:02d}:00 WIB.", ephemeral=True)
+
+    @app_commands.command(name="off", description="Matikan digest aktivitas otomatis")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def off(self, interaction: discord.Interaction):
+        ok = sheets.supabase_upsert("community_settings", [{"guild_id": _gid(interaction), "activity_enabled": False}], "guild_id")
+        await interaction.response.send_message("Activity digest dimatikan." if ok else "Gagal mematikan activity digest.", ephemeral=True)
+
+
+class DashboardView(discord.ui.View):
+    def __init__(self, activity: ActivityGroup):
+        super().__init__(timeout=300)
+        self.activity_cog = activity
+
+    @discord.ui.button(label="Wiki Terbaru", style=discord.ButtonStyle.primary, emoji="📚")
+    async def wiki(self, interaction: discord.Interaction, button: discord.ui.Button):
+        rows = _wiki_rows(_gid(interaction), 5)
+        if not rows:
+            await interaction.response.send_message("Wiki masih kosong.", ephemeral=True)
+            return
+        embed = discord.Embed(title="Wiki Terbaru", color=discord.Color.blurple())
+        embed.description = "\n".join(f"• `{r['slug']}` — **{r['title']}**" for r in rows)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @discord.ui.button(label="Activity 7 Hari", style=discord.ButtonStyle.success, emoji="📊")
+    async def activity(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.activity_cog._flush_pending()
+        await interaction.response.send_message(embed=await self.activity_cog._build_digest(_gid(interaction)), ephemeral=True)
+
+
+class CommunityDashboard(commands.Cog):
+    def __init__(self, bot: commands.Bot, activity: ActivityGroup):
+        self.bot = bot
+        self.activity = activity
+
+    @app_commands.command(name="dashboard", description="Buka dashboard interaktif Vreeo Assistant")
+    async def dashboard(self, interaction: discord.Interaction):
+        embed = discord.Embed(title="VREEO ASSISTANT", description="Pusat fitur server. Gunakan tombol di bawah untuk akses cepat.", color=discord.Color.blurple())
+        embed.add_field(name="📚 Server Wiki", value="Knowledge base server yang bisa dicari kapan saja.", inline=False)
+        embed.add_field(name="📊 Server Activity", value="Ringkasan aktivitas 7 hari terakhir.", inline=False)
+        embed.add_field(name="🏁 Vreeo Racing", value="Fitur race, market, development, standings, dan analytics tetap memakai command masing-masing.", inline=False)
+        await interaction.response.send_message(embed=embed, view=DashboardView(self.activity))
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(WikiGroup(bot))
+    activity = ActivityGroup(bot)
+    await bot.add_cog(activity)
+    await bot.add_cog(CommunityDashboard(bot, activity))
