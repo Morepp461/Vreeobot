@@ -35,6 +35,7 @@ INITIAL_EXTENSIONS = [
     "cogs.race_results",
     "cogs.race_analytics",
     "cogs.admin_tools",
+    "cogs.notifications",
 ]
 
 
