@@ -586,11 +586,12 @@ class RaceImportView(discord.ui.View):
             else:
                 seen[key] = index
 
+        invalid.extend(_strict_import_validation(self))
         if invalid:
             await interaction.response.send_message(
-                "❌ Belum bisa diimport karena masih ada nama driver yang bermasalah:\n"
+                "❌ Belum bisa diimport karena data hasil belum valid:\n"
                 + "\n".join(f"• {item}" for item in invalid[:15])
-                + "\n\nGunakan **Edit Data** untuk memperbaiki barisnya.",
+                + "\n\nGunakan **Edit Data** untuk memperbaiki data sebelum Confirm Import.",
                 ephemeral=True,
             )
             return
