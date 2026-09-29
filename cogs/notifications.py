@@ -82,48 +82,57 @@ class Notifications(commands.Cog):
             "last_schedule_key": None,
         }
 
-    async def _current_state(self, guild_id: str) -> dict[str, str]:
-        races, _ = await asyncio.to_thread(
-            lambda: (get_all_races(guild_id), get_all_results(guild_id))
-        )
-        latest_race = races[-1] if races else {}
-        race_key = ""
-        if latest_race:
-            race_key = f"{latest_race.get('race_id','')}|{latest_race.get('imported_at','')}"
+    async def _current_state(self, guild_id: str, needed: set[str] | None = None) -> dict[str, str]:
+        needed = needed or set(CATEGORIES)
+        state = {"race": "", "market": "", "paddock": "", "schedule": ""}
 
-        market_rows = await asyncio.to_thread(sheets.get_market_top, 100, None)
-        calendar, cfg = await asyncio.gather(
-            asyncio.to_thread(sheets.get_calendar, guild_id),
-            asyncio.to_thread(sheets.get_guild_config, guild_id),
-        )
-        current_round = str(cfg.get("current_round", "") if cfg else "")
-        market_key = _market_key(market_rows)
-        schedule_key = _schedule_key(calendar, current_round)
+        if {"race", "championship"} & needed:
+            races = await asyncio.to_thread(get_all_races, guild_id)
+            latest_race = races[-1] if races else {}
+            if latest_race:
+                state["race"] = f"{latest_race.get('race_id','')}|{latest_race.get('imported_at','')}"
 
-        stories, news_logs = await asyncio.to_thread(
-            lambda: (
-                sheets.supabase_select(
-                    "paddock_stories",
-                    f"?guild_id=eq.{guild_id}&published_at=not.is.null&select=story_id,published_at,title&order=published_at.desc&limit=1",
-                ),
-                sheets.supabase_select(
-                    "race_news_logs",
-                    f"?guild_id=eq.{guild_id}&select=id,published_at,story_type&order=id.desc&limit=1",
-                ),
+        if "market" in needed:
+            market_rows = await asyncio.to_thread(sheets.get_market_top, 100, None)
+            state["market"] = _market_key(market_rows)
+
+        if "schedule" in needed:
+            calendar, cfg = await asyncio.gather(
+                asyncio.to_thread(sheets.get_calendar, guild_id),
+                asyncio.to_thread(sheets.get_guild_config, guild_id),
             )
-        )
-        story = stories[0] if isinstance(stories, list) and stories else None
-        news = news_logs[0] if isinstance(news_logs, list) and news_logs else None
-        story_key = f"story:{story.get('story_id')}|{story.get('published_at')}" if story else ""
-        news_key = f"race-news:{news.get('id')}|{news.get('published_at')}" if news else ""
-        paddock_key = max([x for x in (story_key, news_key) if x], default="")
+            current_round = str(cfg.get("current_round", "") if cfg else "")
+            state["schedule"] = _schedule_key(calendar, current_round)
 
-        return {
-            "race": race_key,
-            "market": market_key,
-            "paddock": paddock_key,
-            "schedule": schedule_key,
-        }
+        if "paddock" in needed:
+            stories, news_logs = await asyncio.to_thread(
+                lambda: (
+                    sheets.supabase_select(
+                        "paddock_stories",
+                        f"?guild_id=eq.{guild_id}&published_at=not.is.null&select=story_id,published_at,title&order=published_at.desc&limit=1",
+                    ),
+                    sheets.supabase_select(
+                        "race_news_logs",
+                        f"?guild_id=eq.{guild_id}&select=id,published_at,story_type&order=id.desc&limit=1",
+                    ),
+                )
+            )
+            story = stories[0] if isinstance(stories, list) and stories else None
+            news = news_logs[0] if isinstance(news_logs, list) and news_logs else None
+            candidates = []
+            if story and story.get("published_at"):
+                candidates.append((
+                    str(story.get("published_at")),
+                    f"story:{story.get('story_id')}|{story.get('published_at')}",
+                ))
+            if news and news.get("published_at"):
+                candidates.append((
+                    str(news.get("published_at")),
+                    f"race-news:{news.get('id')}|{news.get('published_at')}",
+                ))
+            state["paddock"] = max(candidates, key=lambda item: item[0])[1] if candidates else ""
+
+        return state
 
     async def _upsert(self, row: dict):
         await asyncio.to_thread(
@@ -148,7 +157,7 @@ class Notifications(commands.Cog):
         user_id = str(interaction.user.id)
         try:
             row = await self._get_row(guild_id, user_id)
-            state = await self._current_state(guild_id)
+            state = await self._current_state(guild_id, {category.value})
             column = _category_column(category.value)
             row[column] = True
             if category.value in {"race", "championship"}:
@@ -200,7 +209,7 @@ class Notifications(commands.Cog):
             lines.append(f"{'ON' if row.get(_category_column(key)) else 'OFF'} • {label}")
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
-    async def _race_notification(self, guild_id: str, user_id: str, row: dict, race: dict, results: list[dict]) -> str | None:
+    async def _race_notification(self, guild_id: str, user_id: str, row: dict, race: dict, results: list[dict], include_race: bool = True) -> str | None:
         members = await asyncio.to_thread(sheets.get_all_members_live)
         member = next((m for m in members if str(m.get("discord_user_id")) == user_id), None)
         if not member:
@@ -222,11 +231,13 @@ class Notifications(commands.Cog):
         if not result:
             return None
 
-        lines = [
-            f"R{race.get('round','?')} {race.get('circuit','?')} • {division or 'Division tidak tercatat'}",
-            f"**{driver}** finish: **P{result.get('pos') or 'DNF'}** • Grid: **{result.get('grid') or '—'}**",
-            f"Status: **{result.get('status') or 'FINISHED'}**",
-        ]
+        lines = []
+        if include_race:
+            lines.extend([
+                f"R{race.get('round','?')} {race.get('circuit','?')} • {division or 'Division tidak tercatat'}",
+                f"**{driver}** finish: **P{result.get('pos') or 'DNF'}** • Grid: **{result.get('grid') or '—'}**",
+                f"Status: **{result.get('status') or 'FINISHED'}**",
+            ])
         if row.get("championship"):
             try:
                 season = (await asyncio.to_thread(sheets.get_development_config)).get("season", 1)
@@ -254,14 +265,26 @@ class Notifications(commands.Cog):
                 )
                 if not isinstance(rows, list) or not rows:
                     continue
-                state = await self._current_state(guild_id)
-                races, results = await asyncio.to_thread(
-                    lambda: (get_all_races(guild_id), get_all_results(guild_id))
-                )
+                needed = {
+                    key
+                    for key, (column, _) in CATEGORIES.items()
+                    if any(bool(row.get(column)) for row in rows)
+                }
+                state = await self._current_state(guild_id, needed)
+                races, results = ([], [])
+                if {"race", "championship"} & needed:
+                    races, results = await asyncio.to_thread(
+                        lambda: (get_all_races(guild_id), get_all_results(guild_id))
+                    )
                 latest_race = races[-1] if races else None
+
                 for row in rows:
-                    if not any(row.get(_category_column(k)) for k in CATEGORIES):
+                    active_categories = {
+                        key for key, (column, _) in CATEGORIES.items() if row.get(column)
+                    }
+                    if not active_categories:
                         continue
+
                     user = self.bot.get_user(int(row["user_id"]))
                     if user is None:
                         try:
@@ -272,17 +295,27 @@ class Notifications(commands.Cog):
                     changed = []
                     updates = dict(row)
                     race_key = state["race"]
-                    if latest_race and row.get("race_results") and race_key and race_key != row.get("last_race_key"):
-                        text = await self._race_notification(guild_id, str(row["user_id"]), row, latest_race, results)
+                    if latest_race and {"race", "championship"} & active_categories and race_key and race_key != row.get("last_race_key"):
+                        text = await self._race_notification(
+                            guild_id,
+                            str(row["user_id"]),
+                            row,
+                            latest_race,
+                            results,
+                            include_race="race" in active_categories,
+                        )
                         if text:
-                            changed.append(("Race Result", text))
+                            changed.append(("Race Result" if "race" in active_categories else "Championship", text))
                         updates["last_race_key"] = race_key
+
                     if row.get("market") and state["market"] and state["market"] != row.get("last_market_key"):
                         changed.append(("Market Value", "Market Value mengalami pembaruan. Cek /market profile untuk melihat nilai terbaru."))
                         updates["last_market_key"] = state["market"]
+
                     if row.get("schedule") and state["schedule"] and state["schedule"] != row.get("last_schedule_key"):
                         changed.append(("Jadwal", "Jadwal Vreeo berubah. Cek calendar terbaru di server."))
                         updates["last_schedule_key"] = state["schedule"]
+
                     if row.get("paddock") and state["paddock"] and state["paddock"] != row.get("last_paddock_key"):
                         changed.append(("Paddock", "Ada artikel baru di Vreeo Paddock."))
                         updates["last_paddock_key"] = state["paddock"]
