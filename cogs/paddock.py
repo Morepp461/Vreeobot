@@ -370,6 +370,21 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         remaining = max(0, limit - count)
         last = await asyncio.to_thread(get_last_published_article, guild_id)
         types = await asyncio.to_thread(get_published_story_types_today, guild_id)
+        legacy_queue = await asyncio.to_thread(get_queued_stories, guild_id, 50)
+        try:
+            from race_news import get_news_queue_items
+            race_queue = await asyncio.to_thread(get_news_queue_items, guild_id)
+        except Exception:
+            race_queue = []
+        queue_lines = [
+            f"• {item['source_type']} • {item['title'] or item['story_id']}"
+            for item in legacy_queue
+        ]
+        queue_lines.extend(
+            f"• {item['story_type']} • Race {item['race_id']} • {item['title']}"
+            for item in race_queue
+        )
+        queue_text = "\\n".join(queue_lines[:25]) if queue_lines else "Kosong"
         publisher_state = "ACTIVE" if self.publisher.is_running() else "STOPPED"
         last_text = (
             f"{last['type']} • {last['title']} • {last['published_at']}"
@@ -384,7 +399,8 @@ class PaddockNews(commands.GroupCog, name="paddock"):
             f"**Artikel hari ini:** **{count}/{limit}**\n"
             f"**Sisa quota:** **{remaining}**\n"
             f"**Artikel terakhir:** {last_text}\n"
-            f"**Jenis artikel hari ini:** {types_text}\n\n"
+            f"**Jenis artikel hari ini:** {types_text}\n"
+            f"**Antrean / Queue:** **{len(queue_lines)}**\n{queue_text}\n\n"
             f"Presentation: Discord Embed • tanpa graphic image. "
             f"Forum starter post: Team Owner / Principal."
         ))
