@@ -316,11 +316,28 @@ def get_client():
             f"[MarketDiag] Drive name-list status={exact_list.status_code} body={exact_list.text[:8000]}",
             flush=True,
         )
+        target_meta = session.get(
+            "https://www.googleapis.com/drive/v3/files",
+            params={
+                "q": f"id = '{file_id}'",
+                "pageSize": 1,
+                "fields": "files(id,name,mimeType,driveId,resourceKey,permissionIds,permissions(id,type,emailAddress,role))",
+                "includeItemsFromAllDrives": "true",
+                "supportsAllDrives": "true",
+                "corpora": "allDrives",
+            },
+            timeout=15,
+        )
+        print(f"[MarketDiag] TARGET_META {target_meta.status_code} {target_meta.text[:5000]}", flush=True)
+        target_json = target_meta.json() if target_meta.ok else {}
+        target_files = target_json.get("files", [])
+        resource_key = target_files[0].get("resourceKey") if target_files else None
         market_get = session.get(
             f"https://www.googleapis.com/drive/v3/files/{file_id}",
             params={
                 "fields": "id,name,mimeType,driveId,trashed,webViewLink,resourceKey",
                 "supportsAllDrives": "true",
+                **({"resourceKey": resource_key} if resource_key else {}),
             },
             timeout=15,
         )
