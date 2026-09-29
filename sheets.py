@@ -355,8 +355,8 @@ def get_client():
         target_meta = session.get(
             "https://www.googleapis.com/drive/v3/files",
             params={
-                "q": f"name = '{file_id}'",
-                "pageSize": 10,
+                "q": f"id = '{file_id}'",
+                "pageSize": 1,
                 "fields": "files(id,name,mimeType,driveId,resourceKey,permissionIds,permissions(id,type,emailAddress,role))",
                 "includeItemsFromAllDrives": "true",
                 "supportsAllDrives": "true",
@@ -368,19 +368,57 @@ def get_client():
         target_json = target_meta.json() if target_meta.ok else {}
         target_files = target_json.get("files", [])
         resource_key = target_files[0].get("resourceKey") if target_files else None
+        resource_header = f"{file_id}/{resource_key}" if resource_key else None
+        market_headers = {"X-Goog-Drive-Resource-Keys": resource_header} if resource_header else {}
         market_get = session.get(
             f"https://www.googleapis.com/drive/v3/files/{file_id}",
             params={
                 "fields": "id,name,mimeType,driveId,trashed,webViewLink,resourceKey",
                 "supportsAllDrives": "true",
-                **({"resourceKey": resource_key} if resource_key else {}),
             },
+            headers=market_headers,
             timeout=15,
         )
         print(
-            f"[MarketDiag] Drive files.get+supportsAllDrives status={market_get.status_code} body={market_get.text[:2000]}",
+            f"[MarketDiag] Drive files.get+resourceKey status={market_get.status_code} resource_key={resource_key!r} body={market_get.text[:3000]}",
             flush=True,
         )
+        market_values = session.get(
+            f"https://sheets.googleapis.com/v4/spreadsheets/{file_id}/values/{urllib.parse.quote(MARKET_SHEET_NAME, safe='')}!A1:O12",
+            params={"valueRenderOption": "UNFORMATTED_VALUE"},
+            headers=market_headers,
+            timeout=15,
+        )
+        print(
+            f"[MarketDiag] Sheets values.get+resourceKey status={market_values.status_code} body={market_values.text[:3000]}",
+            flush=True,
+        )
+        try:
+            gviz_url = (
+                f"https://docs.google.com/spreadsheets/d/{file_id}/gviz/tq"
+                f"?tqx=out:csv&sheet={urllib.parse.quote(MARKET_SHEET_NAME, safe='')}"
+            )
+            with urlopen(Request(gviz_url, headers={"User-Agent": "VreeoBot/1.0"}), timeout=15) as gviz_resp:
+                gviz_raw = gviz_resp.read().decode("utf-8-sig")
+            print(
+                f"[MarketDiag] gviz status=200 bytes={len(gviz_raw)} head={gviz_raw[:1000]!r}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[MarketDiag] gviz probe failed: {type(exc).__name__}: {exc}", flush=True)
+        try:
+            export_url = (
+                f"https://docs.google.com/spreadsheets/d/{file_id}/export"
+                f"?format=csv&sheet={urllib.parse.quote(MARKET_SHEET_NAME, safe='')}"
+            )
+            with urlopen(Request(export_url, headers={"User-Agent": "VreeoBot/1.0"}), timeout=15) as export_resp:
+                export_raw = export_resp.read()
+            print(
+                f"[MarketDiag] public export status=200 bytes={len(export_raw)} head={export_raw[:300]!r}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[MarketDiag] public export probe failed: {type(exc).__name__}: {exc}", flush=True)
     except Exception as exc:
         print(f"[MarketDiag] API access diagnostic failed: {type(exc).__name__}: {exc}", flush=True)
 
