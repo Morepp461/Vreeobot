@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import random
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -153,8 +154,9 @@ class PollDraftView(discord.ui.View):
             await interaction.response.send_message("Minimal 2 jawaban.", ephemeral=True)
             return
         ends = datetime.now(timezone.utc) + timedelta(minutes=self.draft["minutes"]) if self.draft["minutes"] else None
+        poll_id = str(uuid.uuid4())
         row = {
-            "guild_id": str(interaction.guild_id), "channel_id": str(interaction.channel_id),
+            "id": poll_id, "guild_id": str(interaction.guild_id), "channel_id": str(interaction.channel_id),
             "question": self.draft["question"], "options": self.draft["options"],
             "poll_type": self.draft["poll_type"], "anonymous": self.draft["anonymous"],
             "ends_at": ends.isoformat() if ends else None, "created_by": str(interaction.user.id)
@@ -163,7 +165,7 @@ class PollDraftView(discord.ui.View):
         if not ok:
             await interaction.response.send_message("Poll gagal disimpan.", ephemeral=True)
             return
-        rows = await asyncio.to_thread(sheets.supabase_select, "polls", f"?guild_id=eq.{interaction.guild_id}&created_by=eq.{interaction.user.id}&order=created_at.desc&limit=1")
+        rows = await asyncio.to_thread(sheets.supabase_select, "polls", f"?id=eq.{poll_id}&limit=1")
         if not isinstance(rows, list) or not rows:
             await interaction.response.send_message("Poll tersimpan tapi ID-nya tidak terbaca.", ephemeral=True)
             return
