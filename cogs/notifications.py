@@ -209,19 +209,17 @@ class Notifications(commands.Cog):
             lines.append(f"{'ON' if row.get(_category_column(key)) else 'OFF'} • {label}")
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
-    async def _race_notification(self, row: dict, member: dict, race: dict, results: list[dict], include_race: bool = True) -> str | None:
+    async def _race_notification(self, row: dict, member: dict, race: dict, races: list[dict], results: list[dict], include_race: bool = True) -> str | None:
         driver = str(member.get("name", "")).strip()
         if not driver:
             return None
         division = str(member.get("division", "")).strip()
-        scoped_races, scoped_results = filter_race_division(
-            [race], [r for r in results if str(r.get("race_id")) == str(race.get("race_id"))],
-            division,
-        )
+        scoped_races, scoped_results = filter_race_division(races, results, division)
         if not scoped_races:
             return None
+        current_results = [r for r in scoped_results if str(r.get("race_id")) == str(race.get("race_id"))]
         result = next(
-            (r for r in scoped_results if str(r.get("driver", "")).casefold() == driver.casefold()),
+            (r for r in current_results if str(r.get("driver", "")).casefold() == driver.casefold()),
             None,
         )
         if not result:
@@ -315,6 +313,7 @@ class Notifications(commands.Cog):
                             row,
                             member,
                             latest_race,
+                            races,
                             results,
                             include_race="race" in active_categories,
                         )
