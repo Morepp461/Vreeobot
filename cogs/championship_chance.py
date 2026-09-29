@@ -138,24 +138,36 @@ class ChampionshipChance(commands.Cog):
     @app_commands.command(name="championship-chance", description="Lihat indeks peluang matematis WDC dan WCC.")
     @app_commands.choices(division=DIVISIONS)
     @app_commands.describe(division="Opsional: batasi hasil ke satu division.")
+    @app_commands.guild_only()
     async def championship_chance(self, interaction: discord.Interaction, division: app_commands.Choice[str] | None = None):
         await interaction.response.defer(thinking=True)
         guild_id, season = str(interaction.guild_id), await asyncio.to_thread(_season_number)
         cfg = await asyncio.to_thread(get_config, guild_id, season)
         if not cfg:
-            await interaction.followup.send("Admin belum mengatur sisa round dan Sprint untuk season ini.", ephemeral=True)
-            return
-        try:
-            data = await asyncio.to_thread(
-                _calculate, guild_id, season, cfg["remaining_rounds"], cfg["remaining_sprints"],
-                division.value if division else None,
+            await interaction.followup.send(
+                "Admin belum mengatur sisa round dan Sprint untuk season ini.",
+                ephemeral=True,
             )
+            return
+        divisions = [division.value] if division else ["Premio", "Zwei"]
+        try:
+            data_list = []
+            for target_division in divisions:
+                data_list.append(await asyncio.to_thread(
+                    _calculate,
+                    guild_id,
+                    season,
+                    cfg["remaining_rounds"],
+                    cfg["remaining_sprints"],
+                    target_division,
+                ))
         except Exception as exc:
             await interaction.followup.send(
-                f"Championship Chance gagal membaca data: {type(exc).__name__}: {exc}", ephemeral=True
+                f"Championship Chance gagal membaca data: {type(exc).__name__}: {exc}",
+                ephemeral=True,
             )
             return
-        await interaction.followup.send(embed=_embed(data))
+        await interaction.followup.send(embeds=[_embed(data) for data in data_list])
 
 
 async def setup(bot: commands.Bot):
