@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import asyncio
+import random
+import re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+import sheets
+
+def q(v: str) -> str:
+    return quote(str(v), safe="")
+
+def gid(i: discord.Interaction) -> str:
+    return str(i.guild_id)
+
+def render(text: str, member: discord.Member) -> str:
+    return text.replace("{user}", member.mention).replace("{user_name}", member.display_name).replace("{server}", member.guild.name)[:2000]
+
+class WelcomeGroup(commands.GroupCog, name="welcome"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="setup", description="Konfigurasi Welcome System Pro")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def setup(self, interaction: discord.Interaction, channel: discord.TextChannel, message: str, dm_message: str = "", enabled: bool = True):
+        if len(message) > 2000 or len(dm_message) > 2000:
+            await interaction.response.send_message("Pesan maksimal 2000 karakter.", ephemeral=True)
+            return
+        row = {
+            "guild_id": gid(interaction), "channel_id": str(channel.id),
+            "message": message, "dm_message": dm_message or None,
+            "role_ids": [], "enabled": enabled, "updated_by": str(interaction.user.id)
+        }
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "welcome_configs", [row], "guild_id")
+        await interaction.response.send_message("Welcome System disimpan." if ok else "Gagal menyimpan.", ephemeral=True)
+
+    @app_commands.command(name="off", description="Matikan Welcome System")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def off(self, interaction: discord.Interaction):
+        row = {"guild_id": gid(interaction), "enabled": False, "updated_by": str(interaction.user.id)}
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "welcome_configs", [row], "guild_id")
+        await interaction.response.send_message("Welcome dimatikan." if ok else "Gagal.", ephemeral=True)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "welcome_configs",
+            f"?guild_id=eq.{q(member.guild.id)}&enabled=eq.true&limit=1"
+        )
+        if not isinstance(rows, list) or not rows:
+            return
+        cfg = rows[0]
+        channel = member.guild.get_channel(int(cfg["channel_id"])) if cfg.get("channel_id") else None
+        if isinstance(channel, discord.TextChannel):
+            try:
+                await channel.send(render(str(cfg.get("message") or ""), member))
+            except discord.HTTPException:
+                pass
+        if cfg.get("dm_message"):
+            try:
+                await member.send(render(str(cfg["dm_message"]), member))
+            except discord.HTTPException:
+                pass
+        for role_id in cfg.get("role_ids", []):
+            role = member.guild.get_role(int(role_id))
+            if role:
+                try:
+                    await member.add_roles(role, reason="Vreeobot Welcome System")
+                except discord.HTTPException:
+                    pass
+
+class EmbedGroup(commands.GroupCog, name="embed"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="send", description="Kirim custom embed")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def send(
+        self, interaction: discord.Interaction, channel: discord.TextChannel,
+        title: str, description: str, color: str = "#5865F2",
+        footer: str = "", image_url: str = ""
+    ):
+        if len(title) > 256 or len(description) > 4096:
+            await interaction.response.send_message("Title maksimal 256 dan description 4096 karakter.", ephemeral=True)
+            return
+        try:
+            value = int(color.lstrip("#"), 16)
+            if not 0 <= value <= 0xFFFFFF:
+                raise ValueError
+        except ValueError:
+            await interaction.response.send_message("Color harus hex seperti #5865F2.", ephemeral=True)
+            return
+        embed = discord.Embed(title=title, description=description, color=value)
+        if footer:
+            embed.set_footer(text=footer[:2048])
+        if image_url:
+            embed.set_image(url=image_url)
+        try:
+            await channel.send(embed=embed)
+        except discord.HTTPException:
+            await interaction.response.send_message("Discord menolak embed/URL tersebut.", ephemeral=True)
+            return
+        await interaction.response.send_message("Embed terkirim.", ephemeral=True)
+
+class PollAddModal(discord.ui.Modal, title="Tambah Jawaban Poll"):
+    option = discord.ui.TextInput(label="Jawaban", max_length=100, required=True)
+
+    def __init__(self, draft):
+        super().__init__()
+        self.draft = draft
+
+    async def on_submit(self, interaction: discord.Interaction):
+        value = self.option.value.strip()
+        if not value or value.casefold() in {x.casefold() for x in self.draft["options"]}:
+            await interaction.response.send_message("Jawaban kosong atau duplikat.", ephemeral=True)
+            return
+        self.draft["options"].append(value)
+        await interaction.response.edit_message(embed=poll_draft_embed(self.draft), view=PollDraftView(self.draft))
+
+def poll_draft_embed(draft):
+    opts = draft["options"]
+    shown = "\n".join(f"{i+1}. {x}" for i, x in enumerate(opts[:20])) or "Belum ada jawaban."
+    if len(opts) > 20:
+        shown += f"\n… +{len(opts)-20} lainnya"
+    e = discord.Embed(title="Poll Builder", description=f"**{draft['question']}**\n\n{shown}")
+    e.set_footer(text=f"{len(opts)} jawaban • {draft['poll_type']} • {'anonim' if draft['anonymous'] else 'publik'}")
+    return e
+
+class PollDraftView(discord.ui.View):
+    def __init__(self, draft):
+        super().__init__(timeout=900)
+        self.draft = draft
+
+    @discord.ui.button(label="Tambah Jawaban", style=discord.ButtonStyle.primary)
+    async def add_option(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(PollAddModal(self.draft))
+
+    @discord.ui.button(label="Hapus Terakhir", style=discord.ButtonStyle.secondary)
+    async def remove_option(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.draft["options"]:
+            self.draft["options"].pop()
+        await interaction.response.edit_message(embed=poll_draft_embed(self.draft), view=self)
+
+    @discord.ui.button(label="Publish", style=discord.ButtonStyle.success)
+    async def publish(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if len(self.draft["options"]) < 2:
+            await interaction.response.send_message("Minimal 2 jawaban.", ephemeral=True)
+            return
+        ends = datetime.now(timezone.utc) + timedelta(minutes=self.draft["minutes"]) if self.draft["minutes"] else None
+        row = {
+            "guild_id": str(interaction.guild_id), "channel_id": str(interaction.channel_id),
+            "question": self.draft["question"], "options": self.draft["options"],
+            "poll_type": self.draft["poll_type"], "anonymous": self.draft["anonymous"],
+            "ends_at": ends.isoformat() if ends else None, "created_by": str(interaction.user.id)
+        }
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "polls", [row], "id")
+        if not ok:
+            await interaction.response.send_message("Poll gagal disimpan.", ephemeral=True)
+            return
+        rows = await asyncio.to_thread(sheets.supabase_select, "polls", f"?guild_id=eq.{interaction.guild_id}&created_by=eq.{interaction.user.id}&order=created_at.desc&limit=1")
+        if not isinstance(rows, list) or not rows:
+            await interaction.response.send_message("Poll tersimpan tapi ID-nya tidak terbaca.", ephemeral=True)
+            return
+        poll = rows[0]
+        msg = await interaction.channel.send(embed=poll_embed(poll, []), view=PollView(poll))
+        await asyncio.to_thread(
+            sheets.supabase_upsert, "polls",
+            [{**poll, "message_id": str(msg.id)}], "id"
+        )
+        await interaction.response.edit_message(content="Poll published.", embed=poll_draft_embed(self.draft), view=None)
+
+class PollView(discord.ui.View):
+    def __init__(self, poll, page=0):
+        super().__init__(timeout=None)
+        self.poll = poll
+        self.page = page
+        options = poll.get("options") or []
+        start = page * 25
+        for idx, label in list(enumerate(options[start:start+25], start=start)):
+            self.add_item(PollSelect(self, idx, str(label)))
+        if start + 25 < len(options):
+            self.add_item(PollPage(self, "next"))
+        if page > 0:
+            self.add_item(PollPage(self, "prev"))
+
+class PollSelect(discord.ui.Select):
+    def __init__(self, parent, index, label):
+        self.parent_view = parent
+        self.index = index
+        super().__init__(placeholder="Pilih jawaban...", options=[discord.SelectOption(label=label[:100], value=str(index))], min_values=1, max_values=1)
+
+    async def callback(self, interaction: discord.Interaction):
+        poll = self.parent_view.poll
+        if poll.get("closed"):
+            await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
+            return
+        try:
+            idx = int(self.values[0])
+        except ValueError:
+            await interaction.response.send_message("Pilihan invalid.", ephemeral=True)
+            return
+        existing = await asyncio.to_thread(sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}")
+        if poll.get("poll_type") == "single" and existing:
+            await interaction.response.send_message("Kamu sudah vote.", ephemeral=True)
+            return
+        await asyncio.to_thread(
+            sheets.supabase_upsert, "poll_votes",
+            [{"poll_id": poll["id"], "user_id": str(interaction.user.id), "option_index": idx}],
+            "poll_id,user_id,option_index"
+        )
+        votes = await asyncio.to_thread(sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}")
+        await interaction.response.edit_message(embed=poll_embed(poll, votes or []), view=self.parent_view)
+
+class PollPage(discord.ui.Button):
+    def __init__(self, parent, direction):
+        self.parent_view = parent
+        self.direction = direction
+        super().__init__(label="Next" if direction == "next" else "Prev", style=discord.ButtonStyle.secondary)
+
+    async def callback(self, interaction: discord.Interaction):
+        page = self.parent_view.page + (1 if self.direction == "next" else -1)
+        await interaction.response.edit_message(view=PollView(self.parent_view.poll, max(0, page)))
+
+def poll_embed(poll, votes):
+    counts = [0] * len(poll.get("options") or [])
+    for v in votes:
+        try:
+            idx = int(v.get("option_index"))
+            if 0 <= idx < len(counts):
+                counts[idx] += 1
+        except (TypeError, ValueError):
+            pass
+    total = sum(counts)
+    lines = []
+    for i, label in enumerate(poll.get("options") or []):
+        pct = (counts[i] / total * 100) if total else 0
+        lines.append(f"{i+1}. **{label}** — {counts[i]} ({pct:.0f}%)")
+    return discord.Embed(title="Poll", description=f"**{poll.get('question')}**\n\n" + "\n".join(lines))
+
+class PollGroup(commands.GroupCog, name="poll"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="create", description="Buat poll dengan builder interaktif")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.choices(poll_type=[
+        app_commands.Choice(name="Single choice", value="single"),
+        app_commands.Choice(name="Multiple choice", value="multiple"),
+    ])
+    async def create(
+        self, interaction: discord.Interaction, question: str,
+        poll_type: app_commands.Choice[str], minutes: int = 0, anonymous: bool = False
+    ):
+        if not 2 <= len(question.strip()) <= 300:
+            await interaction.response.send_message("Question 2-300 karakter.", ephemeral=True)
+            return
+        draft = {"question": question.strip(), "poll_type": poll_type.value, "minutes": max(0, min(minutes, 10080)), "anonymous": anonymous, "options": []}
+        await interaction.response.send_message(embed=poll_draft_embed(draft), view=PollDraftView(draft), ephemeral=True)
+
+class GuessView(discord.ui.View):
+    def __init__(self, members, answer_id):
+        super().__init__(timeout=45)
+        self.members = members
+        self.answer_id = answer_id
+        options = [discord.SelectOption(label=m.display_name[:100], value=str(m.id)) for m in members[:25]]
+        if options:
+            self.add_item(GuessSelect(self, options))
+
+class GuessSelect(discord.ui.Select):
+    def __init__(self, view, options):
+        self.guess_view = view
+        super().__init__(placeholder="Tebak member...", options=options)
+
+    async def callback(self, interaction):
+        if int(self.values[0]) == self.guess_view.answer_id:
+            await interaction.response.edit_message(content=f"Benar: <@{self.guess_view.answer_id}>", view=None)
+        else:
+            await interaction.response.send_message("Salah.", ephemeral=True)
+
+class FunGroup(commands.GroupCog, name="fun"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="guess-member", description="Tebak member secara acak")
+    async def guess_member(self, interaction: discord.Interaction):
+        members = [m for m in interaction.guild.members if not m.bot]
+        if len(members) < 2:
+            await interaction.response.send_message("Butuh minimal 2 member.", ephemeral=True)
+            return
+        answer = random.choice(members)
+        choices = [answer] + random.sample([m for m in members if m.id != answer.id], min(24, len(members)-1))
+        random.shuffle(choices)
+        roles = [r.name for r in answer.roles if r.name != "@everyone"]
+        clue = f"Roles: {len(roles)} • Joined: {answer.joined_at.strftime('%Y-%m-%d') if answer.joined_at else 'unknown'}"
+        await interaction.response.send_message(f"**Guess the Member**\nClue: {clue}", view=GuessView(choices, answer.id))
+
+    @app_commands.command(name="lore", description="Generate lore member/server")
+    async def lore(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        target = member or interaction.user
+        templates = [
+            f"{target.display_name} awalnya cuma datang buat lihat-lihat. Tiga minggu kemudian, namanya sudah muncul di hampir setiap cerita server.",
+            f"Menurut arsip yang tidak pernah ditemukan, {target.display_name} adalah orang pertama yang tahu kalau kekacauan hari ini akan terjadi.",
+            f"{target.display_name} tidak mencari lore. Lore yang terus menemukan {target.display_name}.",
+            f"Konon {target.display_name} punya satu aturan: jangan panik sebelum semua orang lain panik dulu.",
+        ]
+        await interaction.response.send_message(random.choice(templates))
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(WelcomeGroup(bot))
+    await bot.add_cog(EmbedGroup(bot))
+    await bot.add_cog(PollGroup(bot))
+    await bot.add_cog(FunGroup(bot))
