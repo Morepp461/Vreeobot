@@ -205,7 +205,7 @@ class ActivityGroup(commands.GroupCog, name="activity"):
             return
         now = datetime.now(WIB)
         for cfg in settings:
-            if int(cfg.get("activity_weekday", 1)) != now.weekday() or int(cfg.get("activity_hour", 9)) != now.hour or not cfg.get("activity_channel_id"):
+            if int(cfg.get("activity_weekday", 1)) != now.weekday() or now.hour < int(cfg.get("activity_hour", 9)) or not cfg.get("activity_channel_id"):
                 continue
             key = f"{now.isocalendar().year}-W{now.isocalendar().week:02d}"
             if cfg.get("last_digest_key") == key:
