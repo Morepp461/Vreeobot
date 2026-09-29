@@ -725,7 +725,7 @@ async def publish_session_news(
     try:
         published = 1 if await _publish_immediate_story(
             bot, guild_id, session_id, stories[0][0], stories[0][1],
-            enforce_daily_limit=False,
+            enforce_daily_limit=True,
         ) else 0
     except Exception as exc:
         print(f"Immediate session news error: {exc}")
