@@ -1468,13 +1468,12 @@ def add_development_points(sheet_name: str, scope: str, amount: int) -> dict:
 def sync_market_race_scores(
     performance: dict[str, float],
     achievement: dict[str, float],
-    adjustments: dict[str, float] | None = None,
 ) -> None:
     """Sync race-derived Market Value inputs with idempotent retries."""
     last_error = None
     for attempt in range(4):
         try:
-            _sync_market_race_scores_once(performance, achievement, adjustments)
+            _sync_market_race_scores_once(performance, achievement)
             return
         except Exception as exc:
             last_error = exc
