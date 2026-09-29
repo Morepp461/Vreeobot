@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import uuid
 import urllib.parse
 from urllib.error import HTTPError, URLError
@@ -222,6 +223,20 @@ def _market_records() -> list[list]:
     records = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     _MARKET_RECORD_CACHE = (now, records)
     return records
+
+def get_all_values_with_retry(worksheet, *args, max_retries: int = 3, max_backoff: float = 8.0, **kwargs):
+    """Read worksheet values with bounded exponential backoff for HTTP 429."""
+    for attempt in range(max_retries + 1):
+        try:
+            return worksheet.get_all_values(*args, **kwargs)
+        except gspread.exceptions.APIError as exc:
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            if status != 429 or attempt >= max_retries:
+                raise
+            delay = min((2 ** attempt) + random.random(), max_backoff)
+            time.sleep(delay)
+
 
 def _cache_get(key: str):
     item = _READ_CACHE.get(key)
