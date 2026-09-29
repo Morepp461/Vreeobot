@@ -209,11 +209,7 @@ class Notifications(commands.Cog):
             lines.append(f"{'ON' if row.get(_category_column(key)) else 'OFF'} • {label}")
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
-    async def _race_notification(self, guild_id: str, user_id: str, row: dict, race: dict, results: list[dict], include_race: bool = True) -> str | None:
-        members = await asyncio.to_thread(sheets.get_all_members_live)
-        member = next((m for m in members if str(m.get("discord_user_id")) == user_id), None)
-        if not member:
-            return None
+    async def _race_notification(self, row: dict, member: dict, race: dict, results: list[dict], include_race: bool = True) -> str | None:
         driver = str(member.get("name", "")).strip()
         if not driver:
             return None
@@ -272,11 +268,17 @@ class Notifications(commands.Cog):
                 }
                 state = await self._current_state(guild_id, needed)
                 races, results = ([], [])
+                member_map = {}
                 if {"race", "championship"} & needed:
                     races, results = await asyncio.to_thread(
                         lambda: (get_all_races(guild_id), get_all_results(guild_id))
                     )
-                latest_race = races[-1] if races else None
+                    members = await asyncio.to_thread(sheets.get_all_members_live)
+                    member_map = {
+                        str(m.get("discord_user_id")): m
+                        for m in members
+                        if m.get("discord_user_id")
+                    }
 
                 for row in rows:
                     active_categories = {
@@ -294,12 +296,24 @@ class Notifications(commands.Cog):
 
                     changed = []
                     updates = dict(row)
-                    race_key = state["race"]
-                    if latest_race and {"race", "championship"} & active_categories and race_key and race_key != row.get("last_race_key"):
+                    member = member_map.get(str(row["user_id"]))
+                    user_races = races
+                    if member:
+                        division = str(member.get("division", "")).strip().casefold()
+                        if division in {"premio", "zwei"}:
+                            user_races = [
+                                race for race in races
+                                if str(race.get("division", "")).strip().casefold() == division
+                            ]
+                    latest_race = user_races[-1] if user_races else None
+                    race_key = (
+                        f"{latest_race.get('race_id','')}|{latest_race.get('imported_at','')}"
+                        if latest_race else ""
+                    )
+                    if latest_race and member and {"race", "championship"} & active_categories and race_key and race_key != row.get("last_race_key"):
                         text = await self._race_notification(
-                            guild_id,
-                            str(row["user_id"]),
                             row,
+                            member,
                             latest_race,
                             results,
                             include_race="race" in active_categories,
