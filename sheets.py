@@ -992,7 +992,7 @@ def get_market_overview() -> list[tuple[str, object]]:
 
 # ---------- Member + Development access ----------
 
-MEMBERS_HEADER = ["Discord User ID", "Member ID", "Nama", "Role", "Team", "Kategori", "Status"]
+MEMBERS_HEADER = ["Discord User ID", "Member ID", "Nama", "Role", "Team", "Kategori", "Status", "Division"]
 
 
 def get_development_spreadsheet():
@@ -1119,6 +1119,7 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
                 "team": str(row.get("team_name") or "").strip(),
                 "category": str(row.get("category") or "").strip(),
                 "status": str(row.get("status") or "").strip(),
+                "division": "",
             }
     ws = get_members_sheet()
     records = ws.get_all_values()
@@ -1136,11 +1137,12 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
                 "team": row[4].strip(),
                 "category": row[5].strip(),
                 "status": row[6].strip(),
+                "division": row[7].strip() if len(row) > 7 else "",
             }
     return None
 
 def get_all_members_live() -> list[dict]:
-    """Read the master Members sheet directly, bypassing the Supabase read cache."""
+    """Read the master Members sheet directly, including explicit Division."""
     ws = get_members_sheet()
     result = []
     for row in ws.get_all_values()[1:]:
@@ -1154,107 +1156,45 @@ def get_all_members_live() -> list[dict]:
             "team": str(row[4]).strip(),
             "category": str(row[5]).strip(),
             "status": str(row[6]).strip(),
+            "division": str(row[7]).strip() if len(row) > 7 else "",
         })
     return result
 
 
 def get_race_roster(division: str) -> dict[str, list[str]]:
-    """Return the current event roster from live Members + Development sheets."""
+    """Return the current event roster from the Members sheet's explicit Division."""
     division_key = str(division or "").strip().casefold()
+    if division_key not in {"premio", "zwei"}:
+        return {"drivers": [], "teams": []}
 
-    # Race input must see member changes immediately. Do not use the normal
-    # Supabase-backed member cache here because the master Members sheet can be
-    # edited independently between race events.
     members = get_all_members_live()
-    active = [
+    active_drivers = [
         m for m in members
         if m.get("status", "").strip().casefold() in {"", "active"}
+        and (
+            "driver" in m.get("category", "").casefold()
+            or "driver" in m.get("role", "").casefold()
+        )
     ]
-    driver_members = [
-        m for m in active
-        if "driver" in m.get("category", "").casefold()
-        or "driver" in m.get("role", "").casefold()
+
+    selected = [
+        m for m in active_drivers
+        if m.get("division", "").strip().casefold() == division_key
+        and m.get("name", "").strip()
+        and m.get("team", "").strip()
     ]
-    team_names = sorted(
-        {m["team"].strip() for m in active if m.get("team", "").strip()},
-        key=str.casefold,
-    )
-    all_driver_names = sorted(
-        {m["name"].strip() for m in driver_members if m.get("name", "").strip()},
-        key=str.casefold,
-    )
 
-    try:
-        workbook = get_development_spreadsheet()
-        worksheets = workbook.worksheets()
-        driver_by_key = {
-            m["name"].strip().casefold(): m
-            for m in driver_members
-            if m.get("name", "").strip()
-        }
-        premio_drivers: set[str] = set()
-        zwei_drivers: set[str] = set()
-        division_teams: set[str] = set()
+    return {
+        "drivers": sorted(
+            {m["name"].strip() for m in selected},
+            key=str.casefold,
+        ),
+        "teams": sorted(
+            {m["team"].strip() for m in selected},
+            key=str.casefold,
+        ),
+    }
 
-        team_titles = {name.casefold() for name in team_names}
-        for index, ws in enumerate(worksheets):
-            team = next(
-                (name for name in team_names if name.casefold() == ws.title.strip().casefold()),
-                None,
-            )
-            if not team:
-                continue
-
-            block_drivers = []
-            for driver_ws in worksheets[index + 1:]:
-                title_key = driver_ws.title.strip().casefold()
-                if title_key in team_titles:
-                    break
-                member = driver_by_key.get(title_key)
-                if member:
-                    block_drivers.append(member)
-                if len(block_drivers) >= 4:
-                    break
-
-            # Division is determined by slot order, not by current driver
-            # count. A team with 1/2/3 active drivers keeps the same slot
-            # semantics; there is no special-case assumption that a short team
-            # belongs entirely to Zwei.
-            premio_block = block_drivers[:2]
-            zwei_block = block_drivers[2:4]
-
-            for member in premio_block:
-                premio_drivers.add(member["name"])
-            for member in zwei_block:
-                zwei_drivers.add(member["name"])
-
-            if division_key == "premio" and premio_block:
-                division_teams.add(team)
-            elif division_key == "zwei" and zwei_block:
-                division_teams.add(team)
-
-        if division_key == "premio":
-            selected_drivers = premio_drivers
-            selected_teams = division_teams
-        elif division_key == "zwei":
-            selected_drivers = zwei_drivers
-            selected_teams = division_teams
-        else:
-            selected_drivers = set(all_driver_names)
-            selected_teams = set(team_names)
-
-        return {
-            "drivers": sorted(selected_drivers, key=str.casefold),
-            "teams": sorted(selected_teams, key=str.casefold),
-        }
-    except Exception:
-        # Never silently broaden a selected division to all active drivers.
-        if division_key in {"premio", "zwei"}:
-            return {"drivers": [], "teams": []}
-        return {
-            "drivers": all_driver_names,
-            "teams": team_names,
-        }
 
 def get_all_members() -> list[dict]:
     key = "all_members"
@@ -1272,6 +1212,7 @@ def get_all_members() -> list[dict]:
                 "team": str(row.get("team_name") or "").strip(),
                 "category": str(row.get("category") or "").strip(),
                 "status": str(row.get("status") or "").strip(),
+                "division": "",
             } for row in sb if str(row.get("name") or "").strip()]
             return _cache_set(key, result)
     ws = get_members_sheet()
@@ -1287,6 +1228,7 @@ def get_all_members() -> list[dict]:
             "team": row[4].strip(),
             "category": row[5].strip(),
             "status": row[6].strip(),
+            "division": row[7].strip() if len(row) > 7 else "",
         })
     return _cache_set(key, result)
 
