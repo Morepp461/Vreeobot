@@ -708,7 +708,9 @@ def _manual_roster_data(division: str) -> tuple[list[str], dict[str, str]]:
     allowed = {name.casefold() for name in known_drivers}
     team_map: dict[str, str] = {}
     try:
-        members = sheets.get_all_members()
+        # Manual race input must use the same live Members Sheet source as the
+        # event roster. get_all_members() may be backed by stale Supabase data.
+        members = sheets.get_all_members_live()
     except Exception:
         members = []
     for member in members:
@@ -756,12 +758,15 @@ def _manual_validation_errors(view: "ManualRaceInputView") -> list[str]:
         if not driver:
             errors.append(f"Baris {index}: driver belum dipilih.")
             continue
+        status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
         if not str(row.get("team", "")).strip():
             errors.append(f"{driver}: team tidak ditemukan di roster.")
-        driver_number = str(row.get("driver_number", "")).strip()
-        if not re.fullmatch(r"\d+", driver_number):
-            errors.append(f"{driver}: Driver Number harus angka.")
-        status = str(row.get("status", "FINISHED")).strip().upper() or "FINISHED"
+        if status in {"DNS", "DSQ"}:
+            # DNS/DSQ did not take part in the race, so no race result fields
+            # beyond the status are required.
+            continue
+        if status in {"DNF", "FINISHED"} and not str(row.get("grid", "")).strip():
+            errors.append(f"{driver}: grid belum diisi.")
         if status in {"DNS", "DSQ"}:
             pos = str(row.get("pos", "")).strip().upper()
             if pos and pos != "DNF" and not re.fullmatch(r"\d+", pos):
@@ -858,11 +863,30 @@ def _manual_preview_embed(view: "ManualRaceInputView") -> discord.Embed:
 
 
 class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
-    position = discord.ui.TextInput(label="Posisi / Status", placeholder="Contoh: 1, DNF, DNS, DSQ, atau kosong", required=False, max_length=4)
-    driver_number = discord.ui.TextInput(label="Driver Number", placeholder="Contoh: 44", required=True, max_length=4)
-    grid = discord.ui.TextInput(label="Grid", placeholder="Contoh: 3", required=True, max_length=3)
-    time = discord.ui.TextInput(label="Time", placeholder="Contoh: 1:32.865", required=False, max_length=20)
-    gap = discord.ui.TextInput(label="Gap", placeholder="Contoh: +0.639 atau +2 Laps", required=False, max_length=20)
+    position = discord.ui.TextInput(
+        label="Posisi / Status",
+        placeholder="Contoh: 1, DNF, DNS, DSQ",
+        required=False,
+        max_length=4,
+    )
+    grid = discord.ui.TextInput(
+        label="Grid",
+        placeholder="Kosongkan untuk DNS / DSQ",
+        required=False,
+        max_length=3,
+    )
+    time = discord.ui.TextInput(
+        label="Time",
+        placeholder="Kosongkan untuk DNS / DSQ",
+        required=False,
+        max_length=20,
+    )
+    gap = discord.ui.TextInput(
+        label="Gap",
+        placeholder="Kosongkan untuk DNS / DSQ",
+        required=False,
+        max_length=20,
+    )
 
     def __init__(self, view: "ManualRaceInputView", row_index: int):
         super().__init__()
@@ -870,7 +894,6 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         self.row_index = row_index
         row = view.parsed.results[row_index]
         self.position.default = str(row.get("pos", ""))
-        self.driver_number.default = str(row.get("driver_number", ""))
         self.grid.default = str(row.get("grid", ""))
         self.time.default = str(row.get("time", ""))
         self.gap.default = str(row.get("gap", ""))
@@ -878,7 +901,6 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
     async def on_submit(self, interaction: discord.Interaction):
         row = self.input_view.parsed.results[self.row_index]
         position = str(self.position.value).strip().upper()
-        driver_number = str(self.driver_number.value).strip()
         grid = str(self.grid.value).strip()
         raw_time = str(self.time.value).strip()
         raw_gap = str(self.gap.value).strip()
@@ -891,27 +913,28 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
         if position and position != "DNF" and not re.fullmatch(r"\d+", position):
             await interaction.response.send_message("❌ Posisi harus angka, DNF, DNS, atau DSQ.", ephemeral=True)
             return
-        if not re.fullmatch(r"\d+", driver_number):
-            await interaction.response.send_message("❌ Driver Number harus angka.", ephemeral=True)
-            return
-        if not re.fullmatch(r"\d+", grid):
-            await interaction.response.send_message("❌ Grid harus angka.", ephemeral=True)
-            return
-        grid_value = int(grid)
-        if grid_value < 0 or grid_value > len(self.input_view.known_drivers):
-            await interaction.response.send_message(
-                f"❌ Grid harus berada di antara 0 dan {len(self.input_view.known_drivers)}.",
-                ephemeral=True,
-            )
-            return
+        if status not in {"DNS", "DSQ"}:
+            if not re.fullmatch(r"\d+", grid):
+                await interaction.response.send_message("❌ Grid harus angka.", ephemeral=True)
+                return
+            grid_value = int(grid)
+            if grid_value < 0 or grid_value > len(self.input_view.known_drivers):
+                await interaction.response.send_message(
+                    f"❌ Grid harus berada di antara 0 dan {len(self.input_view.known_drivers)}.",
+                    ephemeral=True,
+                )
+                return
         if position == "DNF" and status == "FINISHED":
             status = "DNF"
         if status not in {"FINISHED", "DNF", "DNS", "DSQ"}:
             await interaction.response.send_message("❌ Status hanya FINISHED, DNF, DNS, atau DSQ.", ephemeral=True)
             return
-        if status == "DNS" and position == "DNF":
+        if status in {"DNS", "DSQ"}:
             position = ""
-        if status in {"DNS", "DSQ"} and not position:
+            grid = ""
+            raw_time = ""
+            raw_gap = ""
+        elif status == "DNS" and position == "DNF":
             position = ""
 
         normalized_time = _normalize_time(raw_time) if raw_time else ""
@@ -927,7 +950,7 @@ class ManualResultModal(discord.ui.Modal, title="Input Hasil Driver"):
             return
 
         row["pos"] = position
-        row["driver_number"] = driver_number
+        row["driver_number"] = ""
         row["grid"] = grid
         row["time"] = normalized_time
         row["gap"] = normalized_gap
