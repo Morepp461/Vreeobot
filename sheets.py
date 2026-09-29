@@ -284,6 +284,22 @@ def get_client():
             f"[MarketDiag] Sheets spreadsheets.get status={sheets_resp.status_code} body={sheets_resp.text[:500]}",
             flush=True,
         )
+        list_resp = session.get(
+            "https://www.googleapis.com/drive/v3/files",
+            params={
+                "q": "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
+                "pageSize": 20,
+                "fields": "files(id,name,mimeType,driveId,owners(emailAddress),trashed,webViewLink)",
+                "includeItemsFromAllDrives": "true",
+                "supportsAllDrives": "true",
+                "corpora": "allDrives",
+            },
+            timeout=15,
+        )
+        print(
+            f"[MarketDiag] Drive files.list status={list_resp.status_code} body={list_resp.text[:4000]}",
+            flush=True,
+        )
     except Exception as exc:
         print(f"[MarketDiag] API access diagnostic failed: {type(exc).__name__}: {exc}", flush=True)
 
