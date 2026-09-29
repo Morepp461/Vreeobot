@@ -1141,7 +1141,21 @@ class ManualRaceInputView(discord.ui.View):
                     fallback_rows=self.parsed.results,
                 )
             else:
-                news_result = await publish_session_news(interaction.client, self.guild_id, record_id)
+                news_result = await publish_session_news(
+                    interaction.client,
+                    self.guild_id,
+                    record_id,
+                    fallback_session={
+                        "session_id": record_id,
+                        "session_type": self.session_type,
+                        "round": self.round_no,
+                        "division": self.division,
+                        "circuit": self.parsed.circuit,
+                        "fastest_lap_driver": getattr(self.parsed, "fastest_lap_driver", ""),
+                        "fastest_lap_time": getattr(self.parsed, "fastest_lap_time", ""),
+                    },
+                    fallback_rows=self.parsed.results,
+                )
         except Exception as exc:
             print(f"Manual {self.session_type} news publish error: {exc}")
 
