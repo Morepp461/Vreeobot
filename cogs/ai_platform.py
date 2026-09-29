@@ -150,7 +150,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
 
     @app_commands.command(name="create", description="Buat custom AI Agent")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def create(self, interaction: discord.Interaction, name: str, instructions: str, trigger_mode: str = "manual"):
+    async def create(self, interaction: discord.Interaction, name: str, instructions: str, trigger_mode: str = "manual", actions: str = "reply"):
         name = name.strip()
         if not 2 <= len(name) <= 60 or not instructions.strip():
             await interaction.response.send_message("Nama 2-60 karakter dan instructions wajib.", ephemeral=True)
@@ -158,9 +158,14 @@ class AgentGroup(commands.GroupCog, name="agent"):
         if trigger_mode not in {"manual", "mention"}:
             await interaction.response.send_message("Trigger hanya manual atau mention.", ephemeral=True)
             return
+        action_set = [x.strip().casefold() for x in actions.split(",") if x.strip()]
+        allowed_actions = {"reply", "pin", "delete"}
+        if not action_set or any(x not in allowed_actions for x in action_set):
+            await interaction.response.send_message("Actions yang tersedia: reply,pin,delete.", ephemeral=True)
+            return
         row = {
             "guild_id": gid(interaction), "name": name, "description": "",
-            "instructions": instructions[:12000], "knowledge": [], "actions": ["reply"],
+            "instructions": instructions[:12000], "knowledge": [], "actions": action_set,
             "trigger_mode": trigger_mode, "channel_ids": [], "enabled": True,
             "created_by": str(interaction.user.id),
         }
@@ -168,6 +173,35 @@ class AgentGroup(commands.GroupCog, name="agent"):
         await interaction.response.send_message(
             f"Agent {name} {'dibuat' if ok else 'gagal dibuat'}.", ephemeral=True
         )
+
+    @app_commands.command(name="act", description="Jalankan action yang diizinkan agent pada pesan")
+    @app_commands.checks.has_permissions(manage_messages=True)
+    async def act(self, interaction: discord.Interaction, name: str, action: str, message_id: str):
+        action = action.casefold().strip()
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "ai_agents",
+            f"?guild_id=eq.{gid(interaction)}&name=eq.{quote(name.strip(), safe='')}&enabled=eq.true&limit=1"
+        )
+        if not isinstance(rows, list) or not rows:
+            await interaction.response.send_message("Agent gak ketemu atau nonaktif.", ephemeral=True)
+            return
+        agent = rows[0]
+        if action not in (agent.get("actions") or []):
+            await interaction.response.send_message("Action tidak diizinkan agent ini.", ephemeral=True)
+            return
+        try:
+            message = await interaction.channel.fetch_message(int(message_id))
+        except (ValueError, discord.NotFound, discord.Forbidden, discord.HTTPException):
+            await interaction.response.send_message("Message ID invalid atau pesan gak bisa diakses.", ephemeral=True)
+            return
+        if action == "pin":
+            await message.pin(reason=f"Agent {agent.get('name')}")
+        elif action == "delete":
+            await message.delete()
+        elif action == "reply":
+            answer = await ai_text(str(agent.get("instructions") or ""), message.content)
+            await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
+        await interaction.response.send_message("Agent action selesai.", ephemeral=True)
 
     @app_commands.command(name="list", description="Lihat AI Agents")
     async def list_agents(self, interaction: discord.Interaction):
