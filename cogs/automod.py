@@ -19,7 +19,7 @@ def gid(i: discord.Interaction) -> str:
     return str(i.guild_id)
 
 def q(value: str) -> str:
-    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return quote(str(value), safe="")
 
 class AutoModGroup(commands.GroupCog, name="automod"):
     def __init__(self, bot: commands.Bot):
