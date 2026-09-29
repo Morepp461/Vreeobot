@@ -281,10 +281,13 @@ class CommunityDashboard(commands.Cog):
 
     @app_commands.command(name="dashboard", description="Buka dashboard interaktif Vreeo Assistant")
     async def dashboard(self, interaction: discord.Interaction):
-        embed = discord.Embed(title="VREEO ASSISTANT", description="Pusat fitur server. Gunakan tombol di bawah untuk akses cepat.", color=discord.Color.blurple())
-        embed.add_field(name="📚 Server Wiki", value="Knowledge base server yang bisa dicari kapan saja.", inline=False)
-        embed.add_field(name="📊 Server Activity", value="Ringkasan aktivitas 7 hari terakhir.", inline=False)
-        embed.add_field(name="🏁 Vreeo Racing", value="Fitur race, market, development, standings, dan analytics tetap memakai command masing-masing.", inline=False)
+        embed = discord.Embed(title="VREEO ASSISTANT", description="Pusat command member Vreeobot. Command admin tidak ditampilkan di sini.", color=discord.Color.blurple())
+        embed.add_field(name="📚 Community", value="`/dashboard`\n`/wiki view` • `/wiki search` • `/wiki list`\n`/activity show`", inline=False)
+        embed.add_field(name="🏁 Race & Championship", value="`/race-analytics driver` • `team`\n`/race-analytics compare-driver` • `compare-team`\n`/race-analytics ranking` • `dashboard`\n`/race-analytics records` • `period`\n`/race-analytics timeline` • `race`\n`/race-analytics standings` • `championship`\n`/leaderboard` • `/championship-chance`\n`/weekend` • `/hall`", inline=False)
+        embed.add_field(name="💰 Market & Development", value="`/market profile` • `top` • `rules` • `overview`\n`/development`\n`/recruit post` • `/recruit seeking`", inline=False)
+        embed.add_field(name="📅 Schedule & Notifications", value="`/calendar list` • `current` • `next`\n`/notify subscribe` • `unsubscribe` • `status`", inline=False)
+        embed.add_field(name="🛠️ Member Tools", value="`/license generate` • `/spy scout`\n`/ticket category-list` • `/ticket add` • `remove` • `close`", inline=False)
+        embed.set_footer(text="Gunakan autocomplete Discord untuk melihat parameter setiap command.")
         await interaction.response.send_message(embed=embed, view=DashboardView(self.activity))
 
 
