@@ -8,6 +8,8 @@ from discord import app_commands
 from discord.ext import commands
 
 import sheets
+from championship_chance_data import set_config
+from cogs.championship_chance import _calculate, _season_number
 from race_analytics_data import get_analytics_snapshot, get_all_races, get_all_results
 from paddock_data import get_article_count_today, get_daily_article_limit
 from race_news import get_news_queue_length
@@ -116,6 +118,31 @@ class AdminTools(commands.Cog):
             embed.set_footer(text=f"{len(findings) - 20} finding lain disembunyikan agar tidak memenuhi Discord embed.")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    @admin.command(name="championship-chance", description="Admin: set sisa round dan Sprint untuk kalkulasi WDC/WCC.")
+    @app_commands.describe(
+        remaining_rounds="Jumlah round yang belum dijalankan.",
+        remaining_sprints="Jumlah sesi Sprint yang belum dijalankan.",
+    )
+    async def championship_chance(self, interaction: discord.Interaction, remaining_rounds: app_commands.Range[int, 0, 100], remaining_sprints: app_commands.Range[int, 0, 100]):
+        allowed = await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id))
+        if not allowed:
+            await interaction.response.send_message("Khusus Admin.", ephemeral=True)
+            return
+        if remaining_sprints > remaining_rounds:
+            await interaction.response.send_message("Jumlah Sprint tidak boleh melebihi jumlah round tersisa.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        season = await asyncio.to_thread(_season_number)
+        try:
+            cfg = await asyncio.to_thread(set_config, str(interaction.guild_id), season, int(remaining_rounds), int(remaining_sprints), str(interaction.user.id))
+            await asyncio.to_thread(_calculate, str(interaction.guild_id), season, int(remaining_rounds), int(remaining_sprints), None)
+        except Exception as exc:
+            await interaction.followup.send(f"Setting Championship Chance gagal divalidasi: {type(exc).__name__}: {exc}", ephemeral=True)
+            return
+        await interaction.followup.send(
+            f"Championship Chance S{season} diset: **{cfg['remaining_rounds']} round** + **{cfg['remaining_sprints']} sprint**. Member bisa melihat hasil lewat `/championship-chance`.",
+            ephemeral=True,
+        )
     @admin.command(name="health", description="Cek kesehatan komponen utama Vreeo.")
     @app_commands.checks.has_permissions(administrator=True)
     async def health(self, interaction: discord.Interaction):
