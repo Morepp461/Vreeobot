@@ -532,18 +532,28 @@ def _start_news_worker(bot, guild_id: str):
         _NEWS_WORKERS[guild_id] = asyncio.create_task(_news_worker(bot, guild_id))
 
 
-async def _publish_immediate_story(bot, guild_id, source_id, story_type, article):
-    """Publish a confirmed race/session result immediately.
+async def _publish_immediate_story(
+    bot,
+    guild_id,
+    source_id,
+    story_type,
+    article,
+    *,
+    enforce_daily_limit: bool = True,
+):
+    """Publish a confirmed result immediately.
 
-    This intentionally bypasses queue + cooldown, but still respects the
-    daily article quota and duplicate log.
+    The primary result report is a mandatory event notification, so callers
+    can bypass the secondary-story daily quota while duplicate protection
+    remains active. Secondary stories continue to respect the daily quota.
     """
     if _published(guild_id, source_id, story_type):
         return False
-    current_count = await asyncio.to_thread(get_article_count_today, guild_id)
-    daily_limit = await asyncio.to_thread(get_daily_article_limit)
-    if current_count >= daily_limit:
-        return False
+    if enforce_daily_limit:
+        current_count = await asyncio.to_thread(get_article_count_today, guild_id)
+        daily_limit = await asyncio.to_thread(get_daily_article_limit)
+        if current_count >= daily_limit:
+            return False
     cfg = await asyncio.to_thread(get_paddock_config, guild_id)
     outputs = [item["channel_id"] for item in cfg["output_channels"]]
     if not outputs:
@@ -597,7 +607,8 @@ async def publish_session_news(
     # publish its main report immediately, independent of queue/cooldown.
     try:
         published = 1 if await _publish_immediate_story(
-            bot, guild_id, session_id, stories[0][0], stories[0][1]
+            bot, guild_id, session_id, stories[0][0], stories[0][1],
+            enforce_daily_limit=False,
         ) else 0
     except Exception as exc:
         print(f"Immediate session news error: {exc}")
@@ -1196,7 +1207,8 @@ async def publish_race_news(
     # publish the main race report immediately, independent of queue/cooldown.
     try:
         published = 1 if await _publish_immediate_story(
-            bot, guild_id, race_id, stories[0][0], stories[0][1]
+            bot, guild_id, race_id, stories[0][0], stories[0][1],
+            enforce_daily_limit=False,
         ) else 0
     except Exception as exc:
         print(f"Immediate race news error: {exc}")
