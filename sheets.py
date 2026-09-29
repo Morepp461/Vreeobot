@@ -284,6 +284,15 @@ def get_client():
             f"[MarketDiag] Sheets spreadsheets.get status={sheets_resp.status_code} body={sheets_resp.text[:500]}",
             flush=True,
         )
+        values_resp = session.get(
+            f"https://sheets.googleapis.com/v4/spreadsheets/{file_id}/values/{urllib.parse.quote(MARKET_SHEET_NAME, safe='')}!A1:O12",
+            params={"valueRenderOption": "UNFORMATTED_VALUE"},
+            timeout=15,
+        )
+        print(
+            f"[MarketDiag] Sheets values.get status={values_resp.status_code} body={values_resp.text[:5000]}",
+            flush=True,
+        )
         list_resp = session.get(
             "https://www.googleapis.com/drive/v3/files",
             params={
