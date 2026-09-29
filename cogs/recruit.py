@@ -231,10 +231,7 @@ class Recruit(commands.GroupCog, name="recruit"):
         if logo is not None:
             embed.set_thumbnail(url=logo.url)
 
-        # Catatan: tombol ini butuh instance View baru tiap bot restart supaya
-        # tetap kepencet dengan benar (custom_id sama tapi data team/role/contact
-        # disimpan di memori bot, bukan persistent). Kalau bot restart pas ada
-        # lowongan lama masih kebuka, tombolnya bisa gak jalan sampai di-post ulang.
+        # View persistent; detail lowongan direkonstruksi dari embed saat tombol ditekan.
         view = RecruitView()
 
         if interaction.response.is_done():
@@ -279,10 +276,6 @@ class Recruit(commands.GroupCog, name="recruit"):
         if availability:
             embed.add_field(name="Ketersediaan", value=availability, inline=False)
         embed.set_thumbnail(url=interaction.user.display_avatar.url)
-        embed.set_footer(text="Tim yang minat bisa klik tombol di bawah buat nawarin slot")
-
-        # Catatan sama kayak /recruit post: tombolnya butuh bot tetap nyala
-        # (data seeker disimpen di memori, bukan persistent).
         embed.set_footer(text=f"Pencari: {interaction.user.display_name} • ID: {interaction.user.id}")
         view = SeekingView()
 
