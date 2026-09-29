@@ -101,11 +101,15 @@ class RaceAnalytics(commands.Cog):
             await interaction.followup.send("❌ Driver belum punya Race Result.", ephemeral=True)
             return
 
-        members, market, license = await asyncio.gather(
+        member_data, market_data, license_data = await asyncio.gather(
             asyncio.to_thread(sheets.get_all_members_live),
             asyncio.to_thread(sheets.get_market_data, canonical),
             asyncio.to_thread(sheets.get_license_data, canonical),
+            return_exceptions=True,
         )
+        members = member_data if isinstance(member_data, list) else []
+        market = market_data if isinstance(market_data, dict) else None
+        license = license_data if isinstance(license_data, dict) else None
         member = next(
             (m for m in members if str(m.get("name", "")).strip().casefold() == canonical.casefold()),
             None,
@@ -132,8 +136,12 @@ class RaceAnalytics(commands.Cog):
                 pass
             form.append(f"R{row.get('round','?')}: P{pos}{gain}")
 
-        season = (await asyncio.to_thread(sheets.get_development_config)).get("season", 1)
-        standings = await asyncio.to_thread(championship_standings, results, races, season)
+        try:
+            season = (await asyncio.to_thread(sheets.get_development_config)).get("season", 1)
+            standings = await asyncio.to_thread(championship_standings, results, races, season)
+        except Exception:
+            season = 1
+            standings = {"drivers": [], "teams": []}
         driver_standing = next(
             (item for item in standings.get("drivers", []) if str(item.get("name", "")).casefold() == canonical.casefold()),
             None,
