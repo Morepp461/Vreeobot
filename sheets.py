@@ -303,7 +303,7 @@ def get_client():
         exact_list = session.get(
             "https://www.googleapis.com/drive/v3/files",
             params={
-                "q": f"'me' in owners and id = '{file_id}'",
+                "q": "name = 'New Fixxx Market_Value_System_Caleris_Masters_MARKET_VALUE_SCORE_REPAIRED' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false",
                 "pageSize": 10,
                 "fields": "files(id,name,mimeType,driveId,owners(emailAddress),trashed,webViewLink,resourceKey,permissions(id,type,emailAddress,role))",
                 "includeItemsFromAllDrives": "true",
@@ -313,7 +313,19 @@ def get_client():
             timeout=15,
         )
         print(
-            f"[MarketDiag] Drive exact-list status={exact_list.status_code} body={exact_list.text[:4000]}",
+            f"[MarketDiag] Drive name-list status={exact_list.status_code} body={exact_list.text[:8000]}",
+            flush=True,
+        )
+        market_get = session.get(
+            f"https://www.googleapis.com/drive/v3/files/{file_id}",
+            params={
+                "fields": "id,name,mimeType,driveId,trashed,webViewLink,resourceKey",
+                "supportsAllDrives": "true",
+            },
+            timeout=15,
+        )
+        print(
+            f"[MarketDiag] Drive files.get+supportsAllDrives status={market_get.status_code} body={market_get.text[:2000]}",
             flush=True,
         )
     except Exception as exc:
