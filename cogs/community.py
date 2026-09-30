@@ -26,13 +26,21 @@ def _gid(interaction: discord.Interaction) -> str:
     return str(interaction.guild_id)
 
 
-def _wiki_rows(guild_id: str, limit: int = 100) -> list[dict]:
-    rows = sheets.supabase_select("community_wiki", f"?guild_id=eq.{guild_id}&order=updated_at.desc&limit={limit}")
+async def _wiki_rows(guild_id: str, limit: int = 100) -> list[dict]:
+    rows = await asyncio.to_thread(
+        sheets.supabase_select,
+        "community_wiki",
+        f"?guild_id=eq.{guild_id}&order=updated_at.desc&limit={limit}",
+    )
     return rows if isinstance(rows, list) else []
 
 
-def _find_wiki(guild_id: str, slug: str) -> dict | None:
-    rows = sheets.supabase_select("community_wiki", f"?guild_id=eq.{guild_id}&slug=eq.{slug}&limit=1")
+async def _find_wiki(guild_id: str, slug: str) -> dict | None:
+    rows = await asyncio.to_thread(
+        sheets.supabase_select,
+        "community_wiki",
+        f"?guild_id=eq.{guild_id}&slug=eq.{slug}&limit=1",
+    )
     return rows[0] if isinstance(rows, list) and rows else None
 
 
@@ -69,7 +77,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
             return
         guild_id = _gid(interaction)
         slug = _slugify(title)
-        if _find_wiki(guild_id, slug):
+        if await _find_wiki(guild_id, slug):
             await interaction.response.send_message(f"Slug `{slug}` sudah ada. Pakai judul lain.", ephemeral=True)
             return
         ok = sheets.supabase_upsert("community_wiki", [{
@@ -86,7 +94,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
             await interaction.response.send_message(f"Isi maksimal {MAX_WIKI_CONTENT} karakter.", ephemeral=True)
             return
         guild_id = _gid(interaction)
-        row = _find_wiki(guild_id, _slugify(slug))
+        row = await _find_wiki(guild_id, _slugify(slug))
         if not row:
             await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
             return
@@ -102,7 +110,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
     async def delete(self, interaction: discord.Interaction, slug: str):
         guild_id = _gid(interaction)
         slug = _slugify(slug)
-        if not _find_wiki(guild_id, slug):
+        if not await _find_wiki(guild_id, slug):
             await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
             return
         ok = sheets.supabase_delete("community_wiki", f"?guild_id=eq.{guild_id}&slug=eq.{slug}")
@@ -110,13 +118,13 @@ class WikiGroup(commands.GroupCog, name="wiki"):
 
     @app_commands.command(name="view", description="Baca artikel Server Wiki")
     async def view(self, interaction: discord.Interaction, slug: str):
-        row = _find_wiki(_gid(interaction), _slugify(slug))
+        row = await _find_wiki(_gid(interaction), _slugify(slug))
         await interaction.response.send_message(embed=_wiki_embed(row)) if row else await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
 
     @app_commands.command(name="search", description="Cari artikel Server Wiki")
     async def search(self, interaction: discord.Interaction, query: str):
         q = query.strip().casefold()
-        rows = _wiki_rows(_gid(interaction))
+        rows = await _wiki_rows(_gid(interaction))
         matches = [r for r in rows if q in str(r.get("title","")).casefold() or q in str(r.get("content","")).casefold() or q in str(r.get("category","")).casefold() or any(q in str(t).casefold() for t in (r.get("tags") or []))][:MAX_WIKI_RESULTS]
         if not matches:
             await interaction.response.send_message("Gak ada artikel yang cocok.", ephemeral=True)
@@ -127,7 +135,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
 
     @app_commands.command(name="list", description="Lihat daftar artikel Server Wiki")
     async def list_entries(self, interaction: discord.Interaction):
-        rows = _wiki_rows(_gid(interaction), 25)
+        rows = await _wiki_rows(_gid(interaction), 25)
         if not rows:
             await interaction.response.send_message("Wiki masih kosong.", ephemeral=True)
             return
@@ -277,7 +285,7 @@ class DashboardView(discord.ui.View):
 
     @discord.ui.button(label="Wiki Terbaru", style=discord.ButtonStyle.primary, emoji="📚")
     async def wiki(self, interaction: discord.Interaction, button: discord.ui.Button):
-        rows = _wiki_rows(_gid(interaction), 5)
+        rows = await _wiki_rows(_gid(interaction), 5)
         if not rows:
             await interaction.response.send_message("Wiki masih kosong.", ephemeral=True)
             return
