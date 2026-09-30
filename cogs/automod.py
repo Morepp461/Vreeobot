@@ -96,10 +96,11 @@ class AutoModGroup(commands.GroupCog, name="automod"):
 
     async def act(self, message: discord.Message, rule: dict):
         action = str(rule.get("action") or "delete")
-        try:
-            await message.delete()
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-            pass
+        if action == "delete":
+            try:
+                await message.delete()
+            except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+                pass
         try:
             if action == "warn":
                 await message.channel.send(
