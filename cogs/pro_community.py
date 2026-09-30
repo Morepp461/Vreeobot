@@ -395,7 +395,16 @@ class PollCloseButton(discord.ui.Button):
         if not interaction.user.guild_permissions.manage_guild:
             await interaction.response.send_message("Kamu tidak punya izin menutup poll.", ephemeral=True)
             return
-        poll = self.parent_view.poll
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "polls",
+            f"?id=eq.{q(self.parent_view.poll['id'])}&limit=1",
+        )
+        poll = rows[0] if isinstance(rows, list) and rows else None
+        if not poll:
+            await interaction.response.send_message("Poll sudah tidak tersedia.", ephemeral=True)
+            return
+        self.parent_view.poll = poll
         if poll.get("closed"):
             await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
             return
