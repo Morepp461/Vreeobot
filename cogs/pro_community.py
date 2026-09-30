@@ -227,24 +227,42 @@ class PollSelect(discord.ui.Select):
             await interaction.response.send_message("Pilihan invalid.", ephemeral=True)
             return
         existing = await asyncio.to_thread(
-            sheets.supabase_select, "poll_votes",
+            sheets.supabase_select,
+            "poll_votes",
             f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}"
         )
-        if poll.get("poll_type") == "single" and existing:
-            await interaction.response.send_message("Kamu sudah vote.", ephemeral=True)
-            return
-        if poll.get("poll_type") == "multiple" and existing:
+        existing = existing if isinstance(existing, list) else []
+        existing_indexes = {
+            int(row.get("option_index"))
+            for row in existing
+            if str(row.get("option_index", "")).strip().lstrip("-").isdigit()
+        }
+        if poll.get("poll_type") == "single":
+            if existing_indexes:
+                await interaction.response.send_message("Kamu sudah vote.", ephemeral=True)
+                return
             await asyncio.to_thread(
-                sheets.supabase_delete, "poll_votes",
-                f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}"
+                sheets.supabase_upsert,
+                "poll_votes",
+                [{"poll_id": poll["id"], "user_id": str(interaction.user.id), "option_index": indexes[0]}],
+                "poll_id,user_id,option_index"
             )
-        rows = [
-            {"poll_id": poll["id"], "user_id": str(interaction.user.id), "option_index": idx}
-            for idx in indexes
-        ]
-        await asyncio.to_thread(
-            sheets.supabase_upsert, "poll_votes", rows, "poll_id,user_id,option_index"
-        )
+        else:
+            # Toggle individual choices so a multiple-choice vote can span pages.
+            for idx in indexes:
+                if idx in existing_indexes:
+                    await asyncio.to_thread(
+                        sheets.supabase_delete,
+                        "poll_votes",
+                        f"?poll_id=eq.{poll['id']}&user_id=eq.{interaction.user.id}&option_index=eq.{idx}"
+                    )
+                else:
+                    await asyncio.to_thread(
+                        sheets.supabase_upsert,
+                        "poll_votes",
+                        [{"poll_id": poll["id"], "user_id": str(interaction.user.id), "option_index": idx}],
+                        "poll_id,user_id,option_index"
+                    )
         votes = await asyncio.to_thread(
             sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}"
         )
