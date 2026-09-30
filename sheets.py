@@ -1540,7 +1540,13 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             if final + amount > 100:
                 raise ValueError(f"Upgrade {row[0]} ditolak: Nilai Akhir akan melebihi 100.")
             col_letter = chr(ord("A") + period_col - 1)
-            updates.append({"range": f"{col_letter}{row_idx}", "values": [[current + amount]]})
+            # values.batchUpdate is spreadsheet-level; qualify the worksheet
+            # explicitly or Google Sheets can resolve the range against the
+            # wrong tab.
+            updates.append({
+                "range": f"'{ws.title.replace("'", "''")}'!{col_letter}{row_idx}",
+                "values": [[current + amount]],
+            })
 
         # Satu batch write: kalau salah satu range gagal, request tidak diterapkan parsial.
         sh = get_development_spreadsheet()
