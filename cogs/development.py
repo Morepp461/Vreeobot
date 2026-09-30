@@ -85,7 +85,10 @@ class Development(commands.Cog):
     async def development(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
 
-        access = get_member_development_access(str(interaction.user.id))
+        access = await asyncio.to_thread(
+            get_member_development_access,
+            str(interaction.user.id),
+        )
         if not access:
             await interaction.followup.send(
                 "Akun kamu belum punya akses Development.",
