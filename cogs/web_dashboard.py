@@ -29,7 +29,10 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.host = os.getenv("DASHBOARD_HOST", "0.0.0.0")
-        self.port = int(os.getenv("PORT", os.getenv("DASHBOARD_PORT", "8080")))
+        try:
+            self.port = int(os.getenv("PORT", os.getenv("DASHBOARD_PORT", "8080")))
+        except ValueError:
+            self.port = 8080
         self.runner = None
         self.site = None
         super().__init__()
@@ -44,7 +47,7 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
         try:
             await self.site.start()
             print(f"Web dashboard listening on {self.host}:{self.port}")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             print(f"Web dashboard disabled: {exc}")
             await self.runner.cleanup()
             self.runner = None
