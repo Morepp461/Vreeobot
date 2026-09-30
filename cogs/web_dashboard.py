@@ -340,9 +340,7 @@ sections.forEach(s=>obs.observe(s));
         domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "worker-production-d487.up.railway.app")
         url = f"https://{domain}/dashboard/{interaction.guild_id}?token={quote(token, safe='')}"
         await interaction.response.send_message(
-            f"Dashboard aktif. Buka link ini untuk login:
-{url}
-Token akan tersimpan sebagai cookie setelah login. Setup ulang akan mengganti token.",
+            f"Dashboard aktif. Buka link ini untuk login:\n{url}\nToken akan tersimpan sebagai cookie setelah login. Setup ulang akan mengganti token.",
             ephemeral=True,
         )
 
