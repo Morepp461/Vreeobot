@@ -514,12 +514,13 @@ class DevelopmentUpgradeEditView(discord.ui.View):
         )
 
 class DevelopmentUpgradeSessionView(discord.ui.View):
-    def __init__(self, scope, category, data, owner_id):
+    def __init__(self, scope, category, data, owner_id, source_message=None):
         super().__init__(timeout=300)
         self.scope = scope
         self.category = category
         self.data = data
         self.owner_id = int(owner_id)
+        self.source_message = source_message
         self.pending: list[tuple[str, int]] = []
         self.submitting = False
         self.items = data["skills"] if scope == "driver" else (
@@ -655,8 +656,19 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
             pass
 
         self.stop()
+        embed = _development_embed(context["scope"], context["target"], data)
+        if self.source_message is not None:
+            try:
+                await self.source_message.edit(
+                    embed=embed,
+                    view=DevelopmentTicketView(),
+                )
+            except Exception:
+                # The Sheet write already succeeded; a stale/deleted screening
+                # message must never make the completed upgrade appear failed.
+                pass
         await interaction.followup.send(
-            embed=_development_embed(context["scope"], context["target"], data),
+            embed=embed,
             ephemeral=False,
         )
 
@@ -699,7 +711,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part yang mau di-upgrade:",
-            view=DevelopmentUpgradeSessionView("team", "PREMIO", context["development"], interaction.user.id),
+            view=DevelopmentUpgradeSessionView("team", "PREMIO", context["development"], interaction.user.id, interaction.message),
             ephemeral=False,
         )
 
@@ -715,7 +727,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih car part ZWEI yang mau di-upgrade:",
-            view=DevelopmentUpgradeSessionView("team", "ZWEI", context["development"], interaction.user.id),
+            view=DevelopmentUpgradeSessionView("team", "ZWEI", context["development"], interaction.user.id, interaction.message),
             ephemeral=False,
         )
 
@@ -731,7 +743,7 @@ class DevelopmentTicketView(discord.ui.View):
             return
         await interaction.followup.send(
             "Pilih driver skill yang mau di-upgrade:",
-            view=DevelopmentUpgradeSessionView("driver", None, context["development"], interaction.user.id),
+            view=DevelopmentUpgradeSessionView("driver", None, context["development"], interaction.user.id, interaction.message),
             ephemeral=False,
         )
 
