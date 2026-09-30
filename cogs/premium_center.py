@@ -53,7 +53,8 @@ class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
     total = discord.ui.TextInput(label="Total Upgrade", placeholder="Contoh: 42", max_length=12)
 
     async def on_submit(self, interaction: discord.Interaction):
-        if not sheets.is_admin_member(str(interaction.user.id)):
+        await interaction.response.defer(ephemeral=True)
+        if not await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id)):
             await interaction.response.send_message("Khusus Admin.", ephemeral=True)
             return
         try:
