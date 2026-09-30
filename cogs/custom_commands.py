@@ -93,6 +93,13 @@ class CustomCommandGroup(commands.GroupCog, name="customcmd"):
                 return
             if cooldown:
                 self.cooldowns[key] = now
+                if len(self.cooldowns) > 5000:
+                    cutoff = now - 86400
+                    self.cooldowns = {
+                        item_key: timestamp
+                        for item_key, timestamp in self.cooldowns.items()
+                        if timestamp >= cutoff
+                    }
             content = self.render(str(row.get("response") or ""), message)
             try:
                 await message.channel.send(
