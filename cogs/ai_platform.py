@@ -166,7 +166,14 @@ class AgentGroup(commands.GroupCog, name="agent"):
             self.cooldowns[key] = now
             prompt = message.content.replace(self.bot.user.mention, "").strip()
             try:
-                answer = await ai_text(str(agent.get("instructions") or ""), prompt)
+                knowledge = agent.get("knowledge") or []
+                context = ""
+                if "wiki" in knowledge:
+                    context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(str(message.guild.id))
+                answer = await ai_text(
+                    str(agent.get("instructions") or ""),
+                    prompt + context,
+                )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
             except Exception:
                 pass
@@ -174,7 +181,15 @@ class AgentGroup(commands.GroupCog, name="agent"):
 
     @app_commands.command(name="create", description="Buat custom AI Agent")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def create(self, interaction: discord.Interaction, name: str, instructions: str, trigger_mode: str = "manual", actions: str = "reply"):
+    async def create(
+        self,
+        interaction: discord.Interaction,
+        name: str,
+        instructions: str,
+        trigger_mode: str = "manual",
+        actions: str = "reply",
+        knowledge: str = "wiki",
+    ):
         name = name.strip()
         if not 2 <= len(name) <= 60 or not instructions.strip():
             await interaction.response.send_message("Nama 2-60 karakter dan instructions wajib.", ephemeral=True)
@@ -187,9 +202,15 @@ class AgentGroup(commands.GroupCog, name="agent"):
         if not action_set or any(x not in allowed_actions for x in action_set):
             await interaction.response.send_message("Actions yang tersedia: reply,pin,delete.", ephemeral=True)
             return
+        knowledge_sources = [x.strip().casefold() for x in knowledge.split(",") if x.strip()]
+        if any(x not in {"wiki", "none"} for x in knowledge_sources):
+            await interaction.response.send_message("Knowledge hanya: wiki atau none.", ephemeral=True)
+            return
+        if not knowledge_sources:
+            knowledge_sources = ["none"]
         row = {
             "guild_id": gid(interaction), "name": name, "description": "",
-            "instructions": instructions[:12000], "knowledge": [], "actions": action_set,
+            "instructions": instructions[:12000], "knowledge": list(dict.fromkeys(knowledge_sources)), "actions": action_set,
             "trigger_mode": trigger_mode, "channel_ids": [], "enabled": True,
             "created_by": str(interaction.user.id),
         }
@@ -223,7 +244,14 @@ class AgentGroup(commands.GroupCog, name="agent"):
         elif action == "delete":
             await message.delete()
         elif action == "reply":
-            answer = await ai_text(str(agent.get("instructions") or ""), message.content)
+            knowledge = agent.get("knowledge") or []
+            context = ""
+            if "wiki" in knowledge:
+                context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
+            answer = await ai_text(
+                str(agent.get("instructions") or ""),
+                message.content + context,
+            )
             await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
         await interaction.response.send_message("Agent action selesai.", ephemeral=True)
 
@@ -253,7 +281,14 @@ class AgentGroup(commands.GroupCog, name="agent"):
             return
         agent = rows[0]
         try:
-            answer = await ai_text(str(agent.get("instructions") or ""), prompt)
+            knowledge = agent.get("knowledge") or []
+            context = ""
+            if "wiki" in knowledge:
+                context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
+            answer = await ai_text(
+                str(agent.get("instructions") or ""),
+                prompt + context,
+            )
             await interaction.followup.send(answer)
         except Exception as exc:
             await interaction.followup.send(f"AI belum aktif: {exc}", ephemeral=True)
