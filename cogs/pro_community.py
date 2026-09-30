@@ -75,10 +75,18 @@ class WelcomeGroup(commands.GroupCog, name="welcome"):
             except discord.HTTPException:
                 pass
         if cfg.get("dm_message"):
-            try:
-                await member.send(render(str(cfg["dm_message"]), member))
-            except discord.HTTPException:
-                pass
+            onboarding_cfg = await asyncio.to_thread(
+                sheets.get_guild_config,
+                str(member.guild.id),
+            )
+            onboarding_enabled = bool(
+                onboarding_cfg and onboarding_cfg.get("onboarding_enabled") == "TRUE"
+            )
+            if not onboarding_enabled:
+                try:
+                    await member.send(render(str(cfg["dm_message"]), member))
+                except discord.HTTPException:
+                    pass
         for role_id in cfg.get("role_ids", []):
             role = member.guild.get_role(int(role_id))
             if role:
