@@ -285,6 +285,8 @@ class PollView(discord.ui.View):
             self.add_item(PollPage(self, "next", page))
         if not poll.get("closed") and page > 0:
             self.add_item(PollPage(self, "prev", page))
+        if not poll.get("closed"):
+            self.add_item(PollCloseButton(self, page))
 
 
 class PollSelect(discord.ui.Select):
@@ -377,6 +379,39 @@ class PollSelect(discord.ui.Select):
         )
         await interaction.response.edit_message(
             embed=poll_embed(poll, votes or []), view=self.parent_view
+        )
+
+
+class PollCloseButton(discord.ui.Button):
+    def __init__(self, parent, page):
+        self.parent_view = parent
+        super().__init__(
+            label="Close Poll",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"vreeo:poll:{parent.poll['id']}:close:{page}",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message("Kamu tidak punya izin menutup poll.", ephemeral=True)
+            return
+        poll = self.parent_view.poll
+        if poll.get("closed"):
+            await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
+            return
+        poll["closed"] = True
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert, "polls", [poll], "id"
+        )
+        if not ok:
+            await interaction.response.send_message("Gagal menutup poll.", ephemeral=True)
+            return
+        votes = await asyncio.to_thread(
+            sheets.supabase_select, "poll_votes", f"?poll_id=eq.{poll['id']}"
+        )
+        await interaction.response.edit_message(
+            embed=poll_embed(poll, votes or []),
+            view=None,
         )
 
 
