@@ -188,23 +188,24 @@ class PollView(discord.ui.View):
             discord.SelectOption(label=str(label)[:100], value=str(idx))
             for idx, label in list(enumerate(options[start:start + 25], start=start))
         ]
-        if page_options:
+        if not poll.get("closed") and page_options:
             max_values = len(page_options) if poll.get("poll_type") == "multiple" else 1
-            self.add_item(PollSelect(self, page_options, max_values))
-        if start + 25 < len(options):
-            self.add_item(PollPage(self, "next"))
-        if page > 0:
-            self.add_item(PollPage(self, "prev"))
+            self.add_item(PollSelect(self, page_options, max_values, page))
+        if not poll.get("closed") and start + 25 < len(options):
+            self.add_item(PollPage(self, "next", page))
+        if not poll.get("closed") and page > 0:
+            self.add_item(PollPage(self, "prev", page))
 
 
 class PollSelect(discord.ui.Select):
-    def __init__(self, parent, options, max_values):
+    def __init__(self, parent, options, max_values, page):
         self.parent_view = parent
         super().__init__(
             placeholder="Pilih jawaban...",
             options=options,
             min_values=1,
             max_values=max_values,
+            custom_id=f"vreeo:poll:{parent.poll['id']}:select:{page}",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -253,12 +254,13 @@ class PollSelect(discord.ui.Select):
 
 
 class PollPage(discord.ui.Button):
-    def __init__(self, parent, direction):
+    def __init__(self, parent, direction, page):
         self.parent_view = parent
         self.direction = direction
         super().__init__(
             label="Next" if direction == "next" else "Prev",
-            style=discord.ButtonStyle.secondary
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"vreeo:poll:{parent.poll['id']}:{direction}:{page}",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -288,6 +290,25 @@ class PollGroup(commands.GroupCog, name="poll"):
     def __init__(self, bot):
         self.bot = bot
         super().__init__()
+
+    async def cog_load(self):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "polls",
+            "?closed=eq.false&select=*&limit=1000",
+        )
+        if not isinstance(rows, list):
+            return
+        now = datetime.now(timezone.utc)
+        for poll in rows:
+            ends_at = poll.get("ends_at")
+            if ends_at:
+                try:
+                    if datetime.fromisoformat(str(ends_at).replace("Z", "+00:00")) <= now:
+                        continue
+                except ValueError:
+                    pass
+            self.bot.add_view(PollView(poll))
 
     @app_commands.command(name="create", description="Buat poll dengan builder interaktif")
     @app_commands.checks.has_permissions(manage_guild=True)
