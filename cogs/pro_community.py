@@ -496,6 +496,75 @@ class PollAdminGroup(commands.GroupCog, name="polladmin"):
         self.bot = bot
         super().__init__()
 
+    @app_commands.command(name="edit", description="Edit pengaturan dasar poll")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def edit(
+        self,
+        interaction: discord.Interaction,
+        poll_id: str,
+        question: str | None = None,
+        results_public: bool | None = None,
+    ):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "polls",
+            f"?id=eq.{q(poll_id.strip())}&guild_id=eq.{interaction.guild_id}&limit=1",
+        )
+        if not isinstance(rows, list) or not rows:
+            await interaction.response.send_message("Poll gak ketemu.", ephemeral=True)
+            return
+        row = rows[0]
+        if row.get("closed"):
+            await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
+            return
+        if question is not None:
+            question = question.strip()
+            if not 2 <= len(question) <= 300:
+                await interaction.response.send_message("Question 2-300 karakter.", ephemeral=True)
+                return
+            row["question"] = question
+        if results_public is not None:
+            row["results_public"] = results_public
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "polls", [row], "id")
+        if not ok:
+            await interaction.response.send_message("Gagal mengubah poll.", ephemeral=True)
+            return
+        channel = interaction.guild.get_channel(int(row["channel_id"])) if row.get("channel_id") else None
+        if isinstance(channel, discord.TextChannel) and row.get("message_id"):
+            try:
+                message = await channel.fetch_message(int(row["message_id"]))
+                votes = await asyncio.to_thread(
+                    sheets.supabase_select,
+                    "poll_votes",
+                    f"?poll_id=eq.{q(row['id'])}",
+                )
+                await message.edit(embed=poll_embed(row, votes or []), view=PollView(row))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException, ValueError):
+                pass
+        await interaction.response.send_message("Poll di-update.", ephemeral=True)
+
+    @app_commands.command(name="results", description="Lihat hasil poll")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def results(self, interaction: discord.Interaction, poll_id: str):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "polls",
+            f"?id=eq.{q(poll_id.strip())}&guild_id=eq.{interaction.guild_id}&limit=1",
+        )
+        if not isinstance(rows, list) or not rows:
+            await interaction.response.send_message("Poll gak ketemu.", ephemeral=True)
+            return
+        row = rows[0]
+        votes = await asyncio.to_thread(
+            sheets.supabase_select,
+            "poll_votes",
+            f"?poll_id=eq.{q(row['id'])}",
+        )
+        await interaction.response.send_message(
+            embed=poll_embed(row, votes or []),
+            ephemeral=True,
+        )
+
     @app_commands.command(name="close", description="Tutup poll aktif")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def close(self, interaction: discord.Interaction, poll_id: str):
