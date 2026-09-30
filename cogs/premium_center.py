@@ -55,7 +55,7 @@ class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         if not await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id)):
-            await interaction.response.send_message("Khusus Admin.", ephemeral=True)
+            await interaction.followup.send("Khusus Admin.", ephemeral=True)
             return
         try:
             await asyncio.to_thread(
