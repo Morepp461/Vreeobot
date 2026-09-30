@@ -253,13 +253,13 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 await message.delete()
             elif action == "reply":
                 knowledge = agent.get("knowledge") or []
-            context = ""
-            if "wiki" in knowledge:
-                context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
-            answer = await ai_text(
-                str(agent.get("instructions") or ""),
-                message.content + context,
-            )
+                context = ""
+                if "wiki" in knowledge:
+                    context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
+                answer = await ai_text(
+                    str(agent.get("instructions") or ""),
+                    message.content + context,
+                )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
         except (discord.Forbidden, discord.HTTPException) as exc:
             await interaction.response.send_message(
