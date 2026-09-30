@@ -208,7 +208,7 @@ class Notifications(commands.Cog):
         lines = []
         for key, (_, label) in CATEGORIES.items():
             lines.append(f"{'ON' if row.get(_category_column(key)) else 'OFF'} • {label}")
-        await interaction.response.send_message("\n".join(lines), ephemeral=True)
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
 
     async def _race_notification(self, row: dict, member: dict, race: dict, races: list[dict], results: list[dict], include_race: bool = True) -> str | None:
         driver = str(member.get("name", "")).strip()
