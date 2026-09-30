@@ -158,8 +158,12 @@ class PollDraftView(discord.ui.View):
         row = {
             "id": poll_id, "guild_id": str(interaction.guild_id), "channel_id": str(interaction.channel_id),
             "question": self.draft["question"], "options": self.draft["options"],
-            "poll_type": self.draft["poll_type"], "anonymous": self.draft["anonymous"],
-            "ends_at": ends.isoformat() if ends else None, "created_by": str(interaction.user.id)
+            "poll_type": self.draft["poll_type"],
+            "anonymous": self.draft["anonymous"],
+            "allowed_role_id": self.draft.get("role_id"),
+            "results_public": self.draft.get("results_public", True),
+            "ends_at": ends.isoformat() if ends else None,
+            "created_by": str(interaction.user.id)
         }
         ok = await asyncio.to_thread(sheets.supabase_upsert, "polls", [row], "id")
         if not ok:
@@ -210,6 +214,16 @@ class PollSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         poll = self.parent_view.poll
+        allowed_role_id = str(poll.get("allowed_role_id") or "")
+        if allowed_role_id and not any(
+            str(role.id) == allowed_role_id
+            for role in getattr(interaction.user, "roles", [])
+        ):
+            await interaction.response.send_message(
+                "Kamu tidak punya role yang diizinkan untuk poll ini.",
+                ephemeral=True,
+            )
+            return
         if poll.get("closed"):
             await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
             return
@@ -299,10 +313,18 @@ def poll_embed(poll, votes):
             pass
     total = sum(counts)
     lines = []
-    for i, label in enumerate(poll.get("options") or []):
-        pct = (counts[i] / total * 100) if total else 0
-        lines.append(f"{i+1}. **{label}** — {counts[i]} ({pct:.0f}%)")
-    return discord.Embed(title="Poll", description=f"**{poll.get('question')}**\n\n" + "\n".join(lines))
+    if bool(poll.get("results_public", True)):
+        for i, label in enumerate(poll.get("options") or []):
+            pct = (counts[i] / total * 100) if total else 0
+            lines.append(f"{i+1}. **{label}** — {counts[i]} ({pct:.0f}%)")
+        suffix = f"\n\nTotal votes: **{total}**"
+    else:
+        lines = [f"{i+1}. **{label}**" for i, label in enumerate(poll.get("options") or [])]
+        suffix = "\n\nHasil voting disembunyikan."
+    return discord.Embed(
+        title="Poll",
+        description=f"**{poll.get('question')}**\n\n" + "\n".join(lines) + suffix
+    )
 
 class PollGroup(commands.GroupCog, name="poll"):
     def __init__(self, bot):
@@ -336,12 +358,21 @@ class PollGroup(commands.GroupCog, name="poll"):
     ])
     async def create(
         self, interaction: discord.Interaction, question: str,
-        poll_type: app_commands.Choice[str], minutes: int = 0, anonymous: bool = False
+        poll_type: app_commands.Choice[str], minutes: int = 0, anonymous: bool = False,
+        role: discord.Role | None = None, results_public: bool = True
     ):
         if not 2 <= len(question.strip()) <= 300:
             await interaction.response.send_message("Question 2-300 karakter.", ephemeral=True)
             return
-        draft = {"question": question.strip(), "poll_type": poll_type.value, "minutes": max(0, min(minutes, 10080)), "anonymous": anonymous, "options": []}
+        draft = {
+            "question": question.strip(),
+            "poll_type": poll_type.value,
+            "minutes": max(0, min(minutes, 10080)),
+            "anonymous": anonymous,
+            "role_id": str(role.id) if role else None,
+            "results_public": results_public,
+            "options": [],
+        }
         await interaction.response.send_message(embed=poll_draft_embed(draft), view=PollDraftView(draft), ephemeral=True)
 
 class GuessView(discord.ui.View):
@@ -364,22 +395,34 @@ class GuessSelect(discord.ui.Select):
         else:
             await interaction.response.send_message("Salah.", ephemeral=True)
 
-class PollAdminGroup(commands.GroupCog, name="polladmin"):
-    def __init__(self, bot):
-        self.bot = bot
-        super().__init__()
-
     @app_commands.command(name="close", description="Tutup poll aktif")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def close(self, interaction: discord.Interaction, poll_id: str):
-        rows = await asyncio.to_thread(sheets.supabase_select, "polls", f"?id=eq.{q(poll_id.strip())}&guild_id=eq.{interaction.guild_id}&limit=1")
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "polls",
+            f"?id=eq.{q(poll_id.strip())}&guild_id=eq.{interaction.guild_id}&limit=1",
+        )
         if not isinstance(rows, list) or not rows:
             await interaction.response.send_message("Poll gak ketemu.", ephemeral=True)
             return
         row = rows[0]
         row["closed"] = True
         ok = await asyncio.to_thread(sheets.supabase_upsert, "polls", [row], "id")
-        await interaction.response.send_message("Poll ditutup." if ok else "Gagal menutup poll.", ephemeral=True)
+        if not ok:
+            await interaction.response.send_message("Gagal menutup poll.", ephemeral=True)
+            return
+        channel = interaction.guild.get_channel(int(row["channel_id"])) if row.get("channel_id") else None
+        if isinstance(channel, discord.TextChannel) and row.get("message_id"):
+            try:
+                message = await channel.fetch_message(int(row["message_id"]))
+                votes = await asyncio.to_thread(
+                    sheets.supabase_select, "poll_votes", f"?poll_id=eq.{row['id']}"
+                )
+                await message.edit(view=None, embed=poll_embed(row, votes or []))
+            except discord.HTTPException:
+                pass
+        await interaction.response.send_message("Poll ditutup.", ephemeral=True)
 
 class FunGroup(commands.GroupCog, name="fun"):
     def __init__(self, bot):
@@ -414,5 +457,4 @@ async def setup(bot: commands.Bot):
     await bot.add_cog(WelcomeGroup(bot))
     await bot.add_cog(EmbedGroup(bot))
     await bot.add_cog(PollGroup(bot))
-    await bot.add_cog(PollAdminGroup(bot))
     await bot.add_cog(FunGroup(bot))
