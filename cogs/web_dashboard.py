@@ -91,9 +91,9 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
 
     async def cog_load(self):
         self.app = web.Application(client_max_size=1024 * 1024)
-        self.app.router.add_get("/dashboard/__GUILD_ID__", self.web_dashboard)
-        self.app.router.add_post("/dashboard/__GUILD_ID__/login", self.login)
-        self.app.router.add_post("/dashboard/__GUILD_ID__/logout", self.logout)
+        self.app.router.add_get("/dashboard/{guild_id}", self.web_dashboard)
+        self.app.router.add_post("/dashboard/{guild_id}/login", self.login)
+        self.app.router.add_post("/dashboard/{guild_id}/logout", self.logout)
         self.app.router.add_get("/health", self.health)
         self.runner = web.AppRunner(self.app, access_log=None)
         await self.runner.setup()
@@ -147,7 +147,7 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
         response.set_cookie(
             _cookie_name(guild_id), token, max_age=60 * 60 * 24 * 7,
             httponly=True, secure=request.scheme == "https", samesite="Lax",
-            path=f"/dashboard/__GUILD_ID__",
+            path=f"/dashboard/{guild_id}",
         )
         return response
 
