@@ -220,6 +220,10 @@ async def _dev_context(interaction):
 
 
 class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
+    def __init__(self, source_message: discord.Message | None = None):
+        super().__init__()
+        self.source_message = source_message
+
     amount = discord.ui.TextInput(label="Jumlah Dev Point", placeholder="Minimal 10", required=True, max_length=4)
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -248,10 +252,26 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
         if not context:
             await interaction.followup.send("Dev Point berhasil diproses, tetapi screening ulang gagal. Cek /development.", ephemeral=False)
             return
-        await interaction.followup.send(
-            embed=_development_embed(context["scope"], context["target"], context["development"]),
-            ephemeral=False,
+        embed = _development_embed(
+            context["scope"],
+            context["target"],
+            context["development"],
         )
+        try:
+            if self.source_message is not None:
+                await self.source_message.edit(
+                    embed=embed,
+                    view=DevelopmentTicketView(disable_dp=True),
+                )
+            else:
+                await interaction.followup.send(embed=embed, ephemeral=False)
+        except Exception:
+            # The Dev Point write already succeeded. Keep the success visible even
+            # if the original screening message can no longer be edited.
+            await interaction.followup.send(
+                embed=embed,
+                ephemeral=False,
+            )
 
 
 class DevelopmentUpgradeModal(discord.ui.Modal):
@@ -647,12 +667,16 @@ class DevelopmentUpgradeSessionView(discord.ui.View):
 
 
 class DevelopmentTicketView(discord.ui.View):
-    def __init__(self):
+    def __init__(self, disable_dp: bool = False):
         super().__init__(timeout=None)
+        if disable_dp:
+            for child in self.children:
+                if getattr(child, "custom_id", None) == "devticket:dp":
+                    child.disabled = True
 
     @discord.ui.button(label="Request Dev Point", style=discord.ButtonStyle.primary, custom_id="devticket:dp")
     async def request_dp(self, interaction, button):
-        await interaction.response.send_modal(DevelopmentPointModal())
+        await interaction.response.send_modal(DevelopmentPointModal(interaction.message))
 
     @discord.ui.button(label="PREMIO", style=discord.ButtonStyle.secondary, custom_id="devticket:premio")
     async def premio(self, interaction, button):
