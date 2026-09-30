@@ -191,7 +191,8 @@ class ActivityGroup(commands.GroupCog, name="activity"):
             for (guild_id, day), bucket in pending.items():
                 key = (guild_id, day)
                 if key not in self._loaded_days:
-                    rows = sheets.supabase_select(
+                    rows = await asyncio.to_thread(
+                        sheets.supabase_select,
                         "community_activity_daily",
                         f"?guild_id=eq.{guild_id}&day=eq.{day}&limit=1",
                     )
@@ -212,18 +213,27 @@ class ActivityGroup(commands.GroupCog, name="activity"):
                 state["user_counts"].update(bucket["users"])
                 state["channel_counts"].update(bucket["channels"])
 
-                sheets.supabase_upsert("community_activity_daily", [{
-                    "guild_id": guild_id,
-                    "day": day,
-                    "message_count": state["message_count"],
-                    "user_counts": dict(state["user_counts"]),
-                    "channel_counts": dict(state["channel_counts"]),
-                }], "guild_id,day")
+                await asyncio.to_thread(
+                    sheets.supabase_upsert,
+                    "community_activity_daily",
+                    [{
+                        "guild_id": guild_id,
+                        "day": day,
+                        "message_count": state["message_count"],
+                        "user_counts": dict(state["user_counts"]),
+                        "channel_counts": dict(state["channel_counts"]),
+                    }],
+                    "guild_id,day",
+                )
 
     async def _build_digest(self, guild_id: str, days: int = 7) -> discord.Embed:
         today = datetime.now(WIB).date()
         start = today - timedelta(days=days - 1)
-        rows = sheets.supabase_select("community_activity_daily", f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{today.isoformat()}&order=day.asc")
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "community_activity_daily",
+            f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{today.isoformat()}&order=day.asc",
+        )
         rows = rows if isinstance(rows, list) else []
         total, users, channels = 0, Counter(), Counter()
         for r in rows:
@@ -239,7 +249,11 @@ class ActivityGroup(commands.GroupCog, name="activity"):
 
     async def _digest_loop_body(self):
         await self._flush_pending()
-        settings = sheets.supabase_select("community_settings", "?activity_enabled=eq.true&limit=100")
+        settings = await asyncio.to_thread(
+            sheets.supabase_select,
+            "community_settings",
+            "?activity_enabled=eq.true&limit=100",
+        )
         if not isinstance(settings, list):
             return
         now = datetime.now(WIB)
@@ -255,7 +269,12 @@ class ActivityGroup(commands.GroupCog, name="activity"):
                 continue
             try:
                 await channel.send(embed=await self._build_digest(str(guild.id)))
-                sheets.supabase_upsert("community_settings", [{**cfg, "last_digest_key": key}], "guild_id")
+                await asyncio.to_thread(
+                    sheets.supabase_upsert,
+                    "community_settings",
+                    [{**cfg, "last_digest_key": key}],
+                    "guild_id",
+                )
             except (discord.Forbidden, discord.HTTPException):
                 pass
 
@@ -278,17 +297,27 @@ class ActivityGroup(commands.GroupCog, name="activity"):
     @app_commands.command(name="setup", description="Set channel dan jadwal digest aktivitas otomatis")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def setup(self, interaction: discord.Interaction, channel: discord.TextChannel, weekday: app_commands.Range[int,0,6] = 1, hour: app_commands.Range[int,0,23] = 9):
-        ok = sheets.supabase_upsert("community_settings", [{
-            "guild_id": _gid(interaction), "activity_channel_id": str(channel.id), "activity_enabled": True,
-            "activity_weekday": weekday, "activity_hour": hour, "last_digest_key": None,
-        }], "guild_id")
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert,
+            "community_settings",
+            [{
+                "guild_id": _gid(interaction), "activity_channel_id": str(channel.id), "activity_enabled": True,
+                "activity_weekday": weekday, "activity_hour": hour, "last_digest_key": None,
+            }],
+            "guild_id",
+        )
         days = ["Senin","Selasa","Rabu","Kamis","Jumat","Sabtu","Minggu"]
         await interaction.response.send_message(f"Activity digest {'diaktifkan' if ok else 'gagal disimpan'} di {channel.mention}, setiap {days[weekday]} jam {hour:02d}:00 WIB.", ephemeral=True)
 
     @app_commands.command(name="off", description="Matikan digest aktivitas otomatis")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def off(self, interaction: discord.Interaction):
-        ok = sheets.supabase_upsert("community_settings", [{"guild_id": _gid(interaction), "activity_enabled": False}], "guild_id")
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert,
+            "community_settings",
+            [{"guild_id": _gid(interaction), "activity_enabled": False}],
+            "guild_id",
+        )
         await interaction.response.send_message("Activity digest dimatikan." if ok else "Gagal mematikan activity digest.", ephemeral=True)
 
 
