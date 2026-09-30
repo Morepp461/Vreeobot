@@ -42,21 +42,21 @@ async def ai_text(instructions: str, prompt: str) -> str:
                 out.append(part.get("text", ""))
     return "\n".join(out)[:4000] or "Model tidak mengembalikan teks."
 
+async def wiki_context(guild_id: str) -> str:
+    rows = await asyncio.to_thread(
+        sheets.supabase_select, "community_wiki",
+        f"?guild_id=eq.{guild_id}&order=updated_at.desc&limit=12"
+    )
+    rows = rows if isinstance(rows, list) else []
+    return "\n".join(
+        f"[{r.get('category','General')}] {r.get('title','')}: {r.get('content','')}"
+        for r in rows
+    )[:12000]
+
 class AIGroup(commands.GroupCog, name="ai"):
     def __init__(self, bot):
         self.bot = bot
         super().__init__()
-
-    async def wiki_context(self, guild_id: str) -> str:
-        rows = await asyncio.to_thread(
-            sheets.supabase_select, "community_wiki",
-            f"?guild_id=eq.{guild_id}&order=updated_at.desc&limit=12"
-        )
-        rows = rows if isinstance(rows, list) else []
-        return "\n".join(
-            f"[{r.get('category','General')}] {r.get('title','')}: {r.get('content','')}"
-            for r in rows
-        )[:12000]
 
     @app_commands.command(name="ask", description="AI Server Brain")
     async def ask(self, interaction: discord.Interaction, question: str):
@@ -71,7 +71,7 @@ class AIGroup(commands.GroupCog, name="ai"):
             return
         await interaction.response.defer()
         try:
-            context = await self.wiki_context(gid(interaction))
+            context = await wiki_context(gid(interaction))
             answer = await ai_text(
                 "You are Vreeobot Server Brain. Use supplied server knowledge when relevant. Never invent server facts.",
                 f"Server knowledge:\n{context}\n\nQuestion:\n{question}",
@@ -169,7 +169,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 knowledge = agent.get("knowledge") or []
                 context = ""
                 if "wiki" in knowledge:
-                    context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(str(message.guild.id))
+                    context = "\n\nServer knowledge:\n" + await wiki_context(str(message.guild.id))
                 answer = await ai_text(
                     str(agent.get("instructions") or ""),
                     prompt + context,
@@ -255,7 +255,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 knowledge = agent.get("knowledge") or []
                 context = ""
                 if "wiki" in knowledge:
-                    context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
+                    context = "\n\nServer knowledge:\n" + await wiki_context(gid(interaction))
                 answer = await ai_text(
                     str(agent.get("instructions") or ""),
                     message.content + context,
