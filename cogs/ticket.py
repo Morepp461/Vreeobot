@@ -265,6 +265,13 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
                     embed=embed,
                     view=DevelopmentTicketView(disable_dp=True),
                 )
+                # The modal interaction was deferred with thinking=True, so the
+                # interaction itself must still receive a followup to clear the
+                # Discord "thinking..." state after editing the screening message.
+                await interaction.followup.send(
+                    "Dev Point berhasil diproses dan screening sudah diperbarui.",
+                    ephemeral=True,
+                )
             else:
                 await interaction.followup.send(embed=embed, ephemeral=False)
         except Exception:
