@@ -83,6 +83,15 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         history = [t for t in self.mentions[key] if now - t <= 8]
         history.append(now)
         self.mentions[key] = history[-12:]
+        if len(self.mentions) > 5000:
+            self.mentions = defaultdict(
+                list,
+                {
+                    item_key: timestamps
+                    for item_key, timestamps in self.mentions.items()
+                    if timestamps and now - timestamps[-1] <= 8
+                },
+            )
         return len(message.mentions) >= 5 or len(history) >= 8
 
     async def act(self, message: discord.Message, rule: dict):
