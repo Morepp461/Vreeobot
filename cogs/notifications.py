@@ -203,6 +203,7 @@ class Notifications(commands.Cog):
 
     @notify.command(name="status", description="Lihat semua notifikasi pribadi.")
     async def status(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         row = await self._get_row(str(interaction.guild_id), str(interaction.user.id))
         lines = []
         for key, (_, label) in CATEGORIES.items():
