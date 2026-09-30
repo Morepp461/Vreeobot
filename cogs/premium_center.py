@@ -69,9 +69,9 @@ class HallInputModal(discord.ui.Modal, title="Input Hall of Fame"):
                 actor=str(interaction.user),
             )
         except (ValueError, TypeError) as exc:
-            await interaction.response.send_message(f"Input ditolak: {exc}", ephemeral=True)
+            await interaction.followup.send(f"Input ditolak: {exc}", ephemeral=True)
             return
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Hall of Fame berhasil ditambahkan ke Google Sheets. 🏆",
             ephemeral=True,
         )
