@@ -261,7 +261,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
                     message.content + context,
                 )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
-        except (discord.Forbidden, discord.HTTPException) as exc:
+        except Exception as exc:
             await interaction.response.send_message(
                 f"Agent action gagal: {type(exc).__name__}.",
                 ephemeral=True,
