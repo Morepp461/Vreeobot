@@ -1311,8 +1311,8 @@ def _num(value):
         return None
 
 
-def read_driver_development(sheet_name: str) -> dict:
-    if _SUPABASE_READ_MODE == "read":
+def read_driver_development(sheet_name: str, prefer_sheet: bool = False) -> dict:
+    if _SUPABASE_READ_MODE == "read" and not prefer_sheet:
         key = f"development:driver:{sheet_name.strip().casefold()}"
         cached = _cache_get(key)
         if cached is not None:
@@ -1375,8 +1375,8 @@ def sync_driver_overall_to_market(nickname: str, overall: float | None) -> bool:
     return False
 
 
-def read_team_development(sheet_name: str, include_all_zwei: bool = False) -> dict:
-    if _SUPABASE_READ_MODE == "read":
+def read_team_development(sheet_name: str, include_all_zwei: bool = False, prefer_sheet: bool = False) -> dict:
+    if _SUPABASE_READ_MODE == "read" and not prefer_sheet:
         key = f"development:team:{sheet_name.strip().casefold()}:{include_all_zwei}"
         cached = _cache_get(key)
         if cached is not None:
@@ -1548,23 +1548,35 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             "valueInputOption": "USER_ENTERED",
             "data": updates,
         })
-        try:
-            _shadow_sync_development_target(
-                sheet_name,
-                scope,
-                ws.get_all_values(value_render_option="UNFORMATTED_VALUE"),
-                dev_point,
-                used + total,
-            )
-        except Exception as exc:
-            print(f"Supabase Development shadow sync error for {sheet_name}: {exc}")
+        # Google Sheets is authoritative. Supabase is only a migration shadow and
+        # must never block a completed Development submission.
+        shadow_rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+        shadow_thread = threading.Thread(
+            target=_shadow_sync_development_target,
+            args=(sheet_name, scope, shadow_rows, dev_point, used + total),
+            daemon=True,
+        )
+        shadow_thread.start()
+
+        # Verify the actual Sheet write before reporting success.
+        verified_rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+        for key, amount in normalized.items():
+            row_idx, _ = by_name[key]
+            expected = (_num(verified_rows[row_idx - 1][period_col - 1]) or 0)
+            prior = _num(row[period_col - 1]) or 0
+            if abs(expected - (prior + amount)) > 1e-9:
+                raise RuntimeError(
+                    f"Development Sheet write verification gagal untuk {sheet_name!r}, "
+                    f"{verified_rows[row_idx - 1][0]!r}."
+                )
+
         if scope == "driver":
             try:
                 # Do not depend on the cached/stale formula result in L5 immediately
                 # after the batch write. The Driver Skill "Nilai Akhir" cells are the
                 # source values for Overall Skill, so calculate the same arithmetic
                 # average directly from the freshly written Development data.
-                updated = read_driver_development(sheet_name)
+                updated = read_driver_development(sheet_name, prefer_sheet=True)
                 finals = [
                     _num(item.get("final"))
                     for item in updated.get("skills", [])
@@ -1585,7 +1597,7 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             except Exception as exc:
                 # Development write remains authoritative; Market sync is a secondary bridge.
                 print(f"Market Overall Skill sync error for {sheet_name}: {exc}")
-        return read_driver_development(sheet_name) if scope == "driver" else read_team_development(sheet_name)
+        return read_driver_development(sheet_name, prefer_sheet=True) if scope == "driver" else read_team_development(sheet_name, prefer_sheet=True)
 
 
 def _season_target_sheet_names():
