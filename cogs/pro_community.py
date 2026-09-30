@@ -410,23 +410,31 @@ class PollGroup(commands.GroupCog, name="poll"):
         super().__init__()
 
     async def cog_load(self):
-        rows = await asyncio.to_thread(
-            sheets.supabase_select,
-            "polls",
-            "?closed=eq.false&select=*&limit=1000",
-        )
-        if not isinstance(rows, list):
-            return
+        offset = 0
         now = datetime.now(timezone.utc)
-        for poll in rows:
-            ends_at = poll.get("ends_at")
-            if ends_at:
-                try:
-                    if datetime.fromisoformat(str(ends_at).replace("Z", "+00:00")) <= now:
-                        continue
-                except ValueError:
-                    pass
-            self.bot.add_view(PollView(poll))
+        while True:
+            rows = await asyncio.to_thread(
+                sheets.supabase_select,
+                "polls",
+                f"?closed=eq.false&message_id=not.is.null&select=*&limit=1000&offset={offset}",
+            )
+            if not isinstance(rows, list) or not rows:
+                break
+            for poll in rows:
+                ends_at = poll.get("ends_at")
+                if ends_at:
+                    try:
+                        if datetime.fromisoformat(str(ends_at).replace("Z", "+00:00")) <= now:
+                            continue
+                    except ValueError:
+                        pass
+                options = poll.get("options") or []
+                pages = max(1, (len(options) + 24) // 25)
+                for page in range(pages):
+                    self.bot.add_view(PollView(poll, page))
+            if len(rows) < 1000:
+                break
+            offset += 1000
 
     @app_commands.command(name="create", description="Buat poll dengan builder interaktif")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -473,6 +481,12 @@ class GuessSelect(discord.ui.Select):
         else:
             await interaction.response.send_message("Salah.", ephemeral=True)
 
+
+class PollAdminGroup(commands.GroupCog, name="polladmin"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
     @app_commands.command(name="close", description="Tutup poll aktif")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def close(self, interaction: discord.Interaction, poll_id: str):
@@ -485,6 +499,9 @@ class GuessSelect(discord.ui.Select):
             await interaction.response.send_message("Poll gak ketemu.", ephemeral=True)
             return
         row = rows[0]
+        if row.get("closed"):
+            await interaction.response.send_message("Poll sudah ditutup.", ephemeral=True)
+            return
         row["closed"] = True
         ok = await asyncio.to_thread(sheets.supabase_upsert, "polls", [row], "id")
         if not ok:
@@ -495,12 +512,15 @@ class GuessSelect(discord.ui.Select):
             try:
                 message = await channel.fetch_message(int(row["message_id"]))
                 votes = await asyncio.to_thread(
-                    sheets.supabase_select, "poll_votes", f"?poll_id=eq.{row['id']}"
+                    sheets.supabase_select,
+                    "poll_votes",
+                    f"?poll_id=eq.{q(row['id'])}",
                 )
                 await message.edit(view=None, embed=poll_embed(row, votes or []))
-            except discord.HTTPException:
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException, ValueError):
                 pass
         await interaction.response.send_message("Poll ditutup.", ephemeral=True)
+
 
 class FunGroup(commands.GroupCog, name="fun"):
     def __init__(self, bot):
@@ -535,4 +555,5 @@ async def setup(bot: commands.Bot):
     await bot.add_cog(WelcomeGroup(bot))
     await bot.add_cog(EmbedGroup(bot))
     await bot.add_cog(PollGroup(bot))
+    await bot.add_cog(PollAdminGroup(bot))
     await bot.add_cog(FunGroup(bot))
