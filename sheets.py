@@ -1543,8 +1543,9 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             # values.batchUpdate is spreadsheet-level; qualify the worksheet
             # explicitly or Google Sheets can resolve the range against the
             # wrong tab.
+            sheet_title = ws.title.replace("'", "''")
             updates.append({
-                "range": f"'{ws.title.replace("'", "''")}'!{col_letter}{row_idx}",
+                "range": f"'{sheet_title}'!{col_letter}{row_idx}",
                 "values": [[current + amount]],
             })
 
