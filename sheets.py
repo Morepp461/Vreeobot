@@ -1563,9 +1563,13 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
         # Supabase is only a migration shadow and must never block the completed
         # Development submission. Run it after the Sheet write is verified.
         shadow_rows = verified_rows
+        verified_dev_point = _num(verified_rows[2][4]) if len(verified_rows) > 2 and len(verified_rows[2]) > 4 else dev_point
+        verified_used = _num(verified_rows[2][6]) if len(verified_rows) > 2 and len(verified_rows[2]) > 6 else None
+        if verified_dev_point is None or verified_used is None:
+            raise RuntimeError(f"Development Sheet totals tidak valid setelah write untuk {sheet_name!r}.")
         threading.Thread(
             target=_shadow_sync_development_target,
-            args=(sheet_name, scope, shadow_rows, dev_point, used + total),
+            args=(sheet_name, scope, shadow_rows, verified_dev_point, verified_used),
             daemon=True,
         ).start()
 
@@ -1681,7 +1685,7 @@ def get_member_development_access(discord_user_id: str) -> dict | None:
         return {
             "member": member,
             "scope": "driver",
-            "development": read_driver_development(member["name"]),
+            "development": read_driver_development(member["name"], prefer_sheet=True),
         }
 
     team_roles = {
@@ -1697,7 +1701,7 @@ def get_member_development_access(discord_user_id: str) -> dict | None:
         return {
             "member": member,
             "scope": "team",
-            "development": read_team_development(team),
+            "development": read_team_development(team, prefer_sheet=True),
         }
 
     return None
