@@ -291,7 +291,16 @@ class PollSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
-        poll = self.parent_view.poll
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "polls",
+            f"?id=eq.{q(self.parent_view.poll['id'])}&limit=1",
+        )
+        poll = rows[0] if isinstance(rows, list) and rows else None
+        if not poll:
+            await interaction.response.send_message("Poll sudah tidak tersedia.", ephemeral=True)
+            return
+        self.parent_view.poll = poll
         allowed_role_id = str(poll.get("allowed_role_id") or "")
         if allowed_role_id and not any(
             str(role.id) == allowed_role_id
