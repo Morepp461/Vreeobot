@@ -28,14 +28,26 @@ class WelcomeGroup(commands.GroupCog, name="welcome"):
 
     @app_commands.command(name="setup", description="Konfigurasi Welcome System Pro")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def setup(self, interaction: discord.Interaction, channel: discord.TextChannel, message: str, dm_message: str = "", enabled: bool = True):
+    async def setup(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+        message: str,
+        dm_message: str = "",
+        enabled: bool = True,
+        role: discord.Role | None = None,
+    ):
         if len(message) > 2000 or len(dm_message) > 2000:
             await interaction.response.send_message("Pesan maksimal 2000 karakter.", ephemeral=True)
             return
         row = {
-            "guild_id": gid(interaction), "channel_id": str(channel.id),
-            "message": message, "dm_message": dm_message or None,
-            "role_ids": [], "enabled": enabled, "updated_by": str(interaction.user.id)
+            "guild_id": gid(interaction),
+            "channel_id": str(channel.id),
+            "message": message,
+            "dm_message": dm_message or None,
+            "role_ids": [str(role.id)] if role else [],
+            "enabled": enabled,
+            "updated_by": str(interaction.user.id),
         }
         ok = await asyncio.to_thread(sheets.supabase_upsert, "welcome_configs", [row], "guild_id")
         await interaction.response.send_message("Welcome System disimpan." if ok else "Gagal menyimpan.", ephemeral=True)
