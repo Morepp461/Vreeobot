@@ -40,7 +40,7 @@ def _esc(value) -> str:
 
 
 def _dashboard_url(request: web.Request, guild_id: str, token: str | None = None) -> str:
-    base = f"{request.scheme}://{request.host}/dashboard/{guild_id}"
+    base = f"{request.scheme}://{request.host}/dashboard/__GUILD_ID__"
     return base + (f"?token={quote(token, safe='')}" if token else "")
 
 
@@ -91,9 +91,9 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
 
     async def cog_load(self):
         self.app = web.Application(client_max_size=1024 * 1024)
-        self.app.router.add_get("/dashboard/{guild_id}", self.web_dashboard)
-        self.app.router.add_post("/dashboard/{guild_id}/login", self.login)
-        self.app.router.add_post("/dashboard/{guild_id}/logout", self.logout)
+        self.app.router.add_get("/dashboard/__GUILD_ID__", self.web_dashboard)
+        self.app.router.add_post("/dashboard/__GUILD_ID__/login", self.login)
+        self.app.router.add_post("/dashboard/__GUILD_ID__/logout", self.logout)
         self.app.router.add_get("/health", self.health)
         self.runner = web.AppRunner(self.app, access_log=None)
         await self.runner.setup()
@@ -147,14 +147,14 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
         response.set_cookie(
             _cookie_name(guild_id), token, max_age=60 * 60 * 24 * 7,
             httponly=True, secure=request.scheme == "https", samesite="Lax",
-            path=f"/dashboard/{guild_id}",
+            path=f"/dashboard/__GUILD_ID__",
         )
         return response
 
     async def logout(self, request):
         guild_id = request.match_info["guild_id"]
         response = web.HTTPFound(f"/dashboard/{quote(guild_id, safe='')}")
-        response.del_cookie(_cookie_name(guild_id), path=f"/dashboard/{guild_id}")
+        response.del_cookie(_cookie_name(guild_id), path=f"/dashboard/__GUILD_ID__")
         return response
 
     async def web_dashboard(self, request):
@@ -246,7 +246,7 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
             widget_sections += f"""
 <section id="activity" class="panel">
 <div class="panel-head"><div><div class="eyebrow">COMMUNITY</div><h2>Activity</h2></div><span class="pill">30 days</span></div>
-<div class="stats"><div><b>{message_total:,}</b><span>Messages</span></div><div><b>{user_total:,}</b><span>User activity</span></div><div><b>{peak:,}</b><span>Peak day</span></div></div>
+<div class="stats"><div><b>__MESSAGE_TOTAL__</b><span>Messages</span></div><div><b>{user_total:,}</b><span>User activity</span></div><div><b>{peak:,}</b><span>Peak day</span></div></div>
 <div class="chart">{activity_html}</div>
 </section>"""
         if "commands" in widgets:
@@ -256,12 +256,14 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
 <p class="muted">Klik command untuk menyalinnya, lalu jalankan di Discord.</p>{command_html}
 </section>"""
 
-        body = f"""<!doctype html>
+        nav_links = "".join(f'<a href="#{w}">{_esc(w.title())}</a>' for w in ["wiki", "activity", "commands"] if w in widgets)
+
+        body = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="{accent}">
-<title>{title}</title>
+<meta name="theme-color" content="__ACCENT__">
+<title>__TITLE__</title>
 <style>
-:root{{--accent:{accent};--bg:#070a12;--panel:#101622;--panel2:#0c111c;--line:#202a3b;--text:#f8fafc;--muted:#8d9ab0;--shadow:0 20px 60px #0007}}
+:root{{--accent:__ACCENT__;--bg:#070a12;--panel:#101622;--panel2:#0c111c;--line:#202a3b;--text:#f8fafc;--muted:#8d9ab0;--shadow:0 20px 60px #0007}}
 *{{box-sizing:border-box;scroll-behavior:smooth}}body{{margin:0;background:radial-gradient(circle at 70% -10%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 35%),var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
 a{{color:inherit;text-decoration:none}}button,input{{font:inherit}}.layout{{display:flex;min-height:100vh}}
 .sidebar{{position:sticky;top:0;width:250px;height:100vh;padding:24px 16px;border-right:1px solid var(--line);background:#090d16e8;backdrop-filter:blur(18px)}}
@@ -279,11 +281,11 @@ main{{width:min(1250px,100%);margin:0 auto;padding:34px 34px 80px}}.top{{display
 <body><div class="layout">
 <aside class="sidebar"><div class="brand"><div class="brand-icon">V</div><div><b>Vreeobot</b><span>Server Dashboard</span></div></div>
 <nav class="nav"><a href="#home" class="active">Overview</a>
-{"".join(f'<a href="#{w}">{_esc(w.title())}</a>' for w in ["wiki","activity","commands"] if w in widgets)}
+__NAV_LINKS__
 </nav><div class="sidebar-bottom"><form method="post" action="/dashboard/{_esc(guild_id)}/logout"><button class="logout" type="submit">Sign out</button></form></div></aside>
-<main><section id="home" class="hero"><div class="top"><div><div class="eyebrow">VREEOBOT / SERVER CONTROL</div><h1>{title}</h1><p class="muted">{description}</p></div><a class="open-discord" href="{discord_url}" target="_blank" rel="noopener">Open Discord ↗</a></div>
-<div class="stats"><div><b>{wiki_count:,}</b><span>Knowledge entries</span></div><div><b>{message_total:,}</b><span>Messages / 30 days</span></div><div><b>Online</b><span>Dashboard service</span></div></div></section>
-<div class="grid">{widget_sections}</div></main></div>
+<main><section id="home" class="hero"><div class="top"><div><div class="eyebrow">VREEOBOT / SERVER CONTROL</div><h1>__TITLE__</h1><p class="muted">__DESCRIPTION__</p></div><a class="open-discord" href="__DISCORD_URL__" target="_blank" rel="noopener">Open Discord ↗</a></div>
+<div class="stats"><div><b>__WIKI_COUNT__</b><span>Knowledge entries</span></div><div><b>__MESSAGE_TOTAL__</b><span>Messages / 30 days</span></div><div><b>Online</b><span>Dashboard service</span></div></div></section>
+<div class="grid">__WIDGET_SECTIONS__</div></main></div>
 <div id="toast" class="toast">Copied</div>
 <script>
 (function(){{
@@ -301,6 +303,7 @@ const obs=new IntersectionObserver(entries=>entries.forEach(e=>{{if(e.isIntersec
 sections.forEach(s=>obs.observe(s));
 }})();
 </script></body></html>"""
+        body = (body.replace("__ACCENT__", accent).replace("__TITLE__", title).replace("__DESCRIPTION__", description).replace("__GUILD_ID__", _esc(guild_id)).replace("__WIKI_COUNT__", f"{wiki_count:,}").replace("__MESSAGE_TOTAL__", f"{message_total:,}").replace("__WIDGET_SECTIONS__", widget_sections).replace("__DISCORD_URL__", discord_url).replace("__NAV_LINKS__", nav_links))
         response = web.Response(text=body, content_type="text/html")
         return _security_headers(response)
 
