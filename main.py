@@ -46,6 +46,20 @@ INITIAL_EXTENSIONS = [
 ]
 
 
+async def _sync_command_tree_with_backoff():
+    delays = (0, 5, 15, 30, 60)
+    for attempt, delay in enumerate(delays, 1):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            await bot.tree.sync()
+            print(f"COMMAND TREE SYNC OK (attempt {attempt})")
+            return
+        except Exception as exc:
+            print(f"COMMAND TREE SYNC FAILED (attempt {attempt}): {type(exc).__name__}: {exc}")
+    print("COMMAND TREE SYNC GAVE UP AFTER RETRIES; BOT REMAINS ONLINE.")
+
+
 @bot.event
 async def setup_hook():
     failed_extensions = []
@@ -58,10 +72,7 @@ async def setup_hook():
             failed_extensions.append((ext, exc))
             print(f"EXTENSION LOAD FAILED: {ext}: {type(exc).__name__}: {exc}")
 
-    try:
-        await bot.tree.sync()
-    except Exception as exc:
-        print(f"COMMAND TREE SYNC FAILED: {type(exc).__name__}: {exc}")
+    asyncio.create_task(_sync_command_tree_with_backoff())
 
     if failed_extensions:
         print(
