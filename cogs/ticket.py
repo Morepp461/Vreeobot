@@ -245,23 +245,32 @@ class DevelopmentPointModal(discord.ui.Modal, title="Request Dev Point"):
         except Exception:
             await interaction.followup.send("Request gagal. Tidak ada perubahan yang dianggap berhasil. Input ulang.", ephemeral=False)
             return
-        context = await asyncio.to_thread(
-            sheets.get_development_ticket_context,
-            str(interaction.guild_id), str(interaction.channel_id), str(interaction.user.id),
-        )
-        if not context:
-            await interaction.followup.send("Dev Point berhasil diproses, tetapi screening ulang gagal. Cek /development.", ephemeral=False)
-            return
+        # The successful write already returns the authoritative updated DP totals.
+        # Reuse the original screening context so we do not perform a second full
+        # Development Sheet read and keep the Discord interaction responsive.
+        development = dict(context["development"])
+        development.update({
+            "dev_point": data["dev_point"],
+            "used_dp": data["used_dp"],
+            "available_dp": data["available_dp"],
+        })
         embed = _development_embed(
             context["scope"],
             context["target"],
-            context["development"],
+            development,
         )
         try:
             if self.source_message is not None:
                 await self.source_message.edit(
                     embed=embed,
                     view=DevelopmentTicketView(disable_dp=True),
+                )
+                # The modal interaction was deferred with thinking=True, so the
+                # interaction itself must still receive a followup to clear the
+                # Discord "thinking..." state after editing the screening message.
+                await interaction.followup.send(
+                    "Dev Point berhasil diproses dan screening sudah diperbarui.",
+                    ephemeral=True,
                 )
             else:
                 await interaction.followup.send(embed=embed, ephemeral=False)
