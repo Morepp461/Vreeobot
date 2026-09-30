@@ -189,6 +189,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
         trigger_mode: str = "manual",
         actions: str = "reply",
         knowledge: str = "wiki",
+        channel: discord.TextChannel | None = None,
     ):
         name = name.strip()
         if not 2 <= len(name) <= 60 or not instructions.strip():
@@ -211,7 +212,9 @@ class AgentGroup(commands.GroupCog, name="agent"):
         row = {
             "guild_id": gid(interaction), "name": name, "description": "",
             "instructions": instructions[:12000], "knowledge": list(dict.fromkeys(knowledge_sources)), "actions": action_set,
-            "trigger_mode": trigger_mode, "channel_ids": [], "enabled": True,
+            "trigger_mode": trigger_mode,
+            "channel_ids": [str(channel.id)] if channel else [],
+            "enabled": True,
             "created_by": str(interaction.user.id),
         }
         ok = await asyncio.to_thread(sheets.supabase_upsert, "ai_agents", [row], "guild_id,name")
@@ -234,17 +237,22 @@ class AgentGroup(commands.GroupCog, name="agent"):
         if action not in (agent.get("actions") or []):
             await interaction.response.send_message("Action tidak diizinkan agent ini.", ephemeral=True)
             return
+        allowed_channels = {str(x) for x in (agent.get("channel_ids") or [])}
+        if allowed_channels and str(interaction.channel_id) not in allowed_channels:
+            await interaction.response.send_message("Agent tidak diizinkan bekerja di channel ini.", ephemeral=True)
+            return
         try:
             message = await interaction.channel.fetch_message(int(message_id))
         except (ValueError, discord.NotFound, discord.Forbidden, discord.HTTPException):
             await interaction.response.send_message("Message ID invalid atau pesan gak bisa diakses.", ephemeral=True)
             return
-        if action == "pin":
-            await message.pin(reason=f"Agent {agent.get('name')}")
-        elif action == "delete":
-            await message.delete()
-        elif action == "reply":
-            knowledge = agent.get("knowledge") or []
+        try:
+            if action == "pin":
+                await message.pin(reason=f"Agent {agent.get('name')}")
+            elif action == "delete":
+                await message.delete()
+            elif action == "reply":
+                knowledge = agent.get("knowledge") or []
             context = ""
             if "wiki" in knowledge:
                 context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
@@ -252,7 +260,13 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 str(agent.get("instructions") or ""),
                 message.content + context,
             )
-            await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
+                await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            await interaction.response.send_message(
+                f"Agent action gagal: {type(exc).__name__}.",
+                ephemeral=True,
+            )
+            return
         await interaction.response.send_message("Agent action selesai.", ephemeral=True)
 
     @app_commands.command(name="list", description="Lihat AI Agents")
