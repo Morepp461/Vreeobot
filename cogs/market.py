@@ -183,7 +183,7 @@ class Market(commands.GroupCog, name="market"):
             from race_news import publish_market_refresh_news
             result = await publish_market_refresh_news(self.bot, str(interaction.guild_id))
         except Exception as exc:
-            await interaction.followup.send(f"Backfill berita Market gagal: \`{exc}\`", ephemeral=True)
+            await interaction.followup.send(f"Backfill berita Market gagal: `{exc}`", ephemeral=True)
             return
         if result["queued"]:
             message = "Berita Market dari hasil resync sudah masuk antrean Paddock."
