@@ -121,6 +121,72 @@ class EmbedGroup(commands.GroupCog, name="embed"):
             return
         await interaction.response.send_message("Embed terkirim.", ephemeral=True)
 
+    @app_commands.command(name="save", description="Simpan custom embed untuk dipakai lagi")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def save(
+        self, interaction: discord.Interaction, name: str, title: str, description: str,
+        color: str = "#5865F2", footer: str = "", image_url: str = "",
+    ):
+        if not 1 <= len(name.strip()) <= 80 or len(title) > 256 or len(description) > 4096:
+            await interaction.response.send_message("Name 1-80, title maksimal 256, description 4096.", ephemeral=True)
+            return
+        try:
+            value = int(color.lstrip("#"), 16)
+            if not 0 <= value <= 0xFFFFFF:
+                raise ValueError
+        except ValueError:
+            await interaction.response.send_message("Color harus hex seperti #5865F2.", ephemeral=True)
+            return
+        payload = {
+            "title": title,
+            "description": description,
+            "color": f"#{value:06X}",
+            "footer": footer[:2048],
+            "image_url": image_url[:2000],
+        }
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert,
+            "custom_embeds",
+            [{
+                "guild_id": gid(interaction),
+                "name": name.strip(),
+                "payload": payload,
+                "created_by": str(interaction.user.id),
+                "updated_by": str(interaction.user.id),
+            }],
+            "guild_id,name",
+        )
+        await interaction.response.send_message("Embed tersimpan." if ok else "Gagal menyimpan embed.", ephemeral=True)
+
+    @app_commands.command(name="send-saved", description="Kirim embed yang sudah disimpan")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def send_saved(self, interaction: discord.Interaction, channel: discord.TextChannel, name: str):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select, "custom_embeds",
+            f"?guild_id=eq.{gid(interaction)}&name=eq.{q(name.strip())}&limit=1"
+        )
+        if not isinstance(rows, list) or not rows:
+            await interaction.response.send_message("Embed tidak ditemukan.", ephemeral=True)
+            return
+        payload = rows[0].get("payload") or {}
+        try:
+            value = int(str(payload.get("color", "#5865F2")).lstrip("#"), 16)
+            embed = discord.Embed(
+                title=str(payload.get("title", ""))[:256],
+                description=str(payload.get("description", ""))[:4096],
+                color=value,
+            )
+            footer = str(payload.get("footer", ""))
+            image_url = str(payload.get("image_url", ""))
+            if footer:
+                embed.set_footer(text=footer[:2048])
+            if image_url:
+                embed.set_image(url=image_url)
+            await channel.send(embed=embed)
+        except (ValueError, discord.HTTPException):
+            await interaction.response.send_message("Embed tersimpan tapi Discord menolak payload-nya.", ephemeral=True)
+            return
+        await interaction.response.send_message("Embed tersimpan dikirim.", ephemeral=True)
 class PollAddModal(discord.ui.Modal, title="Tambah Jawaban Poll"):
     option = discord.ui.TextInput(label="Jawaban", max_length=100, required=True)
 
