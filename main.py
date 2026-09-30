@@ -48,9 +48,26 @@ INITIAL_EXTENSIONS = [
 
 @bot.event
 async def setup_hook():
+    failed_extensions = []
+
     for ext in INITIAL_EXTENSIONS:
-        await bot.load_extension(ext)
-    await bot.tree.sync()
+        try:
+            await bot.load_extension(ext)
+        except Exception as exc:
+            # Keep the bot online if one cog has a startup problem.
+            failed_extensions.append((ext, exc))
+            print(f"EXTENSION LOAD FAILED: {ext}: {type(exc).__name__}: {exc}")
+
+    try:
+        await bot.tree.sync()
+    except Exception as exc:
+        print(f"COMMAND TREE SYNC FAILED: {type(exc).__name__}: {exc}")
+
+    if failed_extensions:
+        print(
+            "BOT STARTED WITH FAILED EXTENSIONS: "
+            + ", ".join(ext for ext, _ in failed_extensions)
+        )
 
 
 @bot.event
