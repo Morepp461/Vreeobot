@@ -60,6 +60,15 @@ class AIGroup(commands.GroupCog, name="ai"):
 
     @app_commands.command(name="ask", description="AI Server Brain")
     async def ask(self, interaction: discord.Interaction, question: str):
+        settings = await asyncio.to_thread(
+            sheets.supabase_select,
+            "ai_settings",
+            f"?guild_id=eq.{gid(interaction)}&limit=1",
+        )
+        cfg = settings[0] if isinstance(settings, list) and settings else {}
+        if not cfg.get("enabled", True) or not cfg.get("brain_enabled", True):
+            await interaction.response.send_message("AI Server Brain sedang dimatikan oleh admin.", ephemeral=True)
+            return
         await interaction.response.defer()
         try:
             context = await self.wiki_context(gid(interaction))
@@ -88,6 +97,21 @@ class AIGroup(commands.GroupCog, name="ai"):
         await interaction.response.send_message(
             "\n".join(f"- {r.get('slug')} — {r.get('title')}" for r in matches[:20])
             or "Gak ada knowledge yang cocok."
+        )
+
+    @app_commands.command(name="brain", description="Aktif/nonaktifkan AI Server Brain")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def brain(self, interaction: discord.Interaction, enabled: bool):
+        row = {
+            "guild_id": gid(interaction),
+            "brain_enabled": enabled,
+            "enabled": True,
+            "updated_by": str(interaction.user.id),
+        }
+        ok = await asyncio.to_thread(sheets.supabase_upsert, "ai_settings", [row], "guild_id")
+        await interaction.response.send_message(
+            f"AI Server Brain {'aktif' if enabled else 'mati'}." if ok else "Gagal menyimpan.",
+            ephemeral=True,
         )
 
     @app_commands.command(name="onboarding", description="Aktif/nonaktifkan AI Member Onboarding")
