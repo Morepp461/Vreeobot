@@ -80,11 +80,16 @@ class WikiGroup(commands.GroupCog, name="wiki"):
         if await _find_wiki(guild_id, slug):
             await interaction.response.send_message(f"Slug `{slug}` sudah ada. Pakai judul lain.", ephemeral=True)
             return
-        ok = sheets.supabase_upsert("community_wiki", [{
-            "guild_id": guild_id, "slug": slug, "title": title.strip(), "content": content.strip(),
-            "category": category.strip()[:80] or "General", "tags": _tags(tags),
-            "created_by": str(interaction.user.id), "updated_by": str(interaction.user.id),
-        }], "guild_id,slug")
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert,
+            "community_wiki",
+            [{
+                "guild_id": guild_id, "slug": slug, "title": title.strip(), "content": content.strip(),
+                "category": category.strip()[:80] or "General", "tags": _tags(tags),
+                "created_by": str(interaction.user.id), "updated_by": str(interaction.user.id),
+            }],
+            "guild_id,slug",
+        )
         await interaction.response.send_message(f"Wiki `{slug}` {'berhasil dibuat' if ok else 'gagal disimpan'}.", ephemeral=True)
 
     @app_commands.command(name="edit", description="Edit artikel Server Wiki")
@@ -98,11 +103,16 @@ class WikiGroup(commands.GroupCog, name="wiki"):
         if not row:
             await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
             return
-        ok = sheets.supabase_upsert("community_wiki", [{
-            "guild_id": guild_id, "slug": row["slug"], "title": row["title"], "content": content.strip(),
-            "category": category.strip()[:80] or "General", "tags": _tags(tags),
-            "created_by": row.get("created_by") or str(interaction.user.id), "updated_by": str(interaction.user.id),
-        }], "guild_id,slug")
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert,
+            "community_wiki",
+            [{
+                "guild_id": guild_id, "slug": row["slug"], "title": row["title"], "content": content.strip(),
+                "category": category.strip()[:80] or "General", "tags": _tags(tags),
+                "created_by": row.get("created_by") or str(interaction.user.id), "updated_by": str(interaction.user.id),
+            }],
+            "guild_id,slug",
+        )
         await interaction.response.send_message("Artikel di-update." if ok else "Gagal update artikel.", ephemeral=True)
 
     @app_commands.command(name="delete", description="Hapus artikel Server Wiki")
@@ -113,7 +123,11 @@ class WikiGroup(commands.GroupCog, name="wiki"):
         if not await _find_wiki(guild_id, slug):
             await interaction.response.send_message("Artikel gak ketemu.", ephemeral=True)
             return
-        ok = sheets.supabase_delete("community_wiki", f"?guild_id=eq.{guild_id}&slug=eq.{slug}")
+        ok = await asyncio.to_thread(
+            sheets.supabase_delete,
+            "community_wiki",
+            f"?guild_id=eq.{guild_id}&slug=eq.{slug}",
+        )
         await interaction.response.send_message("Artikel dihapus." if ok else "Gagal menghapus artikel.", ephemeral=True)
 
     @app_commands.command(name="view", description="Baca artikel Server Wiki")
