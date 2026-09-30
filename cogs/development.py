@@ -57,11 +57,12 @@ class AdminDevelopmentSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer()
         if self.scope == "team":
-            data = read_team_development(self.values[0])
+            data = await asyncio.to_thread(read_team_development, self.values[0])
         else:
-            data = read_driver_development(self.values[0])
-        await interaction.response.edit_message(
+            data = await asyncio.to_thread(read_driver_development, self.values[0])
+        await interaction.edit_original_response(
             embed=_build_embed(self.scope, self.values[0], data),
             view=self.view,
         )
