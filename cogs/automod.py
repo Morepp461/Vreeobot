@@ -1,6 +1,6 @@
 from __future__ import annotations
 import asyncio
-import re
+import regex as re
 import time
 from urllib.parse import quote
 from collections import defaultdict
@@ -70,8 +70,8 @@ class AutoModGroup(commands.GroupCog, name="automod"):
             return any(x.strip().casefold() in content.casefold() for x in pattern.split(",") if x.strip())
         if trigger == "regex":
             try:
-                return bool(re.search(pattern, content, re.I | re.M))
-            except re.error:
+                return bool(re.search(pattern, content, re.I | re.M, timeout=0.02))
+            except (re.error, TimeoutError):
                 return False
         if trigger == "invite":
             return bool(re.search(r"(?:discord\.gg|discord\.com/invite)/[A-Za-z0-9-]+", content, re.I))
