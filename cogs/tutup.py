@@ -15,12 +15,11 @@ class Tutup(commands.GroupCog, name="tutup"):
 
     @app_commands.command(name="season", description="Admin: tutup season dan rollover nilai Development.")
     async def season(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         allowed = await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id))
         if not allowed:
-            await interaction.response.send_message("Khusus Admin.", ephemeral=True)
+            await interaction.followup.send("Khusus Admin.", ephemeral=True)
             return
-
-        await interaction.response.defer(ephemeral=True)
         try:
             cfg = await asyncio.to_thread(sheets.get_development_config)
             if cfg["open"]:
