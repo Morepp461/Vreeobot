@@ -141,6 +141,7 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         self.bot = bot
         self._pending = defaultdict(lambda: {"messages": 0, "users": Counter(), "channels": Counter()})
         self._loaded_days: set[tuple[str, str]] = set()
+        self._daily_state: dict[tuple[str, str], dict] = {}
         self._flush_lock = asyncio.Lock()
         super().__init__()
         self._digest_loop.start()
@@ -166,19 +167,35 @@ class ActivityGroup(commands.GroupCog, name="activity"):
                 return
             pending, self._pending = self._pending, defaultdict(lambda: {"messages": 0, "users": Counter(), "channels": Counter()})
             for (guild_id, day), bucket in pending.items():
-                existing = {}
-                if (guild_id, day) not in self._loaded_days:
-                    rows = sheets.supabase_select("community_activity_daily", f"?guild_id=eq.{guild_id}&day=eq.{day}&limit=1")
+                key = (guild_id, day)
+                if key not in self._loaded_days:
+                    rows = sheets.supabase_select(
+                        "community_activity_daily",
+                        f"?guild_id=eq.{guild_id}&day=eq.{day}&limit=1",
+                    )
                     existing = rows[0] if isinstance(rows, list) and rows else {}
-                    self._loaded_days.add((guild_id, day))
-                users = Counter({str(k): int(v) for k, v in (existing.get("user_counts") or {}).items()})
-                channels = Counter({str(k): int(v) for k, v in (existing.get("channel_counts") or {}).items()})
-                users.update(bucket["users"])
-                channels.update(bucket["channels"])
+                    self._daily_state[key] = {
+                        "message_count": int(existing.get("message_count") or 0),
+                        "user_counts": Counter(
+                            {str(k): int(v) for k, v in (existing.get("user_counts") or {}).items()}
+                        ),
+                        "channel_counts": Counter(
+                            {str(k): int(v) for k, v in (existing.get("channel_counts") or {}).items()}
+                        ),
+                    }
+                    self._loaded_days.add(key)
+
+                state = self._daily_state[key]
+                state["message_count"] += bucket["messages"]
+                state["user_counts"].update(bucket["users"])
+                state["channel_counts"].update(bucket["channels"])
+
                 sheets.supabase_upsert("community_activity_daily", [{
-                    "guild_id": guild_id, "day": day,
-                    "message_count": int(existing.get("message_count") or 0) + bucket["messages"],
-                    "user_counts": dict(users), "channel_counts": dict(channels),
+                    "guild_id": guild_id,
+                    "day": day,
+                    "message_count": state["message_count"],
+                    "user_counts": dict(state["user_counts"]),
+                    "channel_counts": dict(state["channel_counts"]),
                 }], "guild_id,day")
 
     async def _build_digest(self, guild_id: str, days: int = 7) -> discord.Embed:
