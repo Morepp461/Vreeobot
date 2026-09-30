@@ -1548,27 +1548,26 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             "valueInputOption": "USER_ENTERED",
             "data": updates,
         })
-        # Google Sheets is authoritative. Supabase is only a migration shadow and
-        # must never block a completed Development submission.
-        shadow_rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
-        shadow_thread = threading.Thread(
-            target=_shadow_sync_development_target,
-            args=(sheet_name, scope, shadow_rows, dev_point, used + total),
-            daemon=True,
-        )
-        shadow_thread.start()
-
-        # Verify the actual Sheet write before reporting success.
+        # Google Sheets is authoritative. Verify the write before any secondary sync.
         verified_rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
         for key, amount in normalized.items():
-            row_idx, _ = by_name[key]
+            row_idx, original_row = by_name[key]
             expected = (_num(verified_rows[row_idx - 1][period_col - 1]) or 0)
-            prior = _num(row[period_col - 1]) or 0
+            prior = _num(original_row[period_col - 1]) or 0
             if abs(expected - (prior + amount)) > 1e-9:
                 raise RuntimeError(
                     f"Development Sheet write verification gagal untuk {sheet_name!r}, "
                     f"{verified_rows[row_idx - 1][0]!r}."
                 )
+
+        # Supabase is only a migration shadow and must never block the completed
+        # Development submission. Run it after the Sheet write is verified.
+        shadow_rows = verified_rows
+        threading.Thread(
+            target=_shadow_sync_development_target,
+            args=(sheet_name, scope, shadow_rows, dev_point, used + total),
+            daemon=True,
+        ).start()
 
         if scope == "driver":
             try:
