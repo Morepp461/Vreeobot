@@ -194,13 +194,11 @@ class PremiumCenter(commands.GroupCog, name="race-center"):
 
     @app_commands.command(name="hall-input", description="Admin: input record Hall of Fame.")
     async def hall_input(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
         allowed = await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id))
         if not allowed:
-            await interaction.followup.send("Khusus Admin.", ephemeral=True)
+            await interaction.response.send_message("Khusus Admin.", ephemeral=True)
             return
-        await interaction.edit_original_response(view=None)
-        await interaction.followup.send("Form Hall of Fame siap diisi.", ephemeral=True)
+        await interaction.response.send_modal(HallInputModal())
 
     @app_commands.command(name="control", description="Admin: tampilkan FIA Control Center.")
     async def control(self, interaction: discord.Interaction):
