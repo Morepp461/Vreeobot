@@ -953,35 +953,6 @@ class PollAdminGroup(commands.GroupCog, name="polladmin"):
         await interaction.response.send_message("Poll ditutup.", ephemeral=True)
 
 
-class FunGroup(commands.GroupCog, name="fun"):
-    def __init__(self, bot):
-        self.bot = bot
-        super().__init__()
-
-    @app_commands.command(name="guess-member", description="Tebak member secara acak")
-    async def guess_member(self, interaction: discord.Interaction):
-        members = [m for m in interaction.guild.members if not m.bot]
-        if len(members) < 2:
-            await interaction.response.send_message("Butuh minimal 2 member.", ephemeral=True)
-            return
-        answer = random.choice(members)
-        choices = [answer] + random.sample([m for m in members if m.id != answer.id], min(24, len(members)-1))
-        random.shuffle(choices)
-        roles = [r.name for r in answer.roles if r.name != "@everyone"]
-        clue = f"Roles: {len(roles)} • Joined: {answer.joined_at.strftime('%Y-%m-%d') if answer.joined_at else 'unknown'}"
-        await interaction.response.send_message(f"**Guess the Member**\nClue: {clue}", view=GuessView(choices, answer.id))
-
-    @app_commands.command(name="lore", description="Generate lore member/server")
-    async def lore(self, interaction: discord.Interaction, member: discord.Member | None = None):
-        target = member or interaction.user
-        templates = [
-            f"{target.display_name} awalnya cuma datang buat lihat-lihat. Tiga minggu kemudian, namanya sudah muncul di hampir setiap cerita server.",
-            f"Menurut arsip yang tidak pernah ditemukan, {target.display_name} adalah orang pertama yang tahu kalau kekacauan hari ini akan terjadi.",
-            f"{target.display_name} tidak mencari lore. Lore yang terus menemukan {target.display_name}.",
-            f"Konon {target.display_name} punya satu aturan: jangan panik sebelum semua orang lain panik dulu.",
-        ]
-        await interaction.response.send_message(random.choice(templates))
-
 async def setup(bot: commands.Bot):
     await bot.add_cog(WelcomeGroup(bot))
     await bot.add_cog(EmbedGroup(bot))
