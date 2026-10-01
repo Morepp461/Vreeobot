@@ -827,13 +827,12 @@ async def handle_fun_mode(interaction: discord.Interaction, mode: str):
     )
 
 
-class FunGroup(commands.GroupCog, name="fun"):
+class FunGroup(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        super().__init__()
 
-    @app_commands.command(name="play", description="Buka menu mini-game dan fun server")
-    async def play(self, interaction: discord.Interaction):
+    @app_commands.command(name="fun", description="Buka menu mini-game dan fun server")
+    async def fun(self, interaction: discord.Interaction):
         embed = discord.Embed(
             title="🎮 Vreeo Fun",
             description="Pilih mini-game dari dropdown di bawah.",
