@@ -525,9 +525,11 @@ class PollGroup(commands.GroupCog, name="poll"):
 class GuessView(discord.ui.View):
     def __init__(self, members, answer_id):
         super().__init__(timeout=45)
-        self.members = members
         self.answer_id = answer_id
-        options = [discord.SelectOption(label=m.display_name[:100], value=str(m.id)) for m in members[:25]]
+        options = [
+            discord.SelectOption(label=m.display_name[:100], value=str(m.id))
+            for m in members[:25]
+        ]
         if options:
             self.add_item(GuessSelect(self, options))
 
@@ -538,9 +540,309 @@ class GuessSelect(discord.ui.Select):
 
     async def callback(self, interaction):
         if int(self.values[0]) == self.guess_view.answer_id:
-            await interaction.response.edit_message(content=f"Benar: <@{self.guess_view.answer_id}>", view=None)
+            await interaction.response.edit_message(
+                content=f"Benar: <@{self.guess_view.answer_id}>",
+                view=None,
+            )
         else:
             await interaction.response.send_message("Salah.", ephemeral=True)
+
+
+FUN_MODES = [
+    ("lore", "📜 Lore", "Lore random tentang member"),
+    ("guess", "🔎 Guess Member", "Tebak member dari clue"),
+    ("roast", "🔥 Roast", "Roast ringan random"),
+    ("compliment", "✨ Compliment", "Pujian random"),
+    ("ship", "❤️ Ship", "Pasangkan dua member random"),
+    ("duel", "⚔️ Duel", "Duel random antar member"),
+    ("roulette", "🎲 Roulette", "Pilih member random"),
+    ("sus", "🕵️ Sus Meter", "Seberapa sus hari ini"),
+    ("iq", "🧠 Joke IQ", "IQ random untuk seru-seruan"),
+    ("aura", "🌌 Aura", "Aura score random"),
+    ("luck", "🍀 Luck", "Keberuntungan hari ini"),
+    ("fortune", "🔮 Fortune", "Ramalan random"),
+    ("achievement", "🏆 Achievement", "Achievement absurd"),
+    ("title", "👑 Random Title", "Gelar random"),
+    ("wanted", "🚨 Wanted", "Wanted poster versi teks"),
+    ("character", "🎭 Character", "Protagonist/NPC/Villain"),
+    ("alignment", "⚖️ Alignment", "Alignment random"),
+    ("stats", "🧙 RPG Stats", "Stat RPG random"),
+    ("prophecy", "☄️ Prophecy", "Ramalan absurd"),
+    ("courtroom", "⚖️ Courtroom", "Sidang random"),
+]
+
+
+def fun_members(interaction: discord.Interaction):
+    return [
+        m for m in interaction.guild.members
+        if not m.bot
+    ]
+
+
+def fun_other_member(interaction: discord.Interaction, member: discord.Member):
+    members = [m for m in fun_members(interaction) if m.id != member.id]
+    return random.choice(members) if members else member
+
+
+class FunMenuView(discord.ui.View):
+    def __init__(self, bot):
+        super().__init__(timeout=180)
+        self.bot = bot
+        self.add_item(FunMenuSelect(bot))
+
+class FunMenuSelect(discord.ui.Select):
+    def __init__(self, bot):
+        self.bot = bot
+        options = [
+            discord.SelectOption(label=label, value=value, description=description[:100])
+            for value, label, description in FUN_MODES
+        ]
+        super().__init__(
+            placeholder="Pilih fun mode...",
+            options=options,
+            custom_id="vreeo:fun:menu",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        await handle_fun_mode(interaction, self.values[0])
+
+
+async def handle_fun_mode(interaction: discord.Interaction, mode: str):
+    member = interaction.user
+    members = fun_members(interaction)
+
+    if not members:
+        await interaction.response.send_message(
+            "Belum ada member yang bisa dipakai.",
+            ephemeral=True,
+        )
+        return
+
+    if mode == "guess":
+        if len(members) < 2:
+            await interaction.response.send_message(
+                "Butuh minimal 2 member.",
+                ephemeral=True,
+            )
+            return
+        answer = random.choice(members)
+        pool = [m for m in members if m.id != answer.id]
+        choices = [answer] + random.sample(pool, min(24, len(pool)))
+        random.shuffle(choices)
+        roles = [r.name for r in answer.roles if r.name != "@everyone"]
+        clue = (
+            f"Roles: {len(roles)} • "
+            f"Joined: {answer.joined_at.strftime('%Y-%m-%d') if answer.joined_at else 'unknown'}"
+        )
+        await interaction.response.edit_message(
+            content=f"**Guess the Member**\nClue: {clue}",
+            view=GuessView(choices, answer.id),
+        )
+        return
+
+    if mode == "lore":
+        templates = [
+            f"{member.display_name} awalnya cuma datang buat lihat-lihat. "
+            "Tiga minggu kemudian, namanya sudah muncul di hampir setiap cerita server.",
+            f"Menurut arsip yang tidak pernah ditemukan, {member.display_name} "
+            "adalah orang pertama yang tahu kalau kekacauan hari ini akan terjadi.",
+            f"{member.display_name} tidak mencari lore. Lore yang terus menemukan {member.display_name}.",
+            f"Konon {member.display_name} punya satu aturan: jangan panik sebelum semua orang lain panik dulu.",
+        ]
+        text = random.choice(templates)
+
+    elif mode == "roast":
+        text = random.choice([
+            f"{member.mention}, kalau niat bisa dijadikan resource, kamu sudah full inventory.",
+            f"{member.mention} punya bakat luar biasa: online tanpa terlihat melakukan apa-apa.",
+            f"Breaking news: {member.mention} kembali membuka Discord untuk alasan yang tidak diketahui.",
+            f"{member.mention} bukan AFK. Dia cuma sedang menjalankan background process.",
+        ])
+
+    elif mode == "compliment":
+        text = random.choice([
+            f"{member.mention} hari ini punya +10 charisma tanpa perlu upgrade.",
+            f"Kalau server punya MVP kategori vibes, {member.mention} masuk shortlist.",
+            f"{member.mention} somehow berhasil bikin server terasa lebih hidup.",
+            f"Stat teamwork {member.mention}: unexpectedly solid.",
+        ])
+
+    elif mode == "ship":
+        other = fun_other_member(interaction, member)
+        score = random.randint(1, 100)
+        verdict = random.choice([
+            "chemistry terdeteksi",
+            "potensi chaos sangat tinggi",
+            "masih perlu satu season lagi",
+            "server belum siap melihat hasilnya",
+        ])
+        text = f"❤️ **Ship Scanner**\n{member.mention} × {other.mention}\n**{score}%** — {verdict}."
+
+    elif mode == "duel":
+        other = fun_other_member(interaction, member)
+        a = random.randint(1, 100)
+        b = random.randint(1, 100)
+        if a == b:
+            result = "DRAW. Keduanya terlalu absurd untuk dikalahkan."
+        else:
+            winner = member if a > b else other
+            result = f"Winner: {winner.mention}"
+        text = (
+            f"⚔️ **Duel**\n{member.mention}: **{a}**\n"
+            f"{other.mention}: **{b}**\n{result}"
+        )
+
+    elif mode == "roulette":
+        target = random.choice(members)
+        text = f"🎲 **Server Roulette**\nYang terpilih hari ini: {target.mention}"
+
+    elif mode == "sus":
+        score = random.randint(0, 100)
+        verdict = (
+            "aman" if score < 25 else
+            "agak mencurigakan" if score < 50 else
+            "sus" if score < 75 else
+            "ALARM MERAH"
+        )
+        text = f"🕵️ **Sus Meter**\n{member.mention}: **{score}%** — {verdict}."
+
+    elif mode == "iq":
+        score = random.randint(70, 160)
+        text = f"🧠 **Joke IQ Test**\n{member.mention}: **{score} IQ**\n*Hasil ini sepenuhnya buat seru-seruan.*"
+
+    elif mode == "aura":
+        score = random.randint(1, 100)
+        aura = random.choice(["chaotic", "mysterious", "main character", "NPC premium", "legendary"])
+        text = f"🌌 **Aura Scan**\n{member.mention}: **{score}/100**\nAura: **{aura}**"
+
+    elif mode == "luck":
+        score = random.randint(1, 100)
+        text = f"🍀 **Luck Check**\n{member.mention} punya **{score}% luck** hari ini."
+
+    elif mode == "fortune":
+        text = f"🔮 **Fortune**\n{member.mention}: " + random.choice([
+            "Hari ini kamu akan membuka Discord tepat saat sesuatu terjadi.",
+            "Seseorang akan mention kamu ketika kamu sedang tidak siap.",
+            "Keputusan random hari ini justru akan jadi cerita paling lucu.",
+            "Jangan skip satu chat penting hari ini.",
+        ])
+
+    elif mode == "achievement":
+        text = f"🏆 **Achievement Unlocked**\n{member.mention}\n" + random.choice([
+            "**Professional Lurker** — berhasil online tanpa meninggalkan jejak.",
+            "**Last Minute Hero** — muncul tepat ketika dibutuhkan.",
+            "**Certified Yapper** — speech stat mencapai level berbahaya.",
+            "**Server Veteran** — selamat dari terlalu banyak drama.",
+        ])
+
+    elif mode == "title":
+        title = random.choice([
+            "The Professional Yapper",
+            "Lord of Last Minute",
+            "Guardian of Random Chat",
+            "Supreme Lurker",
+            "Minister of Chaos",
+            "The Unscheduled Main Character",
+            "Certified Button Masher",
+            "Grandmaster of AFK",
+        ])
+        text = f"👑 **Random Title**\n{member.mention} sekarang bergelar:\n**{title}**"
+
+    elif mode == "wanted":
+        crime = random.choice([
+            "terlalu sering menghilang saat dibutuhkan",
+            "menyebarkan chaos tanpa izin",
+            "menyimpan lore server terlalu banyak",
+            "terlihat online tetapi tidak menjawab",
+        ])
+        reward = random.randint(10, 999)
+        text = (
+            f"🚨 **WANTED**\n{member.mention}\n"
+            f"Crime: {crime}\nReward: **{reward} internet points**"
+        )
+
+    elif mode == "character":
+        role = random.choice([
+            "Protagonist",
+            "NPC yang ternyata penting",
+            "Villain dengan alasan valid",
+            "Side Character yang selalu mencuri scene",
+            "Mysterious Stranger",
+        ])
+        text = f"🎭 **Character Roll**\n{member.mention} = **{role}**"
+
+    elif mode == "alignment":
+        alignment = random.choice([
+            "Lawful Good", "Neutral Good", "Chaotic Good",
+            "Lawful Neutral", "True Neutral", "Chaotic Neutral",
+            "Lawful Evil", "Neutral Evil", "Chaotic Evil",
+        ])
+        text = f"⚖️ **Alignment Roll**\n{member.mention}: **{alignment}**"
+
+    elif mode == "stats":
+        stats = {
+            "STR": random.randint(1, 20),
+            "DEX": random.randint(1, 20),
+            "INT": random.randint(1, 20),
+            "CHA": random.randint(1, 20),
+            "LUCK": random.randint(1, 20),
+        }
+        lines = [f"**{key}** {value}/20" for key, value in stats.items()]
+        text = f"🧙 **RPG Stats — {member.display_name}**\n" + " • ".join(lines)
+
+    elif mode == "prophecy":
+        text = f"☄️ **Prophecy**\n{member.mention}: " + random.choice([
+            "suatu hari akan menjadi penyebab semua orang pindah channel.",
+            "akan menemukan sesuatu yang sebenarnya sudah ada di pinned message.",
+            "akan online tepat sebelum kekacauan dimulai.",
+            "akan mendapatkan lore baru tanpa pernah memintanya.",
+        ])
+
+    elif mode == "courtroom":
+        crime = random.choice([
+            "membaca chat tanpa membalas",
+            "menghilang setelah bilang 'bentar'",
+            "membawa terlalu banyak chaos ke server",
+            "menjadi tersangka utama dalam kasus random",
+        ])
+        verdict = random.choice([
+            "BEBAS karena kurang bukti.",
+            "BERSALAH. Hukuman: disuruh touch grass.",
+            "DITUNDA. Sidang berikutnya setelah bukti tambahan.",
+            "BERSALAH, tapi hakim mengakui itu lucu.",
+        ])
+        text = (
+            f"⚖️ **Vreeo Courtroom**\n"
+            f"Terdakwa: {member.mention}\n"
+            f"Tuduhan: {crime}\n"
+            f"Verdict: **{verdict}**"
+        )
+
+    else:
+        text = "Mode fun tidak dikenal."
+
+    await interaction.response.edit_message(
+        content=text,
+        view=FunMenuView(interaction.client),
+    )
+
+
+class FunGroup(commands.GroupCog, name="fun"):
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    @app_commands.command(name="play", description="Buka menu mini-game dan fun server")
+    async def play(self, interaction: discord.Interaction):
+        embed = discord.Embed(
+            title="🎮 Vreeo Fun",
+            description="Pilih mini-game dari dropdown di bawah.",
+        )
+        await interaction.response.send_message(
+            embed=embed,
+            view=FunMenuView(self.bot),
+        )
+
 
 
 class PollAdminGroup(commands.GroupCog, name="polladmin"):
