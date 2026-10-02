@@ -388,9 +388,8 @@ def render_control(cfg, calendar_count, history_count, audit_count):
     sharp(d, (88, 135), "ADMIN OPERATIONS TERMINAL", F_SUB, WHITE)
     cards = [
         ("SEASON", str(cfg["season"])), ("BALANCING", "OPEN" if cfg["open"] else "CLOSED"),
-        ("PERIOD", str(cfg["period"])), ("PREMIO CAP", f"{cfg['premio_team_cap']:g} TDP"),
-        ("ZWEI CAP", f"{cfg['zwei_team_cap']:g} TDP"), ("DRIVER CAP", f"{cfg['driver_cap']:g} DDP"),
-        ("CALENDAR", f"{calendar_count} ROUNDS"),
+        ("PERIOD", str(cfg["period"])), ("TEAM CAP", f"P {cfg['premio_team_cap']:g} / Z {cfg['zwei_team_cap']:g} TDP"),
+        ("DRIVER CAP", f"{cfg['driver_cap']:g} DDP"), ("CALENDAR", f"{calendar_count} ROUNDS"),
     ]
     for i, (label, value) in enumerate(cards):
         x = 88 + (i % 3) * 490
