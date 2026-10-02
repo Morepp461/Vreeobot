@@ -1412,14 +1412,27 @@ def read_team_development(sheet_name: str, include_all_zwei: bool = False, prefe
             for row in source_rows[6:22]:
                 if isinstance(row, list) and len(row) >= 11 and row[0]:
                     parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
-            excluded_zwei = set() if (include_all_zwei or sheet_name.strip().casefold() == "ardent gp") else {"race pace","qualifying pace","engine power"}
+            excluded_zwei = {"race pace","qualifying pace","engine power"}
             zwei_parts = []
             for row in source_rows[27:43]:
                 if isinstance(row, list) and len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
                     zwei_parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
             dev_point = _num(r.get("dev_points")) or 0
             used = _num(r.get("used_points")) or 0
-            return _cache_set(key, {"dev_point": dev_point, "available_dp": dev_point-used, "used_dp": used, "parts": parts, "zwei_parts": zwei_parts})
+            cfg = get_development_config()
+            premio_used = _team_category_used(source_rows, "PREMIO", sheet_name=sheet_name)
+            zwei_used = _team_category_used(source_rows, "ZWEI", sheet_name=sheet_name)
+            return _cache_set(key, {
+                "dev_point": dev_point,
+                "available_dp": dev_point-used,
+                "used_dp": used,
+                "parts": parts,
+                "zwei_parts": zwei_parts,
+                "premio_used": premio_used,
+                "zwei_used": zwei_used,
+                "premio_cap": cfg["premio_team_cap"],
+                "zwei_cap": cfg["zwei_team_cap"],
+            })
     ws = get_development_sheet(sheet_name)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
     dev_point = _num(rows[2][4]) if len(rows) > 2 and len(rows[2]) > 4 else 0
@@ -1430,11 +1443,24 @@ def read_team_development(sheet_name: str, include_all_zwei: bool = False, prefe
         if len(row) >= 11 and row[0]:
             parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
     zwei_parts = []
-    excluded_zwei = set() if (include_all_zwei or sheet_name.strip().casefold() == "ardent gp") else {"race pace","qualifying pace","engine power"}
+    excluded_zwei = {"race pace","qualifying pace","engine power"}
     for row in rows[27:43]:
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
             zwei_parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
-    return {"dev_point": dev_point or 0, "available_dp": available, "used_dp": used or 0, "parts": parts, "zwei_parts": zwei_parts}
+    cfg = get_development_config()
+    premio_used = _team_category_used(rows, "PREMIO", sheet_name=sheet_name)
+    zwei_used = _team_category_used(rows, "ZWEI", sheet_name=sheet_name)
+    return {
+        "dev_point": dev_point or 0,
+        "available_dp": available,
+        "used_dp": used or 0,
+        "parts": parts,
+        "zwei_parts": zwei_parts,
+        "premio_used": premio_used,
+        "zwei_used": zwei_used,
+        "premio_cap": cfg["premio_team_cap"],
+        "zwei_cap": cfg["zwei_team_cap"],
+    }
 
 def get_leaderboard_data() -> dict:
     """Baca seluruh data Leaderboard, lalu urutkan numerik terbesar -> terkecil."""
@@ -1771,9 +1797,7 @@ def _development_rows(rows, scope: str, category: str | None = None, sheet_name:
         return [(idx, row) for idx, row in enumerate(rows[4:12], start=5) if len(row) >= 11 and row[0]]
     if category == "PREMIO":
         return [(idx, row) for idx, row in enumerate(rows[6:22], start=7) if len(row) >= 11 and row[0]]
-    excluded = set() if (sheet_name or "").strip().casefold() == "ardent gp" else {
-        "race pace", "qualifying pace", "engine power"
-    }
+    excluded = {"race pace", "qualifying pace", "engine power"}
     return [
         (idx, row) for idx, row in enumerate(rows[27:43], start=28)
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded
@@ -1789,7 +1813,7 @@ def _team_category_used(rows: list[list], category: str, sheet_name: str | None 
     else:
         raise ValueError("Kategori Team Development tidak valid.")
     total = 0.0
-    excluded = {"race pace", "qualifying pace", "engine power"} if category == "ZWEI" and (sheet_name or "").strip().casefold() != "ardent gp" else set()
+    excluded = {"race pace", "qualifying pace", "engine power"} if category == "ZWEI" else set()
     for row in target_rows:
         if len(row) < 10 or not row[0]:
             continue
