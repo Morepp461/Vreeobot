@@ -1412,7 +1412,7 @@ def read_team_development(sheet_name: str, include_all_zwei: bool = False, prefe
             for row in source_rows[6:22]:
                 if isinstance(row, list) and len(row) >= 11 and row[0]:
                     parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
-            excluded_zwei = {"race pace","qualifying pace","engine power"}
+            excluded_zwei = {"race pace","qualifying pace","qualy pace","engine power"}
             zwei_parts = []
             for row in source_rows[27:43]:
                 if isinstance(row, list) and len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
@@ -1443,7 +1443,7 @@ def read_team_development(sheet_name: str, include_all_zwei: bool = False, prefe
         if len(row) >= 11 and row[0]:
             parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
     zwei_parts = []
-    excluded_zwei = {"race pace","qualifying pace","engine power"}
+    excluded_zwei = {"race pace","qualifying pace","qualy pace","engine power"}
     for row in rows[27:43]:
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded_zwei:
             zwei_parts.append({"name": row[0], "initial": _num(row[1]), "final": _num(row[10])})
