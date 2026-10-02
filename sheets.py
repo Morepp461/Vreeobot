@@ -82,7 +82,7 @@ HIGHLIGHT_HEADER = ["Guild ID", "Channel ID", "Threshold"]
 TICKET_CONFIG_HEADER = ["Guild ID", "Ticket Channel ID"]
 TICKET_CATEGORY_HEADER = ["Guild ID", "Category", "Emoji"]
 TICKET_ROLE_HEADER = ["Guild ID", "Category", "Role ID"]
-DEVELOPMENT_CONFIG_HEADER = ["Season", "Balancing Open", "Current Period", "Team Cap", "Driver Cap"]
+DEVELOPMENT_CONFIG_HEADER = ["Season", "Balancing Open", "Current Period", "PREMIO Team Cap", "ZWEI Team Cap", "Driver Cap"]
 
 TICKET_LOG_HEADER = [
     "Guild ID", "Thread ID", "Category",
@@ -1038,15 +1038,22 @@ def get_development_config() -> dict:
                     "season": season_number,
                     "open": bool(row.get("balancing_open")),
                     "period": int(row.get("current_period") or 1),
-                    "team_cap": float(row.get("team_cap") or 80),
+                    "premio_team_cap": float(row.get("premio_team_cap") or row.get("team_cap") or 80),
+                    "zwei_team_cap": float(row.get("zwei_team_cap") or row.get("team_cap") or 80),
                     "driver_cap": float(row.get("driver_cap") or 55),
                 })
     ws = get_development_config_sheet()
     records = ws.get_all_values()
-    if len(records) < 2 or len(records[1]) < 5:
-        ws.update("A1:E2", [
+    if len(records) < 2 or len(records[1]) < 6:
+        old = records[1] if len(records) > 1 else []
+        season = old[0] if len(old) > 0 and old[0] else "1"
+        opened = old[1] if len(old) > 1 and old[1] else "FALSE"
+        period = old[2] if len(old) > 2 and old[2] else "1"
+        legacy_team_cap = old[3] if len(old) > 3 and old[3] else "80"
+        driver_cap = old[4] if len(old) > 4 and old[4] else "55"
+        ws.update("A1:F2", [
             DEVELOPMENT_CONFIG_HEADER,
-            ["1", "FALSE", "1", "80", "55"],
+            [season, opened, period, legacy_team_cap, legacy_team_cap, driver_cap],
         ])
         records = ws.get_all_values()
     row = records[1]
@@ -1054,8 +1061,9 @@ def get_development_config() -> dict:
         "season": int(_num(row[0]) or 1),
         "open": str(row[1]).strip().upper() == "TRUE",
         "period": int(_num(row[2]) or 1),
-        "team_cap": _num(row[3]) or 80,
-        "driver_cap": _num(row[4]) or 55,
+        "premio_team_cap": _num(row[3]) or 80,
+        "zwei_team_cap": _num(row[4]) or 80,
+        "driver_cap": _num(row[5]) or 55,
     })
 
 def set_development_config(**fields):
@@ -1067,33 +1075,45 @@ def set_development_config(**fields):
             "season": cfg["season"],
             "open": "TRUE" if cfg["open"] else "FALSE",
             "period": cfg["period"],
-            "team_cap": cfg["team_cap"],
+            "premio_team_cap": cfg["premio_team_cap"],
+            "zwei_team_cap": cfg["zwei_team_cap"],
             "driver_cap": cfg["driver_cap"],
         }
+        # Legacy callers using one team_cap keep backward compatibility by applying it to both pools.
+        if "team_cap" in fields:
+            fields.setdefault("premio_team_cap", fields["team_cap"])
+            fields.setdefault("zwei_team_cap", fields["team_cap"])
+            fields.pop("team_cap", None)
         values.update(fields)
 
-        if "team_cap" in fields or "driver_cap" in fields:
-            teams, drivers = _season_target_sheet_names()
-            if "team_cap" in fields:
-                team_cap = float(values["team_cap"])
-                for name in teams:
-                    rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
-                    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
-                    if used is not None and used > team_cap:
-                        raise ValueError(f"Team cap {team_cap:g} lebih kecil dari Used TDP {used:g} pada {name}.")
-            if "driver_cap" in fields:
-                driver_cap = float(values["driver_cap"])
-                for name in drivers:
-                    rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
-                    used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
-                    if used is not None and used > driver_cap:
-                        raise ValueError(f"Driver cap {driver_cap:g} lebih kecil dari Used DDP {used:g} pada {name}.")
+        teams, drivers = _season_target_sheet_names()
+        if "premio_team_cap" in fields or "zwei_team_cap" in fields:
+            for name in teams:
+                rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+                if "premio_team_cap" in fields:
+                    used = _team_category_used(rows, "PREMIO")
+                    cap = float(values["premio_team_cap"])
+                    if used > cap:
+                        raise ValueError(f"PREMIO Team cap {cap:g} lebih kecil dari Used TDP PREMIO {used:g} pada {name}.")
+                if "zwei_team_cap" in fields:
+                    used = _team_category_used(rows, "ZWEI", sheet_name=name)
+                    cap = float(values["zwei_team_cap"])
+                    if used > cap:
+                        raise ValueError(f"ZWEI Team cap {cap:g} lebih kecil dari Used TDP ZWEI {used:g} pada {name}.")
+        if "driver_cap" in fields:
+            driver_cap = float(values["driver_cap"])
+            for name in drivers:
+                rows = get_development_sheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+                used = _num(rows[2][6]) if len(rows) > 2 and len(rows[2]) > 6 else None
+                if used is not None and used > driver_cap:
+                    raise ValueError(f"Driver cap {driver_cap:g} lebih kecil dari Used DDP {used:g} pada {name}.")
 
-        ws.update("A2:E2", [[
+        ws.update("A2:F2", [[
             str(values["season"]),
             str(values["open"]).upper() if isinstance(values["open"], str) else ("TRUE" if values["open"] else "FALSE"),
             str(values["period"]),
-            str(values["team_cap"]),
+            str(values["premio_team_cap"]),
+            str(values["zwei_team_cap"]),
             str(values["driver_cap"]),
         ]])
         seasons = supabase_select("seasons", "?select=id,season_number&order=season_number.desc&limit=1")
@@ -1102,7 +1122,9 @@ def set_development_config(**fields):
                 "season_id": seasons[0].get("id"),
                 "balancing_open": str(values["open"]).strip().upper() == "TRUE" if isinstance(values["open"], str) else bool(values["open"]),
                 "current_period": int(_num(values["period"]) or 1),
-                "team_cap": float(_num(values["team_cap"]) or 80),
+                "premio_team_cap": float(_num(values["premio_team_cap"]) or 80),
+                "zwei_team_cap": float(_num(values["zwei_team_cap"]) or 80),
+                "team_cap": float(_num(values["premio_team_cap"]) or 80),
                 "driver_cap": float(_num(values["driver_cap"]) or 55),
             }], "season_id")
 
@@ -1516,9 +1538,20 @@ def apply_development_upgrades(sheet_name: str, scope: str, category: str | None
             raise ValueError("Setiap upgrade harus berupa angka bulat positif.")
         if total > available:
             raise ValueError(f"Upgrade ditolak: total {total} DP melebihi Available {available} DP.")
-        cap = cfg["team_cap"] if scope == "team" else cfg["driver_cap"]
-        if used + total > cap:
-            raise ValueError(f"Upgrade ditolak: Development Cap {cap} akan terlewati ({used + total}).")
+        if scope == "team":
+            if category not in {"PREMIO", "ZWEI"}:
+                raise ValueError("Kategori Team Development tidak valid.")
+            used_category = _team_category_used(rows, category, sheet_name=sheet_name)
+            cap = cfg["premio_team_cap"] if category == "PREMIO" else cfg["zwei_team_cap"]
+            if used_category + total > cap:
+                raise ValueError(
+                    f"Upgrade {category} ditolak: Development Cap {cap:g} akan terlewati "
+                    f"({used_category + total:g})."
+                )
+        else:
+            cap = cfg["driver_cap"]
+            if used + total > cap:
+                raise ValueError(f"Upgrade ditolak: Development Cap {cap:g} akan terlewati ({used + total:g}).")
 
         targets = _development_rows(rows, scope, category)
         by_name = {row[0].strip().casefold(): (idx, row) for idx, row in targets}
@@ -1660,10 +1693,10 @@ def close_development_season() -> dict:
 
         # Satu spreadsheet-level batch untuk seluruh season rollover.
         data.append({
-            "range": f"'{DEVELOPMENT_CONFIG_SHEET_NAME}'!A2:E2",
+            "range": f"'{DEVELOPMENT_CONFIG_SHEET_NAME}'!A2:F2",
             "values": [[
                 str(cfg["season"] + 1), "FALSE", "1",
-                str(cfg["team_cap"]), str(cfg["driver_cap"]),
+                str(cfg["premio_team_cap"]), str(cfg["zwei_team_cap"]), str(cfg["driver_cap"]),
             ]],
         })
         sh.values_batch_update({
@@ -1745,6 +1778,25 @@ def _development_rows(rows, scope: str, category: str | None = None, sheet_name:
         (idx, row) for idx, row in enumerate(rows[27:43], start=28)
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded
     ]
+
+
+def _team_category_used(rows: list[list], category: str, sheet_name: str | None = None) -> float:
+    category = str(category or "").strip().upper()
+    if category == "PREMIO":
+        target_rows = rows[6:22]
+    elif category == "ZWEI":
+        target_rows = rows[27:43]
+    else:
+        raise ValueError("Kategori Team Development tidak valid.")
+    total = 0.0
+    excluded = {"race pace", "qualifying pace", "engine power"} if category == "ZWEI" and (sheet_name or "").strip().casefold() != "ardent gp" else set()
+    for row in target_rows:
+        if len(row) < 10 or not row[0]:
+            continue
+        if str(row[0]).strip().casefold() in excluded:
+            continue
+        total += _num(row[9]) or 0
+    return total
 
 
 def _development_sheet_snapshot(ws, scope: str):
