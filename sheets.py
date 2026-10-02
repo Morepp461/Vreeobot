@@ -1797,7 +1797,7 @@ def _development_rows(rows, scope: str, category: str | None = None, sheet_name:
         return [(idx, row) for idx, row in enumerate(rows[4:12], start=5) if len(row) >= 11 and row[0]]
     if category == "PREMIO":
         return [(idx, row) for idx, row in enumerate(rows[6:22], start=7) if len(row) >= 11 and row[0]]
-    excluded = {"race pace", "qualifying pace", "engine power"}
+    excluded = {"race pace", "qualifying pace", "qualy pace", "engine power"}
     return [
         (idx, row) for idx, row in enumerate(rows[27:43], start=28)
         if len(row) >= 11 and row[0] and row[0].strip().casefold() not in excluded
@@ -1813,7 +1813,7 @@ def _team_category_used(rows: list[list], category: str, sheet_name: str | None 
     else:
         raise ValueError("Kategori Team Development tidak valid.")
     total = 0.0
-    excluded = {"race pace", "qualifying pace", "engine power"} if category == "ZWEI" else set()
+    excluded = {"race pace", "qualifying pace", "qualy pace", "engine power"} if category == "ZWEI" else set()
     for row in target_rows:
         if len(row) < 10 or not row[0]:
             continue
