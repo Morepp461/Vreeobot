@@ -68,11 +68,12 @@ class DevelopmentAdmin(commands.Cog):
         )
 
     @app_commands.command(name="development-cap", description="Admin: ubah Development Cap season aktif.")
-    @app_commands.describe(team_cap="Cap Team Development", driver_cap="Cap Driver Development")
+    @app_commands.describe(premio_team_cap="Cap Team Development PREMIO", zwei_team_cap="Cap Team Development ZWEI", driver_cap="Cap Driver Development")
     async def development_cap(
         self,
         interaction: discord.Interaction,
-        team_cap: app_commands.Range[int, 1, 1000],
+        premio_team_cap: app_commands.Range[int, 1, 1000],
+        zwei_team_cap: app_commands.Range[int, 1, 1000],
         driver_cap: app_commands.Range[int, 1, 1000],
     ):
         if not await self._require_admin(interaction):
@@ -88,14 +89,15 @@ class DevelopmentAdmin(commands.Cog):
         try:
             await asyncio.to_thread(
                 sheets.set_development_config,
-                team_cap=int(team_cap),
+                premio_team_cap=int(premio_team_cap),
+                zwei_team_cap=int(zwei_team_cap),
                 driver_cap=int(driver_cap),
             )
         except ValueError as e:
             await interaction.followup.send(str(e), ephemeral=True)
             return
         await interaction.followup.send(
-            f"Cap season **{cfg['season']}** diubah: Team **{team_cap}**, Driver **{driver_cap}**. ✅",
+            f"Cap season **{cfg['season']}** diubah: PREMIO **{premio_team_cap}**, ZWEI **{zwei_team_cap}**, Driver **{driver_cap}**. ✅",
             ephemeral=True,
         )
 
@@ -111,7 +113,8 @@ class DevelopmentAdmin(commands.Cog):
             f"Season: **{cfg['season']}**\n"
             f"Balancing: **{state}**\n"
             f"Periode: **{cfg['period']}**\n"
-            f"Team Cap: **{_fmt(cfg['team_cap'])}**\n"
+            f"PREMIO Team Cap: **{_fmt(cfg['premio_team_cap'])}**\n"
+            f"ZWEI Team Cap: **{_fmt(cfg['zwei_team_cap'])}**\n"
             f"Driver Cap: **{_fmt(cfg['driver_cap'])}**",
             ephemeral=True,
         )
