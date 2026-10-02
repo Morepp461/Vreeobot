@@ -30,12 +30,24 @@ def _build_embed(scope: str, name: str, data: dict) -> discord.Embed:
     else:
         embed.description = f"**Team:** {name}\n**Dev Point:** {_fmt(data['dev_point'])}\n**Used TDP:** {_fmt(data['used_dp'])}\n**Available TDP:** {_fmt(data['available_dp'])}"
 
-        premio_lines = ["**Car Part** | **Nilai Awal** | **Nilai Akhir**"]
+        premio_remaining = max(0, (data["premio_cap"] or 0) - (data["premio_used"] or 0))
+        zwei_remaining = max(0, (data["zwei_cap"] or 0) - (data["zwei_used"] or 0))
+        premio_lines = [
+            f"**Cap:** {_fmt(data['premio_cap'])} | **Used TDP:** {_fmt(data['premio_used'])} | **Cap Remaining:** {_fmt(premio_remaining)}",
+            f"**Available TDP:** {_fmt(data['available_dp'])}",
+            "",
+            "**Car Part** | **Nilai Awal** | **Nilai Akhir**",
+        ]
         for item in data["parts"]:
             premio_lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
         embed.add_field(name="PREMIO", value="\n".join(premio_lines), inline=False)
 
-        zwei_lines = ["**Car Part** | **Nilai Awal** | **Nilai Akhir**"]
+        zwei_lines = [
+            f"**Cap:** {_fmt(data['zwei_cap'])} | **Used TDP:** {_fmt(data['zwei_used'])} | **Cap Remaining:** {_fmt(zwei_remaining)}",
+            f"**Available TDP:** {_fmt(data['available_dp'])}",
+            "",
+            "**Car Part** | **Nilai Awal** | **Nilai Akhir**",
+        ]
         for item in data["zwei_parts"]:
             zwei_lines.append(f"{item['name']} | {_fmt(item['initial'])} | {_fmt(item['final'])}")
         embed.add_field(name="ZWEI", value="\n".join(zwei_lines), inline=False)
