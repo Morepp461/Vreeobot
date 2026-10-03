@@ -24,7 +24,9 @@ def seed_rows(cat):
             oo=opts(a,d)
             if n in (2,6): oo=[e]+d.split("|")[:3]
             if n in (3,7): oo=[f"{e} — {a}"]+[f"{x} — {a}" for x in d.split("|")[:3]]
-            out.append({"category":cat,"level":1,"question":t.format(e=e,a=a,c=c),"options":oo,"correct_index":0,"explanation":f"Jawaban benar: {e} / {a}, sesuai konteks {c}.","source_url":SOURCE[cat],"enabled":True})
+            correct_text=oo[0]
+            random.shuffle(oo)
+            out.append({"category":cat,"level":1,"question":t.format(e=e,a=a,c=c),"options":oo,"correct_index":oo.index(correct_text),"explanation":f"Jawaban benar: {e} / {a}, sesuai konteks {c}.","source_url":SOURCE[cat],"enabled":True})
     random.Random({"f1":1,"motogp":2,"football":3}[cat]).shuffle(out)
     for n,r in enumerate(out): r["level"]=n//10+1
     return out
