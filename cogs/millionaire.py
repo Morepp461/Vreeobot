@@ -77,6 +77,17 @@ class Life(discord.ui.Button):
             await self.v.cog.show(i,self.v.run,nq); return
         c=self.v.q["options"][int(self.v.q["correct_index"])]; await i.response.send_message(f"💡 Saran: fokus pada kata kunci utama. Opsi yang paling spesifik terhadap konteks adalah {c[:60]}.",ephemeral=True)
 
+class MillionaireModeSelect(discord.ui.Select):
+    def __init__(self,cog):
+        self.cog=cog
+        super().__init__(placeholder="Pilih mode Millionaire...",options=[discord.SelectOption(label="Campuran",value="mixed",description="F1 + MotoGP + sepak bola + minimal 2 Lore"),discord.SelectOption(label="F1",value="f1",description="Khusus F1"),discord.SelectOption(label="MotoGP",value="motogp",description="Khusus MotoGP"),discord.SelectOption(label="Sepak Bola",value="football",description="Khusus sepak bola")],custom_id="vreeo:mil:mode")
+    async def callback(self,interaction):
+        await self.cog.start_run(interaction,self.values[0],True)
+
+class MillionaireModeView(discord.ui.View):
+    def __init__(self,cog):
+        super().__init__(timeout=180); self.add_item(MillionaireModeSelect(cog))
+
 class Millionaire(commands.GroupCog,name="millionaire"):
     def __init__(self,bot): self.bot=bot; super().__init__()
     async def run(self,rid):
