@@ -1,228 +1,141 @@
-# Bot Absen Discord
+# Vreeobot
 
-Bot otomatis posting tombol **"Absen Hadir"** tiap jam **06:00 WIB**, selamanya, tanpa perlu
-ditrigger manual lagi. Teks pesan dan role yang di-tag bisa diatur bebas lewat command, disetting
-sekali aja terus kepake terus tiap hari.
+Vreeobot adalah bot Discord berbasis `discord.py` untuk mengelola komunitas dan operasional server balap. Bot memuat fitur melalui modul/cog di folder `cogs/`, sementara data operasional utamanya dikelola melalui Google Sheets. Supabase juga digunakan sebagai database pendamping untuk sinkronisasi data dan mendukung perpindahan pembacaan data secara bertahap.
 
-Klik tombol → data (tanggal, waktu, nickname, username, user ID, role) langsung masuk ke Google
-Sheets. Satu member cuma bisa absen sekali per periode 24 jam (periode dimulai jam 6 pagi, bukan
-jam 00:00). Ada juga reminder DM otomatis buat member ber-role tertentu yang belum absen.
+## Fitur utama
 
-Semua pengaturan (channel, role yang di-tag, teks pesan, jam reminder) diatur lewat slash
-command `/absen ...` di Discord, nggak perlu edit kode atau redeploy tiap ganti setting.
+Fitur yang dimuat oleh `main.py` meliputi:
 
-## Struktur Project
+- **Absensi dan reminder**: tombol absensi terjadwal, pengaturan per server, dan reminder.
+- **Pengelolaan komunitas**: onboarding, recruitment, community, pro community, custom commands, dan automod.
+- **Ticket**: sistem tiket berbasis thread beserta kategori, role, dan log.
+- **Driver dan balapan**: license card, market value, paddock, hasil balapan, analitik balapan, championship chance, dan notifikasi berita balap.
+- **Kalender dan highlight**: pengaturan kalender ronde serta highlight pesan.
+- **Leaderboard dan premium**: leaderboard, premium center, serta fitur administrasi.
+- **Dashboard web**: modul dashboard yang dimuat sebagai cog Discord.
 
-```
-main.py            -> entry point, load semua cogs
-config.py          -> baca environment variable
-sheets.py          -> semua fungsi ke Google Sheets (data absen + config per server)
-cogs/absen.py       -> tombol absen + auto-post jam 6 pagi (pesan custom + tag role)
-cogs/settings.py    -> semua slash command /absen ...
-cogs/reminder.py    -> reminder DM otomatis
-cogs/autoreact.py   -> auto-react emoji per channel, lewat /autoreact ...
-cogs/license.py     -> generate license card driver, lewat /license generate
-assets/license/     -> 5 file PNG template (1 per tier lisensi)
-assets/fonts/       -> font buat teks & angka di kartu
-```
+Daftar modul yang aktif saat startup ada di `INITIAL_EXTENSIONS` dalam `main.py`. Jika sebuah extension gagal dimuat, bot akan mencatat error di log dan tetap mencoba menjalankan extension lainnya.
 
-## 1. Buat Bot di Discord
+## Arsitektur data
 
-1. https://discord.com/developers/applications → **New Application**.
-2. Tab **Bot** → **Reset Token** → simpan (buat `DISCORD_TOKEN`).
-3. Masih di tab **Bot**, aktifkan **Server Members Intent** (wajib, buat baca role & kirim DM).
-4. Tab **OAuth2 → URL Generator**: centang scope `bot` dan `applications.commands`
-   (biar slash command muncul), lalu di Bot Permissions centang `Send Messages`,
-   `Embed Links`, `Read Message History`. Buka URL yang dihasilkan buat invite bot.
+### Google Sheets
 
-## 2. Setup Google Sheets
+Google Sheets masih menjadi **sumber data utama (source of truth)** untuk alur yang belum dipindahkan. Spreadsheet dan worksheet terpisah dapat digunakan untuk:
 
-1. https://console.cloud.google.com → buat/pilih project.
-2. Aktifkan **Google Sheets API** dan **Google Drive API** (APIs & Services → Library).
-3. Buat spreadsheet baru di Google Sheets (pakai akun Google lo sendiri, gak perlu di-share
-   ke mana-mana).
-4. Copy `SPREADSHEET_ID` dari URL: `.../spreadsheets/d/SPREADSHEET_ID_DISINI/edit`
+- Absensi dan konfigurasi server
+- Data lisensi driver
+- Data development dan members
+- Market Value
+- Kalender, highlight, tiket, serta log fitur terkait
 
-Bot bakal otomatis bikin 2 tab kalau belum ada: `Absensi` (data absen) dan `Config`
-(pengaturan tiap server).
+ID spreadsheet dan nama worksheet dikonfigurasi melalui environment variables. Jangan memasukkan credential atau ID privat ke README atau commit ke repository.
 
-### Auth ke Google: 2 opsi
+### Supabase
 
-**Kalau muncul error "Service account key creation is disabled"** pas bikin Service
-Account Key (kebijakan security dari Google, sering muncul di project baru/organisasi),
-pakai **Cara A — OAuth akun pribadi**:
+Supabase PostgreSQL digunakan untuk menyimpan salinan/sinkronisasi data dan mendukung proses migrasi pembacaan secara bertahap. Implementasi saat ini di `sheets.py` menyebut sinkronisasi sebagai **best-effort shadow sync**; Google Sheets tetap menjadi sumber data utama sampai proses cutover dilakukan.
 
-1. Di **APIs & Services → OAuth consent screen**: pilih **External**, isi nama app bebas,
-   email support & developer = email lo, lanjut terus. Di step **Test users**, tambahin
-   email Google lo sendiri.
-2. Di **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-   Application type = **Desktop app** → Create. Catat `Client ID` dan `Client Secret`-nya.
-3. Buka `get_refresh_token.py` di project ini, isi `CLIENT_ID` dan `CLIENT_SECRET`.
-4. Di terminal Codespaces:
-   ```bash
-   pip install google-auth-oauthlib --break-system-packages
-   python get_refresh_token.py
-   ```
-5. Codespaces bakal munculin notifikasi buat buka port yang di-forward di browser —
-   klik itu, login pakai akun Google pemilik spreadsheet, klik **Allow**
-   (kalau muncul warning "unverified app", klik **Advanced → Go to (nama app) (unsafe)**,
-   ini aman karena app-nya punya lo sendiri).
-6. Script bakal nge-print 3 baris: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
-   `GOOGLE_OAUTH_REFRESH_TOKEN` — copy semua ke Railway Variables nanti.
+Environment variables terkait:
 
-**Kalau bikin Service Account Key normal aja tanpa error**, pakai **Cara B — Service
-Account** seperti biasa: buat Service Account → buat Key JSON → **Share** spreadsheet ke
-email service account-nya (format `xxx@xxx.iam.gserviceaccount.com`) dengan akses
-**Editor** → isi `GOOGLE_SERVICE_ACCOUNT_JSON` dengan isi file JSON-nya.
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_READ_MODE`
 
-## 3. Konfigurasi Environment Variable
+Mode pembacaan yang dikenali kode:
+- `off`: pembacaan Supabase tidak diaktifkan.
+- `shadow`: mengaktifkan helper pemeriksaan mode shadow.
+- `read`: mengaktifkan pembacaan Supabase pada alur yang sudah mendukungnya.
 
-Copy `.env.example` → `.env` buat lokal, isi:
+Service role key memiliki hak akses tinggi. Simpan hanya sebagai secret di environment server seperti Railway, jangan pernah mengeksposnya ke client, log, atau repository.
 
-- `DISCORD_TOKEN`
-- `SPREADSHEET_ID`
-- Salah satu set auth Google: `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` +
-  `GOOGLE_OAUTH_REFRESH_TOKEN` (Cara A), atau `GOOGLE_SERVICE_ACCOUNT_JSON` (Cara B) —
-  lihat bagian "Auth ke Google" di atas.
+## Struktur project
 
-## 4. Jalanin Lokal (opsional, buat testing)
+- `main.py` — entry point, konfigurasi bot, dan daftar extension/cog.
+- `config.py` — membaca environment variables.
+- `sheets.py` — akses Google Sheets, cache pembacaan, dan helper integrasi Supabase.
+- `race_news.py` — pembuatan dan pengelolaan berita balapan.
+- `cogs/` — fitur Discord yang dipisahkan per modul.
+- `assets/license/` — template kartu lisensi.
+- `assets/fonts/` — font untuk kartu lisensi.
+- `requirements.txt` — dependency Python.
+- `Procfile` — perintah proses default Railway.
+
+## Menjalankan secara lokal
+
+Gunakan Python yang kompatibel dengan dependency di `requirements.txt`.
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 python main.py
 ```
 
-## 5. Deploy ke Railway
+Di Windows PowerShell, aktifkan environment dengan:
 
-1. Push project ini ke GitHub repo.
-2. Di Railway: **New Project → Deploy from GitHub repo** → pilih repo ini.
-3. Railway otomatis detect Python lewat `requirements.txt` + `Procfile`.
-4. Masuk tab **Variables**, isi semua environment variable dari langkah 3
-   (`DISCORD_TOKEN`, `SPREADSHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, dst).
-5. Deploy. Cek tab **Logs**, pastikan muncul `Bot login sebagai ...` tanpa error.
-
-Karena bot jalan sebagai proses yang terus nyala di Railway, jadwal jam 6 pagi
-& reminder jalan otomatis sendiri, gak butuh cron tambahan.
-
-## 6. Cara Pakai Slash Command
-
-Semua diatur lewat `/absen`, cukup jalanin sekali di server (butuh permission Administrator):
-
-| Command | Fungsi |
-|---|---|
-| `/absen set-channel #channel` | Channel tempat tombol absen otomatis muncul tiap jam 6 pagi |
-| `/absen set-role @role` | Role yang bakal di-tag tiap absen muncul (juga dipakai buat reminder) |
-| `/absen set-message pesan:...` | Custom teks yang muncul di atas tombol absen |
-| `/absen set-reminder jam:12 menit:0` | Aktifkan reminder DM jam 12:00 WIB buat yang belum absen |
-| `/absen reminder-off` | Matikan reminder |
-| `/absen status` | Lihat pengaturan saat ini |
-| `/absen post-now` | (Testing) munculin tombol absen langsung, gak perlu nunggu jam 6 pagi |
-
-> Catatan: setelah bot pertama kali online, slash command butuh waktu sampai ±1 jam buat
-> muncul di semua server (batasan dari Discord kalau sync-nya global).
-
-**Setup sekali di awal, jalan selamanya:**
-```
-/absen set-channel #absensi
-/absen set-role @Member
-/absen set-message pesan:Jangan lupa absen sebelum jam 8 ya guys!
-```
-Setelah 3 command itu, bot bakal otomatis posting tombol absen tiap jam 6 pagi WIB ke channel
-itu, nge-tag role itu, pakai pesan itu — tanpa perlu disentuh lagi kecuali mau ganti settingnya.
-
-## Format Data di Sheet "Absensi"
-
-| Guild ID | Absen Day | Tanggal | Waktu | Nickname | Username | User ID | Role |
-|---|---|---|---|---|---|---|---|
-
-- **Absen Day**: label periode 24 jam (mulai jam 6 pagi), dipakai buat cegah absen dobel.
-- **Role**: role tertinggi member itu pas absen.
-
-## Yang Perlu Lo Putusin/Isi Sendiri
-
-- Isi `.env` / Railway variables sesuai langkah di atas.
-- Jalanin `/absen set-channel`, `/absen set-role`, dan `/absen set-message` sekali di server
-  biar bot langsung aktif selamanya.
-- Kalau mau nambah fitur lain nanti (misal rekap mingguan, export, dsb), gampang tinggal
-  nambah cog baru di folder `cogs/`.
-
-## 7. Fitur Auto-React
-
-Bot bisa otomatis kasih reaksi emoji ke **setiap** pesan yang masuk di channel tertentu.
-Tiap channel bisa punya daftar emoji sendiri-sendiri, dan gak ada batas jumlah emoji dari
-sisi bot (batas max reaksi per pesan tetap ngikutin limit Discord, sekitar 20).
-
-| Command | Fungsi |
-|---|---|
-| `/autoreact set channel:#chat emojis:🔥 😂 <:pepehype:123...>` | Set/ganti daftar emoji buat 1 channel (pisah pakai spasi) |
-| `/autoreact add-emoji channel:#chat emoji:🎉` | Tambah 1 emoji ke daftar yang udah ada di channel itu |
-| `/autoreact remove-channel channel:#chat` | Matiin auto-react di channel itu |
-| `/autoreact list` | Lihat semua channel yang lagi aktif auto-react-nya |
-
-Buat emoji custom server, ketik `:namaemoji` terus pilih dari daftar autocomplete Discord
-biar otomatis kekonversi jadi format `<:nama:id>` yang valid.
-
-## 8. Fitur License Card Generator
-
-Generate kartu lisensi driver (JPG) otomatis dari data poin di spreadsheet + foto & logo
-yang di-upload member sendiri pas jalanin command.
-
-### Setup
-
-1. Spreadsheet data lisensinya **terpisah** dari spreadsheet absen. Struktur kolomnya
-   (baris 1 = judul, baris 2 = header, data mulai baris 3):
-   `Nickname | Absen | Poster | Klasemen | WDC | Total Poin | Lisensi`
-2. Share spreadsheet itu ke akun yang sama yang dipakai buat auth Google (email
-   `client_email` di JSON service account, atau akun OAuth pribadi lo) dengan akses
-   minimal **Viewer**.
-3. Copy ID spreadsheet-nya dari URL, isi ke `LICENSE_SPREADSHEET_ID` di environment
-   variable (Railway atau `.env`).
-4. Tier lisensi **gak lagi dibaca dari kolom "Lisensi"** di spreadsheet — sekarang tier
-   ditentuin otomatis dari **total poin** (jumlah WDC + Klasemen + Absen + Poster):
-   - 0 poin → Amateur
-   - 1–39 poin → Bronze
-   - 40–59 poin → Silver
-   - 60–84 poin → Gold
-   - 85+ poin → Super License
-
-### Cara pakai
-
-```
-/license generate nickname:MOREPP race_number:71 team:Cadillac avatar:<upload foto> logo:<upload logo>
+```powershell
+.venv\\Scripts\\Activate.ps1
 ```
 
-- **nickname**: kalau ketemu di spreadsheet, poin & tier otomatis ngikut data di sana
-- **race_number**: angka besar yang muncul di belakang foto
-- **team**: nama tim, diketik manual
-- **avatar**: foto driver, **wajib PNG tanpa background** (transparan), biar nyatu rapi ke kartu.
-  Ukurannya otomatis nyesuain (auto-fit) — foto gede di-zoom out, foto kecil di-zoom in,
-  gak akan pernah kepotong.
-- **logo**: logo tim, PNG (idealnya transparan juga)
-- **wdc, klasemen, absen, poster** *(opsional, cuma dipakai kalau nickname GAK ketemu di
-  spreadsheet)*: input poin manual satu-satu, default 0 kalau gak diisi
+Buat file `.env` berdasarkan `.env.example`, lalu isi variable yang diperlukan untuk fitur yang ingin dijalankan. Minimal, bot membutuhkan `DISCORD_TOKEN` dan konfigurasi Google Sheets yang sesuai.
 
-Bot otomatis jumlahin ke-4 poin itu jadi Total Poin, lalu **tier ditentuin otomatis**
-dari total itu (lihat aturan di atas) — gak ada lagi pilihan tier manual. Kalau nickname
-KETEMU di spreadsheet, poin dari spreadsheet yang dipakai (parameter manual diabaikan).
-Kalau nickname GAK ketemu, isi `wdc`/`klasemen`/`absen`/`poster` sesuai kebutuhan (atau
-biarin semua 0 buat driver yang belum punya poin sama sekali → otomatis jadi Amateur).
+## Konfigurasi environment
 
-### Kalau mau adjust posisi/tampilan
+### Discord
 
-Semua koordinat (posisi avatar, logo, teks, tabel poin, dst) ada di bagian atas
-`cogs/license.py` sebagai konstanta (`AVATAR_BOX`, `NICKNAME_POS`, dst) — tinggal ubah
-angkanya kalau template diganti atau posisinya mau digeser. Warna per tier ada di
-`TIER_CONFIG`.
+- `DISCORD_TOKEN` — token bot dari Discord Developer Portal.
 
-Status font per elemen:
-- **Race number** → `LeagueSpartan-Black.ttf` (asli, open source/SIL OFL, aman dipakai)
-- **Total poin** → `Magz.otf` (asli, tapi sumbernya dari situs font gratisan pihak ketiga
-  tanpa lisensi jelas — pakai dengan risiko sendiri, ganti ke font lain kalau khawatir)
-- **Nickname & nama tim** → `Boldonse-Regular.ttf` (pengganti, karena font asli "Cortado"
-  eksklusif Canva dan gak ketemu filenya)
-- **Angka di tabel poin** → `BigShoulders-Bold.ttf` (pengganti, karena font asli "Mokoto"
-  gak ketemu file gratisnya)
+Aktifkan **Server Members Intent** dan **Message Content Intent** di Discord Developer Portal jika diperlukan oleh fitur yang digunakan. Pastikan permission bot sesuai kebutuhan channel, thread, role, dan command.
 
-Kalau nemu file `.ttf`/`.otf` buat Cortado atau Mokoto, taruh di `assets/fonts/` dan
-update path `FONT_DISPLAY`/`FONT_NUMBER` di `cogs/license.py`.
+### Google Sheets
 
+- `SPREADSHEET_ID` — spreadsheet operasional utama.
+- `GOOGLE_OAUTH_CLIENT_ID`
+- `GOOGLE_OAUTH_CLIENT_SECRET`
+- `GOOGLE_OAUTH_REFRESH_TOKEN`
+- **atau** `GOOGLE_SERVICE_ACCOUNT_JSON`
+- `GOOGLE_SERVICE_ACCOUNT_FILE` — fallback untuk development lokal.
+
+Pilih salah satu metode autentikasi Google: OAuth atau service account. Pastikan akun yang digunakan memiliki akses yang sesuai ke spreadsheet.
+
+Spreadsheet tambahan yang digunakan oleh fitur tertentu:
+
+- `LICENSE_SPREADSHEET_ID`
+- `MARKET_SPREADSHEET_ID`
+- `DEVELOPMENT_SPREADSHEET_ID`
+- `MEMBERS_SPREADSHEET_ID`
+
+Nama worksheet dapat diatur lewat variable seperti `ABSEN_SHEET_NAME`, `CONFIG_SHEET_NAME`, `AUTOREACT_SHEET_NAME`, `CALENDAR_SHEET_NAME`, `HIGHLIGHT_SHEET_NAME`, `LICENSE_SHEET_NAME`, `MARKET_SHEET_NAME`, `MEMBERS_SHEET_NAME`, dan `DEVELOPMENT_CONFIG_SHEET_NAME`. Nama default dan variable tambahan tersedia di `config.py` serta `.env.example`.
+
+## Deploy ke Railway
+
+Deployment produksi dikelola dari project dan service yang dikonfigurasi di Railway. Repository ini menyediakan `Procfile` dengan perintah default:
+
+```procfile
+worker: python main.py
+```
+
+Langkah umum:
+
+1. Hubungkan repository ini ke service Railway yang memang digunakan untuk bot.
+2. Atur start command dan environment variables sesuai konfigurasi service yang ada.
+3. Masukkan token Discord, kredensial Google, ID spreadsheet, dan variable Supabase yang diperlukan sebagai Railway Variables/secrets.
+4. Deploy dan periksa log startup.
+5. Pastikan log menunjukkan bot berhasil login, extension penting berhasil dimuat, dan tidak ada error berulang pada integrasi eksternal.
+
+Jangan membuat service produksi baru hanya berdasarkan nama service lama atau service yang tidak digunakan. Gunakan project/service aktif yang sudah dikonfigurasi untuk bot.
+
+## Troubleshooting
+
+- **Bot tidak login**: periksa `DISCORD_TOKEN` dan log startup.
+- **Slash command tidak muncul**: periksa log sinkronisasi command tree dan permission/integration settings Discord.
+- **Extension gagal dimuat**: cari `EXTENSION LOAD FAILED` di log Railway; bot dapat tetap online meski satu extension gagal.
+- **Google Sheets mengembalikan HTTP 429**: kuota request per menit terlampaui. Kurangi pembacaan berulang, manfaatkan cache, dan gabungkan request jika memungkinkan.
+- **Supabase shadow sync gagal**: periksa `SUPABASE_URL`, service role key, konektivitas, schema, dan log error. Karena sync bersifat best-effort, verifikasi data tujuan sebelum menganggap sinkronisasi berhasil.
+- **Fitur tertentu tidak aktif**: periksa environment variables, permission Discord, konfigurasi per server, dan log extension terkait.
+
+## Keamanan
+
+- Jangan commit `.env`, token Discord, OAuth refresh token, service account JSON, atau Supabase service role key.
+- Simpan credential sebagai secret di Railway dan gunakan akses minimum yang diperlukan.
+- Jangan menonaktifkan RLS atau menambahkan policy database secara massal tanpa memeriksa kebutuhan akses setiap tabel.
+- Sebelum mengubah sumber data dari Google Sheets ke Supabase, verifikasi konsistensi data, perilaku baca/tulis, dan jalur rollback.
