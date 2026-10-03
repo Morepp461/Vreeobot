@@ -97,6 +97,11 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         for cat in cats:
             gf=f"&guild_id=eq.{r['guild_id']}" if cat=="lore" else "&guild_id=is.null"
             rows=await sbget("millionaire_questions",f"?category=eq.{cat}&level=eq.{l}&enabled=eq.true{gf}&select=*")
+            history=await sbget("millionaire_question_history",f"?guild_id=eq.{r['guild_id']}&user_id=eq.{r['user_id']}&level=eq.{l}&select=question_id&limit=1000")
+            seen={str(x.get("question_id")) for x in history}
+            rows=[x for x in rows if str(x["id"]) not in seen and str(x["id"]) not in {str(y) for y in used}]
+            if rows:return random.choice(rows)
+            rows=await sbget("millionaire_questions",f"?category=eq.{cat}&level=eq.{l}&enabled=eq.true{gf}&select=*")
             rows=[x for x in rows if str(x["id"]) not in {str(y) for y in used}]
             if rows:return random.choice(rows)
         return None
@@ -109,8 +114,10 @@ class Millionaire(commands.GroupCog,name="millionaire"):
             if isinstance(used,str):
                 try: used=json.loads(used)
                 except: used=[]
-            if qid not in used:used.append(qid)
-            r["current_question_id"]=qid;r["used_question_ids"]=used;await sbup("millionaire_runs",[r],"id")
+            if qid not in used: used.append(qid)
+            r["current_question_id"]=qid; r["used_question_ids"]=used
+            await sbup("millionaire_runs",[r],"id")
+            await sbup("millionaire_question_history",[{"guild_id":str(r["guild_id"]),"user_id":str(r["user_id"]),"level":int(r["current_level"]),"question_id":str(qid)}],"guild_id,user_id,level,question_id")
     async def move(self,r,l,p,cp):
         r=await self.run(r["id"]);r["current_level"]=l;r["current_prize"]=p;r["checkpoint_level"]=cp;await sbup("millionaire_runs",[r],"id")
     async def setlife(self,rid,l):
@@ -118,11 +125,11 @@ class Millionaire(commands.GroupCog,name="millionaire"):
     async def finish(self,r,status,l,p,cp):
         r=await self.run(r["id"]);r.update(status=status,current_level=l,current_prize=p,checkpoint_level=cp);await sbup("millionaire_runs",[r],"id")
     def embed(self,r,q):
-        l=int(r["current_level"]);return discord.Embed(title=f"💰 Be a Millionaire • Level {l}/20",description=f"**Hadiah:** Rp{PRIZES[l]:,}".replace(","," .")+f"\n\n{q['question']}").set_footer(text=f"Checkpoint: {r.get('checkpoint_level',0)} • {LABEL.get(q['category'],q['category'])}")
+        l=int(r["current_level"]);return discord.Embed(title=f"💰 Be a Millionaire • Level {l}/20",description=f"**Hadiah:** Rp{PRIZES[l]:,}".replace(",",".")+f"\n\n{q['question']}").set_footer(text=f"Checkpoint: {r.get('checkpoint_level',0)} • {LABEL.get(q['category'],q['category'])}")
     def result(self,q,ok,p,l):
         if ok and l==20:return discord.Embed(title="🏆 Rp1.000.000.000!",description="Semua 20 level berhasil dilewati.")
-        if ok:return discord.Embed(title="✅ Benar!",description=f"Naik ke level berikutnya. Hadiah saat ini Rp{p:,}.".replace(","," ."))
-        return discord.Embed(title="❌ Jawaban salah",description=f"**Jawaban benar:** {q['options'][int(q['correct_index'])]}\n**Hadiah akhir:** Rp{p:,}\n\n{q.get('explanation','')}".replace(","," ."))
+        if ok:return discord.Embed(title="✅ Benar!",description=f"Naik ke level berikutnya. Hadiah saat ini Rp{p:,}.".replace(",","."))
+        return discord.Embed(title="❌ Jawaban salah",description=f"**Jawaban benar:** {q['options'][int(q['correct_index'])]}\n**Hadiah akhir:** Rp{p:,}\n\n{q.get('explanation','')}".replace(",","."))
     @app_commands.command(name="play",description="Mulai Be a Millionaire")
     @app_commands.choices(mode=[app_commands.Choice(name="Campuran",value="mixed"),app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football")])
     async def play(self,i,mode):
