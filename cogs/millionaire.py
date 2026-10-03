@@ -141,18 +141,27 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if ok and l==20:return discord.Embed(title="🏆 Rp1.000.000.000!",description="Semua 20 level berhasil dilewati.")
         if ok:return discord.Embed(title="✅ Benar!",description=f"Naik ke level berikutnya. Hadiah saat ini Rp{p:,}.".replace(",","."))
         return discord.Embed(title="❌ Jawaban salah",description=f"**Jawaban benar:** {q['options'][int(q['correct_index'])]}\n**Hadiah akhir:** Rp{p:,}\n\n{q.get('explanation','')}".replace(",","."))
+    async def start_run(self,i,mode,from_fun=False):
+        await ensure_seed(); g=gid(i); u=str(i.user.id)
+        if await self.active(g,u):
+            await i.response.send_message("Kamu masih punya game Millionaire aktif.",ephemeral=True); return
+        plan=["lore"]*2+random.choices(["f1","motogp","football","lore"],k=18) if mode=="mixed" else [mode]*20
+        random.shuffle(plan)
+        r={"guild_id":g,"user_id":u,"mode":mode,"current_level":1,"checkpoint_level":0,"current_prize":0,"status":"active","lifelines":{"fifty_fifty":True,"hint":True,"switch":True},"used_question_ids":[],"category_plan":plan}
+        if not await sbup("millionaire_runs",[r],"id"):
+            await i.response.send_message("Gagal membuat game.",ephemeral=True); return
+        r=await self.active(g,u); q=await self.pick(r)
+        if not q:
+            await self.finish(r,"abandoned",1,0,0)
+            await i.response.send_message("Bank soal belum memenuhi kebutuhan game ini.",ephemeral=True); return
+        await self.setq(r["id"],q["id"])
+        if from_fun: await i.response.edit_message(embed=self.embed(r,q),view=MilView(self,r,q))
+        else: await i.response.send_message(embed=self.embed(r,q),view=MilView(self,r,q))
+
     @app_commands.command(name="play",description="Mulai Be a Millionaire")
     @app_commands.choices(mode=[app_commands.Choice(name="Campuran",value="mixed"),app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football")])
     async def play(self,i,mode):
-        await ensure_seed();g=gid(i);u=str(i.user.id)
-        if await self.active(g,u):await i.response.send_message("Kamu masih punya game Millionaire aktif.",ephemeral=True);return
-        plan=["lore"]*2+random.choices(["f1","motogp","football"],k=18) if mode.value=="mixed" else [mode.value]*20
-        random.shuffle(plan)
-        r={"guild_id":g,"user_id":u,"mode":mode.value,"current_level":1,"checkpoint_level":0,"current_prize":0,"status":"active","lifelines":{"fifty_fifty":True,"hint":True,"switch":True},"used_question_ids":[],"category_plan":plan}
-        if not await sbup("millionaire_runs",[r],"id"):await i.response.send_message("Gagal membuat game.",ephemeral=True);return
-        r=await self.active(g,u);q=await self.pick(r)
-        if not q:await self.finish(r,"abandoned",1,0,0);await i.response.send_message("Bank soal belum memenuhi kebutuhan game ini.",ephemeral=True);return
-        await self.setq(r["id"],q["id"]);await i.response.send_message(embed=self.embed(r,q),view=MilView(self,r,q))
+        await self.start_run(i,mode.value,False)
     @app_commands.command(name="leaderboard",description="Leaderboard Be a Millionaire")
     async def leaderboard(self,i):
         rows=await sbget("millionaire_runs",f"?guild_id=eq.{gid(i)}&status=eq.won&select=user_id,current_level,current_prize&order=current_prize.desc,current_level.desc&limit=10")
