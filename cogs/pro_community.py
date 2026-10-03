@@ -569,6 +569,7 @@ FUN_MODES = [
     ("stats", "🧙 RPG Stats", "Stat RPG random"),
     ("prophecy", "☄️ Prophecy", "Ramalan absurd"),
     ("courtroom", "⚖️ Courtroom", "Sidang random"),
+    ("millionaire", "💰 Be a Millionaire", "20 level quiz dengan hadiah virtual"),
 ]
 
 
@@ -615,6 +616,19 @@ async def handle_fun_mode(interaction: discord.Interaction, mode: str):
         await interaction.response.send_message(
             "Belum ada member yang bisa dipakai.",
             ephemeral=True,
+        )
+        return
+
+    if mode == "millionaire":
+        cog = interaction.client.get_cog("Millionaire")
+        if not cog:
+            await interaction.response.send_message("Game Millionaire belum siap.", ephemeral=True)
+            return
+        from cogs.millionaire import MillionaireModeView
+        await interaction.response.edit_message(
+            content="💰 **Be a Millionaire**\nPilih mode permainan:",
+            embed=None,
+            view=MillionaireModeView(cog),
         )
         return
 
