@@ -86,12 +86,21 @@ class MilView(discord.ui.View):
         super().__init__(timeout=600); self.cog=cog; self.run=run; self.q=q; self.hidden=hidden or set(); self.done=False
         self.add_item(QSelect(self,self.hidden))
         for label,key in [("50:50","fifty_fifty"),("💡 Saran","hint"),("🔄 Ganti Soal","switch")]: self.add_item(Life(self,label,key))
+    async def on_timeout(self):
+        async with self.cog.lock_for(self.run["id"]):
+            if self.done:return
+            self.done=True
+            r=await self.cog.run(self.run["id"])
+            if r and r.get("status")=="active":
+                cp=int(r.get("checkpoint_level") or 0)
+                await self.cog.finish(r,"abandoned",int(r.get("current_level") or 1),PRIZES.get(cp,0),cp)
     async def interaction_check(self,i):
         if str(i.user.id)!=str(self.run["user_id"]): await i.response.send_message("Ini game orang lain. Jangan nyontek.",ephemeral=True); return False
         return True
     async def answer(self,i,idx):
-        if self.done:return
-        self.done=True; l=int(self.run["current_level"]); c=int(self.q["correct_index"])
+        async with self.cog.lock_for(self.run["id"]):
+            if self.done:return
+            self.done=True; l=int(self.run["current_level"]); c=int(self.q["correct_index"])
         if idx==c:
             if l==20:
                 await self.cog.finish(self.run,"won",20,PRIZES[20],15); await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[20],20),view=None); return
@@ -105,10 +114,11 @@ class Life(discord.ui.Button):
     def __init__(self,v,label,key):
         self.v=v; self.key=key; super().__init__(label=label,style=discord.ButtonStyle.secondary,custom_id=f"vreeo:mil:{key}:{v.run['id']}")
     async def callback(self,i):
-        if self.v.done:return
-        lives=self.v.run.get("lifelines") or {}
-        if not lives.get(self.key): await i.response.send_message("Bantuan ini sudah dipakai.",ephemeral=True); return
-        lives[self.key]=False; await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
+        async with self.v.cog.lock_for(self.v.run["id"]):
+            if self.v.done:return
+            lives=self.v.run.get("lifelines") or {}
+            if not lives.get(self.key): await i.response.send_message("Bantuan ini sudah dipakai.",ephemeral=True); return
+            lives[self.key]=False; await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
         if self.key=="fifty_fifty":
             c=int(self.v.q["correct_index"]); w=[x for x in range(len(self.v.q["options"])) if x!=c]; h=set(random.sample(w,min(2,len(w)))); await i.response.edit_message(view=MilView(self.v.cog,self.v.run,self.v.q,h)); return
         if self.key=="switch":
@@ -268,8 +278,8 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if correct:
             if correct not in (1,2,3,4):await i.response.send_message("Jawaban benar harus angka 1-4.",ephemeral=True);return
             r["correct_index"]=correct-1
-        if explanation:r["explanation"]=explanation
-        if source_url:r["source_url"]=source_url
+        if explanation is not None:r["explanation"]=explanation.strip()
+        if source_url is not None:r["source_url"]=source_url.strip() or None
         r["updated_by"]=str(i.user.id)
         await i.response.send_message("Pertanyaan di-update." if await sbup("millionaire_questions",[r],"id") else "Gagal update.",ephemeral=True)
     @app_commands.command(name="question-delete",description="Admin: hapus pertanyaan")
