@@ -178,7 +178,6 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         return self._locks.setdefault(str(rid),asyncio.Lock())
 
     async def cog_load(self):
-        await ensure_seed()
         # Discord views are not persistent across a process restart. Any old
         # active run therefore cannot be resumed safely and must be settled.
         active=await sbget("millionaire_runs","?status=eq.active&select=id,current_level,checkpoint_level&limit=1000")
