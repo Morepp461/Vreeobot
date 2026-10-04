@@ -178,13 +178,9 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         return self._locks.setdefault(str(rid),asyncio.Lock())
 
     async def cog_load(self):
-        # Discord views are not persistent across a process restart. Any old
-        # active run therefore cannot be resumed safely and must be settled.
-        active=await sbget("millionaire_runs","?status=eq.active&select=id,current_level,checkpoint_level&limit=1000")
-        for r in active:
-            cp=int(r.get("checkpoint_level") or 0)
-            await self.finish(r,"abandoned",int(r.get("current_level") or 1),PRIZES.get(cp,0),cp)
-        print("MILLIONAIRE QUESTION BANK READY")
+        # Cog loading must stay local. A Supabase failure must never prevent
+        # the whole Millionaire extension from registering with Discord.
+        print("MILLIONAIRE COG LOADED")
     async def run(self,rid):
         x=await sbget("millionaire_runs",f"?id=eq.{rid}&limit=1"); return x[0] if x else None
     async def active(self,g,u):
