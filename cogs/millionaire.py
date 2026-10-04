@@ -41,7 +41,7 @@ async def ensure_seed():
             rows=seed_rows(cat)
             ok=await sbup("millionaire_questions",rows,"id")
             print(f"MILLIONAIRE SEED {cat}: attempted={len(rows)} upsert_ok={ok}")
-        counts=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id&limit=1000")
+        counts=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id,level&limit=1000")
         levels={int(x.get("level",0)) for x in counts}
         if len(counts)<expected or not set(range(1,21)).issubset(levels):
             print(f"MILLIONAIRE SEED INCOMPLETE {cat}: rows={len(counts)} levels={sorted(levels)}")
