@@ -98,35 +98,62 @@ class MilView(discord.ui.View):
         if str(i.user.id)!=str(self.run["user_id"]): await i.response.send_message("Ini game orang lain. Jangan nyontek.",ephemeral=True); return False
         return True
     async def answer(self,i,idx):
-        async with self.cog.lock_for(self.run["id"]):
+        lock=self.cog.lock_for(self.run["id"])
+        await lock.acquire()
+        try:
             if self.done:return
-            self.done=True; l=int(self.run["current_level"]); c=int(self.q["correct_index"])
-        if idx==c:
-            if l==20:
-                await self.cog.finish(self.run,"won",20,PRIZES[20],15); await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[20],20),view=None); return
-            cp=l if l in CHECKPOINTS else int(self.run["checkpoint_level"]); await self.cog.move(self.run,l+1,PRIZES[l],cp)
-            nr=await self.cog.run(self.run["id"]); nq=await self.cog.pick(nr)
-            if not nq: await self.cog.finish(nr,"abandoned",l,PRIZES[l],cp); await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[l],l),view=None); return
-            await self.cog.show(i,nr,nq)
-        else:
-            cp=int(self.run["checkpoint_level"]); p=PRIZES.get(cp,0); await self.cog.finish(self.run,"lost",l,p,cp); await i.response.edit_message(embed=self.cog.result(self.q,False,p,l),view=None)
+            self.done=True
+            l=int(self.run["current_level"]); c=int(self.q["correct_index"])
+            if idx==c:
+                if l==20:
+                    await self.cog.finish(self.run,"won",20,PRIZES[20],15)
+                    await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[20],20),view=None)
+                    return
+                cp=l if l in CHECKPOINTS else int(self.run["checkpoint_level"])
+                await self.cog.move(self.run,l+1,PRIZES[l],cp)
+                nr=await self.cog.run(self.run["id"]); nq=await self.cog.pick(nr)
+                if not nq:
+                    await self.cog.finish(nr,"abandoned",l,PRIZES[l],cp)
+                    await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[l],l),view=None)
+                    return
+                await self.cog.show(i,nr,nq)
+            else:
+                cp=int(self.run["checkpoint_level"]); p=PRIZES.get(cp,0)
+                await self.cog.finish(self.run,"lost",l,p,cp)
+                await i.response.edit_message(embed=self.cog.result(self.q,False,p,l),view=None)
+        finally:
+            lock.release()
+
 class Life(discord.ui.Button):
     def __init__(self,v,label,key):
         self.v=v; self.key=key; super().__init__(label=label,style=discord.ButtonStyle.secondary,custom_id=f"vreeo:mil:{key}:{v.run['id']}")
     async def callback(self,i):
-        async with self.v.cog.lock_for(self.v.run["id"]):
+        lock=self.v.cog.lock_for(self.v.run["id"])
+        await lock.acquire()
+        try:
             if self.v.done:return
             lives=self.v.run.get("lifelines") or {}
-            if not lives.get(self.key): await i.response.send_message("Bantuan ini sudah dipakai.",ephemeral=True); return
-            lives[self.key]=False; await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
-        if self.key=="fifty_fifty":
-            c=int(self.v.q["correct_index"]); w=[x for x in range(len(self.v.q["options"])) if x!=c]; h=set(random.sample(w,min(2,len(w)))); await i.response.edit_message(view=MilView(self.v.cog,self.v.run,self.v.q,h)); return
-        if self.key=="switch":
-            nq=await self.v.cog.pick(self.v.run,True)
-            if not nq:
-                lives[self.key]=True; await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives; await i.response.send_message("Belum ada soal pengganti.",ephemeral=True); return
-            await self.v.cog.show(i,self.v.run,nq); return
-        c=self.v.q["options"][int(self.v.q["correct_index"])]; await i.response.send_message(f"💡 Saran: fokus pada kata kunci utama. Opsi yang paling spesifik terhadap konteks adalah {c[:60]}.",ephemeral=True)
+            if not lives.get(self.key):
+                await i.response.send_message("Bantuan ini sudah dipakai.",ephemeral=True)
+                return
+            lives=dict(lives); lives[self.key]=False
+            await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
+            if self.key=="fifty_fifty":
+                c=int(self.v.q["correct_index"]); w=[x for x in range(len(self.v.q["options"])) if x!=c]
+                h=set(random.sample(w,min(2,len(w))))
+                await i.response.edit_message(view=MilView(self.v.cog,self.v.run,self.v.q,h)); return
+            if self.key=="switch":
+                nq=await self.v.cog.pick(self.v.run,True)
+                if not nq:
+                    lives[self.key]=True
+                    await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
+                    await i.response.send_message("Belum ada soal pengganti.",ephemeral=True); return
+                await self.v.cog.show(i,self.v.run,nq); return
+            c=self.v.q["options"][int(self.v.q["correct_index"])]
+            await i.response.send_message(f"💡 Saran: fokus pada kata kunci utama. Opsi yang paling spesifik terhadap konteks adalah {c[:60]}.",ephemeral=True)
+        finally:
+            lock.release()
+
 
 class MillionaireModeSelect(discord.ui.Select):
     def __init__(self,cog):
