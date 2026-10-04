@@ -202,7 +202,10 @@ class Millionaire(commands.GroupCog,name="millionaire"):
             except: plan=[]
         cats=[plan[l-1]] if r["mode"]=="mixed" and len(plan)>=l else ([r["mode"]] if r["mode"]!="mixed" else ["f1","motogp","football","lore"])
         for cat in cats:
-            gf=f"&guild_id=eq.{r['guild_id']}" if cat=="lore" else "&guild_id=is.null"
+            if cat=="lore":
+                gf=f"&guild_id=eq.{r['guild_id']}"
+            else:
+                gf=f"&or=(guild_id.is.null,guild_id.eq.{r['guild_id']})"
             level_filter="" if cat=="lore" else f"&level=eq.{l}"
             rows=await sbget("millionaire_questions",f"?category=eq.{cat}{level_filter}&enabled=eq.true{gf}&select=*")
             history=await sbget("millionaire_question_history",f"?guild_id=eq.{r['guild_id']}&user_id=eq.{r['user_id']}&level=eq.{l}&select=question_id&limit=1000")
@@ -282,10 +285,9 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if any(not x for x in oo) or len({x.casefold() for x in oo})<4:await i.response.send_message("4 opsi wajib terisi dan harus berbeda.",ephemeral=True);return
         if not 5 <= len(question.strip()) <= 500:
             await i.response.send_message("Pertanyaan harus 5-500 karakter.",ephemeral=True); return
-        if category.value!="lore":
-            question_guild=None
-        else:
-            question_guild=gid(i)
+        # Admin-created questions are server-scoped. The built-in sports bank
+        # remains global and protected from one server changing another server's data.
+        question_guild=gid(i)
         r={"guild_id":question_guild,"category":category.value,"level":level,"question":question.strip(),"options":oo,"correct_index":correct-1,"explanation":explanation.strip(),"source_url":source_url.strip() or None,"enabled":True,"created_by":str(i.user.id),"updated_by":str(i.user.id)}
         await i.response.send_message("Pertanyaan ditambahkan." if await sbup("millionaire_questions",[r],"id") else "Gagal menambah.",ephemeral=True)
     @app_commands.command(name="question-edit",description="Admin: edit pertanyaan")
@@ -298,7 +300,8 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         rows=await sbget("millionaire_questions",f"?id=eq.{qid}&limit=1")
         if not rows:await i.response.send_message("ID pertanyaan tidak ditemukan.",ephemeral=True);return
         r=rows[0]
-        if r.get("guild_id") and str(r["guild_id"])!=gid(i):await i.response.send_message("Pertanyaan Lore ini bukan milik server ini.",ephemeral=True);return
+        if not r.get("guild_id") or str(r["guild_id"])!=gid(i):
+            await i.response.send_message("Soal global bawaan tidak bisa diedit dari admin server. Edit hanya soal buatan server ini.",ephemeral=True); return
         if question:r["question"]=question.strip()
         if any((option_a,option_b,option_c,option_d)):
             oo=r["options"];v=[option_a,option_b,option_c,option_d];oo=[v[n].strip() or oo[n] for n in range(4)]
@@ -320,14 +323,15 @@ class Millionaire(commands.GroupCog,name="millionaire"):
             await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
         rows=await sbget("millionaire_questions",f"?id=eq.{qid}&limit=1")
         if not rows:await i.response.send_message("ID pertanyaan tidak ditemukan.",ephemeral=True);return
-        if rows[0].get("guild_id") and str(rows[0]["guild_id"])!=gid(i):await i.response.send_message("Pertanyaan Lore ini bukan milik server ini.",ephemeral=True);return
+        if not rows[0].get("guild_id") or str(rows[0]["guild_id"])!=gid(i):
+            await i.response.send_message("Soal global bawaan tidak bisa dihapus dari admin server. Hapus hanya soal buatan server ini.",ephemeral=True); return
         ok=await asyncio.to_thread(sheets.supabase_delete,"millionaire_questions",f"?id=eq.{qid}")
         await i.response.send_message("Pertanyaan dihapus." if ok else "Gagal menghapus.",ephemeral=True)
     @app_commands.command(name="question-list",description="Admin: jumlah soal per level")
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.choices(category=[app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football"),app_commands.Choice(name="Lore",value="lore")])
     async def question_list(self,i,category):
-        gf=f"&guild_id=eq.{gid(i)}" if category.value=="lore" else "&guild_id=is.null";rows=await sbget("millionaire_questions",f"?category=eq.{category.value}{gf}&select=level,id&order=level,id&limit=1000");c={x:0 for x in range(1,21)}
+        gf=f"&guild_id=eq.{gid(i)}" if category.value=="lore" else f"&or=(guild_id.is.null,guild_id.eq.{gid(i)})";rows=await sbget("millionaire_questions",f"?category=eq.{category.value}{gf}&select=level,id&order=level,id&limit=1000");c={x:0 for x in range(1,21)}
         for r in rows:c[int(r["level"])]+=1
         await i.response.send_message(f"📚 {LABEL[category.value]}\n"+" • ".join(f"{x:02d}:{c[x]}" for x in range(1,21)),ephemeral=True)
 async def setup(bot):await bot.add_cog(Millionaire(bot))
