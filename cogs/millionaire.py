@@ -192,9 +192,11 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if question:r["question"]=question.strip()
         if any((option_a,option_b,option_c,option_d)):
             oo=r["options"];v=[option_a,option_b,option_c,option_d];oo=[v[n].strip() or oo[n] for n in range(4)]
-            if len({x.casefold() for x in oo})<4:await i.response.send_message("Opsi harus berbeda.",ephemeral=True);return
+            if any(not x for x in oo) or len({x.casefold() for x in oo})<4:await i.response.send_message("Opsi harus terisi dan berbeda.",ephemeral=True);return
             r["options"]=oo
-        if correct:r["correct_index"]=correct-1
+        if correct:
+            if correct not in (1,2,3,4):await i.response.send_message("Jawaban benar harus angka 1-4.",ephemeral=True);return
+            r["correct_index"]=correct-1
         if explanation:r["explanation"]=explanation
         if source_url:r["source_url"]=source_url
         r["updated_by"]=str(i.user.id)
