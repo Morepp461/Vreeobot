@@ -34,8 +34,21 @@ async def sbget(t,q):
     r=await asyncio.to_thread(sheets.supabase_select,t,q); return r if isinstance(r,list) else []
 async def sbup(t,rows,key): return bool(await asyncio.to_thread(sheets.supabase_upsert,t,rows,key))
 async def ensure_seed():
+    expected=200
     for cat in ("f1","motogp","football"):
-        if not await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&select=id&limit=1"): await sbup("millionaire_questions",seed_rows(cat),"id")
+        existing=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&select=id&limit=1")
+        if not existing:
+            rows=seed_rows(cat)
+            ok=await sbup("millionaire_questions",rows,"id")
+            print(f"MILLIONAIRE SEED {cat}: attempted={len(rows)} upsert_ok={ok}")
+        counts=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id&limit=1000")
+        levels={int(x.get("level",0)) for x in counts}
+        if len(counts)<expected or not set(range(1,21)).issubset(levels):
+            print(f"MILLIONAIRE SEED INCOMPLETE {cat}: rows={len(counts)} levels={sorted(levels)}")
+            raise RuntimeError(f"Millionaire question bank incomplete for {cat}")
+    lore=await sbget("millionaire_questions","?category=eq.lore&enabled=eq.true&select=id&limit=1")
+    if not lore:
+        raise RuntimeError("Millionaire lore question bank is empty")
 
 class QSelect(discord.ui.Select):
     def __init__(self,v,hidden):
@@ -92,6 +105,12 @@ class MillionaireModeView(discord.ui.View):
 
 class Millionaire(commands.GroupCog,name="millionaire"):
     def __init__(self,bot): self.bot=bot; super().__init__()
+    async def cog_load(self):
+        try:
+            await ensure_seed()
+            print("MILLIONAIRE QUESTION BANK READY")
+        except Exception as exc:
+            print(f"MILLIONAIRE QUESTION BANK ERROR: {type(exc).__name__}: {exc}")
     async def run(self,rid):
         x=await sbget("millionaire_runs",f"?id=eq.{rid}&limit=1"); return x[0] if x else None
     async def active(self,g,u):
