@@ -620,7 +620,7 @@ async def handle_fun_mode(interaction: discord.Interaction, mode: str):
         return
 
     if mode == "millionaire":
-        cog = interaction.client.get_cog("millionaire")
+        cog = interaction.client.get_cog("Millionaire") or interaction.client.get_cog("millionaire")
         if not cog:
             await interaction.response.send_message("Game Millionaire belum siap.", ephemeral=True)
             return
