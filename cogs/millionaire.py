@@ -162,7 +162,7 @@ class Millionaire(commands.GroupCog,name="millionaire"):
 
     @app_commands.command(name="play",description="Mulai Be a Millionaire")
     @app_commands.choices(mode=[app_commands.Choice(name="Campuran",value="mixed"),app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football")])
-    async def play(self,i,mode):
+    async def play(self,i,mode: app_commands.Choice[str]):
         await self.start_run(i,mode.value,False)
     @app_commands.command(name="leaderboard",description="Leaderboard Be a Millionaire")
     async def leaderboard(self,i):
