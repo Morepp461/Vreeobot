@@ -85,7 +85,9 @@ class MilView(discord.ui.View):
     def __init__(self,cog,run,q,hidden=None):
         super().__init__(timeout=600); self.cog=cog; self.run=run; self.q=q; self.hidden=hidden or set(); self.done=False
         self.add_item(QSelect(self,self.hidden))
-        for label,key in [("50:50","fifty_fifty"),("💡 Saran","hint"),("🔄 Ganti Soal","switch")]: self.add_item(Life(self,label,key))
+        lives=self.run.get("lifelines") or {}
+        for label,key in [("50:50","fifty_fifty"),("💡 Saran","hint"),("🔄 Ganti Soal","switch")]:
+            button=Life(self,label,key); button.disabled=not bool(lives.get(key)); self.add_item(button)
     async def on_timeout(self):
         async with self.cog.lock_for(self.run["id"]):
             if self.done:return
