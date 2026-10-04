@@ -1,5 +1,5 @@
 from __future__ import annotations
-import asyncio, json, random
+import asyncio, json, random, uuid
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -34,18 +34,44 @@ async def sbget(t,q):
     r=await asyncio.to_thread(sheets.supabase_select,t,q); return r if isinstance(r,list) else []
 async def sbup(t,rows,key): return bool(await asyncio.to_thread(sheets.supabase_upsert,t,rows,key))
 async def ensure_seed():
-    expected=200
+    # Sports require 10 enabled questions per level. Lore has no minimum count and
+    # is intentionally allowed to be a small, server-specific pool.
     for cat in ("f1","motogp","football"):
-        existing=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&select=id&limit=1")
-        if not existing:
-            rows=seed_rows(cat)
-            ok=await sbup("millionaire_questions",rows,"id")
-            print(f"MILLIONAIRE SEED {cat}: attempted={len(rows)} upsert_ok={ok}")
-        counts=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id,level&limit=1000")
-        levels={int(x.get("level",0)) for x in counts}
-        if len(counts)<expected or not set(range(1,21)).issubset(levels):
-            print(f"MILLIONAIRE SEED INCOMPLETE {cat}: rows={len(counts)} levels={sorted(levels)}")
-            raise RuntimeError(f"Millionaire question bank incomplete for {cat}")
+        rows=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id,level&limit=1000")
+        counts={n:0 for n in range(1,21)}
+        for row in rows:
+            try:
+                level=int(row.get("level",0))
+            except (TypeError,ValueError):
+                continue
+            if 1 <= level <= 20:
+                counts[level]+=1
+        missing={level:10-count for level,count in counts.items() if count<10}
+        if missing:
+            candidates=seed_rows(cat)
+            additions=[]
+            by_level={n:[] for n in range(1,21)}
+            for row in candidates:
+                by_level[row["level"]].append(row)
+            for level,need in missing.items():
+                additions.extend(by_level[level][:need])
+            if additions:
+                ok=await sbup("millionaire_questions",additions,"id")
+                print(f"MILLIONAIRE SEED {cat}: added={len(additions)} upsert_ok={ok}")
+                if not ok:
+                    raise RuntimeError(f"Millionaire seed write failed for {cat}")
+            rows=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id,level&limit=1000")
+            counts={n:0 for n in range(1,21)}
+            for row in rows:
+                try:
+                    level=int(row.get("level",0))
+                except (TypeError,ValueError):
+                    continue
+                if 1 <= level <= 20:
+                    counts[level]+=1
+        bad=[level for level,count in counts.items() if count<10]
+        if bad:
+            raise RuntimeError(f"Millionaire question bank incomplete for {cat}; levels below 10: {bad}")
     lore=await sbget("millionaire_questions","?category=eq.lore&enabled=eq.true&select=id&limit=1")
     if not lore:
         raise RuntimeError("Millionaire lore question bank is empty")
@@ -95,7 +121,7 @@ class Life(discord.ui.Button):
 class MillionaireModeSelect(discord.ui.Select):
     def __init__(self,cog):
         self.cog=cog
-        super().__init__(placeholder="Pilih mode Millionaire...",options=[discord.SelectOption(label="Campuran",value="mixed",description="F1 + MotoGP + sepak bola + minimal 2 Lore"),discord.SelectOption(label="F1",value="f1",description="Khusus F1"),discord.SelectOption(label="MotoGP",value="motogp",description="Khusus MotoGP"),discord.SelectOption(label="Sepak Bola",value="football",description="Khusus sepak bola")],custom_id="vreeo:mil:mode")
+        super().__init__(placeholder="Pilih mode Millionaire...",options=[discord.SelectOption(label="Campuran",value="mixed",description="F1 + MotoGP + sepak bola + Lore random (tanpa minimum)"),discord.SelectOption(label="F1",value="f1",description="Khusus F1"),discord.SelectOption(label="MotoGP",value="motogp",description="Khusus MotoGP"),discord.SelectOption(label="Sepak Bola",value="football",description="Khusus sepak bola")],custom_id="vreeo:mil:mode")
     async def callback(self,interaction):
         await self.cog.start_run(interaction,self.values[0],True)
 
@@ -104,13 +130,23 @@ class MillionaireModeView(discord.ui.View):
         super().__init__(timeout=180); self.add_item(MillionaireModeSelect(cog))
 
 class Millionaire(commands.GroupCog,name="millionaire"):
-    def __init__(self,bot): self.bot=bot; super().__init__()
+    def __init__(self,bot):
+        self.bot=bot
+        self._locks={}
+        super().__init__()
+
+    def lock_for(self,rid):
+        return self._locks.setdefault(str(rid),asyncio.Lock())
+
     async def cog_load(self):
-        try:
-            await ensure_seed()
-            print("MILLIONAIRE QUESTION BANK READY")
-        except Exception as exc:
-            print(f"MILLIONAIRE QUESTION BANK ERROR: {type(exc).__name__}: {exc}")
+        await ensure_seed()
+        # Discord views are not persistent across a process restart. Any old
+        # active run therefore cannot be resumed safely and must be settled.
+        active=await sbget("millionaire_runs","?status=eq.active&select=id,current_level,checkpoint_level&limit=1000")
+        for r in active:
+            cp=int(r.get("checkpoint_level") or 0)
+            await self.finish(r,"abandoned",int(r.get("current_level") or 1),PRIZES.get(cp,0),cp)
+        print("MILLIONAIRE QUESTION BANK READY")
     async def run(self,rid):
         x=await sbget("millionaire_runs",f"?id=eq.{rid}&limit=1"); return x[0] if x else None
     async def active(self,g,u):
@@ -128,13 +164,14 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         cats=[plan[l-1]] if r["mode"]=="mixed" and len(plan)>=l else ([r["mode"]] if r["mode"]!="mixed" else ["f1","motogp","football","lore"])
         for cat in cats:
             gf=f"&guild_id=eq.{r['guild_id']}" if cat=="lore" else "&guild_id=is.null"
-            rows=await sbget("millionaire_questions",f"?category=eq.{cat}&level=eq.{l}&enabled=eq.true{gf}&select=*")
+            level_filter="" if cat=="lore" else f"&level=eq.{l}"
+            rows=await sbget("millionaire_questions",f"?category=eq.{cat}{level_filter}&enabled=eq.true{gf}&select=*")
             history=await sbget("millionaire_question_history",f"?guild_id=eq.{r['guild_id']}&user_id=eq.{r['user_id']}&level=eq.{l}&select=question_id&limit=1000")
             seen={str(x.get("question_id")) for x in history}
-            rows=[x for x in rows if str(x["id"]) not in seen and str(x["id"]) not in {str(y) for y in used}]
+            blocked={str(y) for y in used}
+            rows=[x for x in rows if str(x["id"]) not in seen and str(x["id"]) not in blocked]
             if rows:return random.choice(rows)
-            rows=await sbget("millionaire_questions",f"?category=eq.{cat}&level=eq.{l}&enabled=eq.true{gf}&select=*")
-            rows=[x for x in rows if str(x["id"]) not in {str(y) for y in used}]
+            rows=[x for x in rows if str(x["id"]) not in blocked]
             if rows:return random.choice(rows)
         return None
     async def show(self,i,r,q):
@@ -163,10 +200,15 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if ok:return discord.Embed(title="✅ Benar!",description=f"Naik ke level berikutnya. Hadiah saat ini Rp{p:,}.".replace(",","."))
         return discord.Embed(title="❌ Jawaban salah",description=f"**Jawaban benar:** {q['options'][int(q['correct_index'])]}\n**Hadiah akhir:** Rp{p:,}\n\n{q.get('explanation','')}".replace(",","."))
     async def start_run(self,i,mode,from_fun=False):
-        await ensure_seed(); g=gid(i); u=str(i.user.id)
+        try:
+            await ensure_seed()
+        except Exception:
+            await i.response.send_message("Bank soal Millionaire belum siap. Game dibatalkan.",ephemeral=True)
+            return
+        g=gid(i); u=str(i.user.id)
         if await self.active(g,u):
             await i.response.send_message("Kamu masih punya game Millionaire aktif.",ephemeral=True); return
-        plan=["lore"]*2+random.choices(["f1","motogp","football","lore"],k=18) if mode=="mixed" else [mode]*20
+        plan=["lore","lore","f1","motogp","football"]+random.choices(["f1","motogp","football","lore"],k=15) if mode=="mixed" else [mode]*20
         random.shuffle(plan)
         r={"guild_id":g,"user_id":u,"mode":mode,"current_level":1,"checkpoint_level":0,"current_prize":0,"status":"active","lifelines":{"fifty_fifty":True,"hint":True,"switch":True},"used_question_ids":[],"category_plan":plan}
         if not await sbup("millionaire_runs",[r],"id"):
@@ -199,15 +241,25 @@ class Millionaire(commands.GroupCog,name="millionaire"):
     async def question_add(self,i,category,level:app_commands.Range[int,1,20],question:str,option_a:str,option_b:str,option_c:str,option_d:str,correct:app_commands.Range[int,1,4],explanation:str="",source_url:str=""):
         oo=[option_a.strip(),option_b.strip(),option_c.strip(),option_d.strip()]
         if any(not x for x in oo) or len({x.casefold() for x in oo})<4:await i.response.send_message("4 opsi wajib terisi dan harus berbeda.",ephemeral=True);return
-        r={"guild_id":gid(i),"category":category.value,"level":level,"question":question.strip(),"options":oo,"correct_index":correct-1,"explanation":explanation.strip(),"source_url":source_url.strip() or None,"enabled":True,"created_by":str(i.user.id),"updated_by":str(i.user.id)}
+        if not 5 <= len(question.strip()) <= 500:
+            await i.response.send_message("Pertanyaan harus 5-500 karakter.",ephemeral=True); return
+        if category.value!="lore":
+            question_guild=None
+        else:
+            question_guild=gid(i)
+        r={"guild_id":question_guild,"category":category.value,"level":level,"question":question.strip(),"options":oo,"correct_index":correct-1,"explanation":explanation.strip(),"source_url":source_url.strip() or None,"enabled":True,"created_by":str(i.user.id),"updated_by":str(i.user.id)}
         await i.response.send_message("Pertanyaan ditambahkan." if await sbup("millionaire_questions",[r],"id") else "Gagal menambah.",ephemeral=True)
     @app_commands.command(name="question-edit",description="Admin: edit pertanyaan")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def question_edit(self,i,question_id:str,question:str="",option_a:str="",option_b:str="",option_c:str="",option_d:str="",correct:int=0,explanation:str="",source_url:str=""):
-        rows=await sbget("millionaire_questions",f"?id=eq.{question_id.strip()}&limit=1")
+        try:
+            qid=str(uuid.UUID(question_id.strip()))
+        except ValueError:
+            await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
+        rows=await sbget("millionaire_questions",f"?id=eq.{qid}&limit=1")
         if not rows:await i.response.send_message("ID pertanyaan tidak ditemukan.",ephemeral=True);return
         r=rows[0]
-        if r.get("guild_id") and str(r["guild_id"])!=gid(i):await i.response.send_message("Pertanyaan ini bukan milik server ini.",ephemeral=True);return
+        if r.get("guild_id") and str(r["guild_id"])!=gid(i):await i.response.send_message("Pertanyaan Lore ini bukan milik server ini.",ephemeral=True);return
         if question:r["question"]=question.strip()
         if any((option_a,option_b,option_c,option_d)):
             oo=r["options"];v=[option_a,option_b,option_c,option_d];oo=[v[n].strip() or oo[n] for n in range(4)]
@@ -223,10 +275,14 @@ class Millionaire(commands.GroupCog,name="millionaire"):
     @app_commands.command(name="question-delete",description="Admin: hapus pertanyaan")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def question_delete(self,i,question_id:str):
-        rows=await sbget("millionaire_questions",f"?id=eq.{question_id.strip()}&limit=1")
+        try:
+            qid=str(uuid.UUID(question_id.strip()))
+        except ValueError:
+            await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
+        rows=await sbget("millionaire_questions",f"?id=eq.{qid}&limit=1")
         if not rows:await i.response.send_message("ID pertanyaan tidak ditemukan.",ephemeral=True);return
-        if rows[0].get("guild_id") and str(rows[0]["guild_id"])!=gid(i):await i.response.send_message("Pertanyaan ini bukan milik server ini.",ephemeral=True);return
-        ok=await asyncio.to_thread(sheets.supabase_delete,"millionaire_questions",f"?id=eq.{question_id.strip()}")
+        if rows[0].get("guild_id") and str(rows[0]["guild_id"])!=gid(i):await i.response.send_message("Pertanyaan Lore ini bukan milik server ini.",ephemeral=True);return
+        ok=await asyncio.to_thread(sheets.supabase_delete,"millionaire_questions",f"?id=eq.{qid}")
         await i.response.send_message("Pertanyaan dihapus." if ok else "Gagal menghapus.",ephemeral=True)
     @app_commands.command(name="question-list",description="Admin: jumlah soal per level")
     @app_commands.checks.has_permissions(manage_guild=True)
