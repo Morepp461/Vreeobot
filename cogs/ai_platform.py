@@ -5,6 +5,7 @@ import os
 import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 import discord
 from discord import app_commands
@@ -21,34 +22,68 @@ async def ai_text(instructions: str, prompt: str) -> str:
     if not key:
         raise RuntimeError("GEMINI_AI_KEY belum diset.")
 
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    primary = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    fallback_env = os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.6-flash")
+    models = []
+    for model in [primary, *fallback_env.split(",")]:
+        model = model.strip()
+        if model and model not in models:
+            models.append(model)
+
     payload = json.dumps({
         "systemInstruction": {"parts": [{"text": instructions[:12000]}]},
         "contents": [{"role": "user", "parts": [{"text": prompt[:20000]}]}],
         "generationConfig": {"maxOutputTokens": 4000},
     }).encode()
 
-    req = Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent",
-        data=payload,
-        method="POST",
-        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+    last_error = None
+    for model_index, model in enumerate(models):
+        for attempt in range(2):
+            req = Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent",
+                data=payload,
+                method="POST",
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+            )
+
+            def call():
+                try:
+                    with urlopen(req, timeout=45) as response:
+                        return response.status, json.loads(response.read().decode())
+                except HTTPError as exc:
+                    body = exc.read().decode(errors="replace")
+                    return exc.code, body
+                except URLError as exc:
+                    raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
+
+            status, data = await asyncio.to_thread(call)
+
+            if status == 200:
+                out = []
+                for candidate in data.get("candidates", []):
+                    content = candidate.get("content") or {}
+                    for part in content.get("parts", []):
+                        text = part.get("text")
+                        if text:
+                            out.append(str(text))
+                answer = "\n".join(out)[:4000]
+                if answer:
+                    return answer
+                raise RuntimeError("Gemini mengembalikan respons tanpa teks.")
+
+            last_error = f"Gemini {model}: HTTP {status}"
+            retryable = status in {429, 500, 502, 503, 504}
+            if not retryable:
+                if status in {400, 401, 403, 404}:
+                    raise RuntimeError(f"Gemini {model} menolak request (HTTP {status}).")
+                raise RuntimeError(last_error)
+
+            if attempt == 0:
+                await asyncio.sleep(1.5 * (2 ** model_index))
+
+    raise RuntimeError(
+        f"Semua model Gemini sementara tidak tersedia ({last_error}). Coba lagi beberapa saat lagi."
     )
-
-    def call():
-        with urlopen(req, timeout=45) as response:
-            return json.loads(response.read().decode())
-
-    data = await asyncio.to_thread(call)
-    out = []
-    for candidate in data.get("candidates", []):
-        content = candidate.get("content") or {}
-        for part in content.get("parts", []):
-            text = part.get("text")
-            if text:
-                out.append(str(text))
-    return "\n".join(out)[:4000] or "Model tidak mengembalikan teks."
-
 
 async def wiki_context(guild_id: str) -> str:
     rows = await asyncio.to_thread(
@@ -86,7 +121,7 @@ class AIGroup(commands.GroupCog, name="ai"):
             )
             await interaction.followup.send(answer)
         except Exception as exc:
-            await interaction.followup.send(f"AI belum aktif: {exc}", ephemeral=True)
+            await interaction.followup.send(f"AI Gemini sementara tidak tersedia: {exc}", ephemeral=True)
 
     @app_commands.command(name="search", description="Cari knowledge server")
     async def search(self, interaction: discord.Interaction, query: str):
