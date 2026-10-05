@@ -195,10 +195,11 @@ class AIGroup(commands.GroupCog, name="ai"):
             return
         await interaction.response.defer()
         try:
-            context = await wiki_context(gid(interaction))
             answer = await ai_text(
-                "You are Vreeobot Server Brain. Use supplied server knowledge when relevant. Never invent server facts.",
-                f"Server knowledge:\n{context}\n\nQuestion:\n{question}",
+                "You are Vreeobot AI. Answer general questions normally from your own knowledge. "
+                "Only discuss server/Vreeobot-specific facts when the user asks about them. "
+                "Do not force server context onto unrelated questions. Do not invent server facts.",
+                question,
             )
             await interaction.followup.send(answer)
         except Exception as exc:
@@ -278,7 +279,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
             return
         rows = await asyncio.to_thread(
             sheets.supabase_select, "ai_agents",
-            f"?guild_id=eq.{message.guild.id}&enabled=eq.true&trigger_mode=eq.mention&limit=10"
+            f"?guild_id=eq.{message.guild.id}&enabled=eq.true&trigger_mode=eq.mention&order=created_at.asc&limit=25"
         )
         now = time.monotonic()
         for agent in rows if isinstance(rows, list) else []:
@@ -291,11 +292,13 @@ class AgentGroup(commands.GroupCog, name="agent"):
             self.cooldowns[key] = now
             prompt = message.content.replace(self.bot.user.mention, "").strip()
             try:
-                knowledge = agent.get("knowledge") or []
-                context = await agent_context(str(message.guild.id), knowledge)
+                knowledge = [str(x).casefold() for x in (agent.get("knowledge") or [])]
+                context = "" if "none" in knowledge else await agent_context(str(message.guild.id), knowledge)
                 answer = await ai_text(
-                    str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
-                    prompt + ("\n\n" + context if context else ""),
+                    str(agent.get("instructions") or "") + "\n\n"
+                    "Answer general/random questions normally. Use server context only when relevant to the question. "
+                    "Never steer unrelated questions toward server topics. If context is irrelevant, ignore it.",
+                    prompt + ("\n\nRelevant server context:\n" + context if context else ""),
                 )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
             except Exception:
@@ -371,11 +374,13 @@ class AgentGroup(commands.GroupCog, name="agent"):
             elif action == "delete":
                 await message.delete()
             elif action == "reply":
-                knowledge = agent.get("knowledge") or []
-                context = await agent_context(gid(interaction), knowledge)
+                knowledge = [str(x).casefold() for x in (agent.get("knowledge") or [])]
+                context = "" if "none" in knowledge else await agent_context(gid(interaction), knowledge)
                 answer = await ai_text(
-                    str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
-                    message.content + ("\n\n" + context if context else ""),
+                    str(agent.get("instructions") or "") + "\n\n"
+                    "Answer general/random questions normally. Use server context only when relevant to the question. "
+                    "Never steer unrelated questions toward server topics. If context is irrelevant, ignore it.",
+                    message.content + ("\n\nRelevant server context:\n" + context if context else ""),
                 )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
