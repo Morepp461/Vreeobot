@@ -19,7 +19,7 @@ SCORING_HEADER = [
 ]
 
 DEFAULT_GP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
-DEFAULT_SPRINT_POINTS = [8, 7, 6, 5, 4, 3, 2, 1]
+DEFAULT_SPRINT_POINTS = [6, 5, 4, 3, 2, 1]
 # Pole bonus is fixed by the league rules: P1 in Qualification earns 2 points.
 DEFAULT_POLE_BONUS = 2
 _SCORING_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
