@@ -34,13 +34,8 @@ _SESSION_CACHE_TTL = 120.0
 _SESSION_RAW_CACHE_TTL = 15.0
 
 def _sheet(name, header):
-    sh=sheets.get_client().open_by_key(SPREADSHEET_ID)
-    try: ws=sh.worksheet(name)
-    except gspread.WorksheetNotFound:
-        ws=sh.add_worksheet(title=name,rows=2000,cols=len(header)+2); ws.append_row(header); return ws
-    if ws.col_count<len(header): ws.resize(cols=len(header))
-    if len(ws.row_values(1))<len(header): ws.update("A1",[header])
-    return ws
+    return sheets._get_or_create_worksheet(name, header)
+
 
 def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
     guild_key = str(guild_id)
