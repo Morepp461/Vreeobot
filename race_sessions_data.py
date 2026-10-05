@@ -25,16 +25,17 @@ _SESSION_RESULTS_CACHE: dict[str, list[dict[str, Any]]] = {}
 _SESSION_RESULTS_CACHE_TS: dict[str, float] = {}
 _SESSION_RESULTS_SNAPSHOT: dict[str, list[dict[str, Any]]] | None = None
 _SESSION_RESULTS_SNAPSHOT_TS = 0.0
+# Raw metadata is shared by duplicate/event checks during imports. Keeping a
+# short-lived snapshot prevents the same worksheet from being read twice in
+# one save operation (and by concurrent commands).
+_SESSION_META_SNAPSHOT: list[list[Any]] | None = None
+_SESSION_META_SNAPSHOT_TS = 0.0
 _SESSION_CACHE_TTL = 120.0
+_SESSION_RAW_CACHE_TTL = 15.0
 
 def _sheet(name, header):
-    sh=sheets.get_client().open_by_key(SPREADSHEET_ID)
-    try: ws=sh.worksheet(name)
-    except gspread.WorksheetNotFound:
-        ws=sh.add_worksheet(title=name,rows=2000,cols=len(header)+2); ws.append_row(header); return ws
-    if ws.col_count<len(header): ws.resize(cols=len(header))
-    if len(ws.row_values(1))<len(header): ws.update("A1",[header])
-    return ws
+    return sheets._get_or_create_worksheet(name, header)
+
 
 def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
     guild_key = str(guild_id)
@@ -49,9 +50,30 @@ def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
     global _SESSION_RESULTS_SNAPSHOT, _SESSION_RESULTS_SNAPSHOT_TS
     _SESSION_RESULTS_SNAPSHOT = None
     _SESSION_RESULTS_SNAPSHOT_TS = 0.0
+    global _SESSION_META_SNAPSHOT, _SESSION_META_SNAPSHOT_TS
+    _SESSION_META_SNAPSHOT = None
+    _SESSION_META_SNAPSHOT_TS = 0.0
+
+def _session_meta_records() -> list[list[Any]]:
+    """Return a short-lived snapshot of RaceSessionMeta."""
+    global _SESSION_META_SNAPSHOT, _SESSION_META_SNAPSHOT_TS
+    now = time.monotonic()
+    if (
+        _SESSION_META_SNAPSHOT is not None
+        and now - _SESSION_META_SNAPSHOT_TS < _SESSION_RAW_CACHE_TTL
+    ):
+        return _SESSION_META_SNAPSHOT
+
+    records = sheets.get_all_values_with_retry(
+        _sheet(SESSION_META_SHEET, SESSION_META_HEADER)
+    )
+    _SESSION_META_SNAPSHOT = records
+    _SESSION_META_SNAPSHOT_TS = now
+    return records
+
 
 def find_session_by_hash(import_hash):
-    for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
+    for row in _session_meta_records()[1:]:
         if len(row) > 11:
             stored_hash = row[11]
         elif len(row) > 7:
@@ -74,7 +96,7 @@ def find_session_by_event(guild_id, season, round_no, session_type, division):
     season_key = str(int(float(season)))
     session_key = str(session_type).strip().upper()
     division_key = str(division).strip().casefold()
-    for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
+    for row in _session_meta_records()[1:]:
         if len(row) < 14:
             continue
         if (
@@ -125,8 +147,9 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
         now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
         meta_ws=_sheet(SESSION_META_SHEET,SESSION_META_HEADER)
         result_ws=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER)
-        meta_records=meta_ws.get_all_values()
-        result_records=result_ws.get_all_values()
+        # Reuse the metadata snapshot populated by the duplicate checks above.
+        meta_records=_session_meta_records()
+        result_records=sheets.get_all_values_with_retry(result_ws)
         meta_row=len(meta_records)+1
         result_row=len(result_records)+1
         if meta_row > meta_ws.row_count:
@@ -248,7 +271,7 @@ def get_sessions(guild_id,session_type=None):
             return out
     if guild_key not in _SESSION_META_CACHE or now - _SESSION_META_CACHE_TS.get(guild_key, 0.0) >= _SESSION_CACHE_TTL:
         out=[]
-        for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
+        for row in _session_meta_records()[1:]:
             if len(row)<6 or row[1]!=guild_key: continue
             if len(row) >= 14:
                 out.append({"session_id":row[0],"guild_id":row[1],"round":row[2],"circuit":row[3],"session_type":row[4],"division":row[5],"fastest_lap_driver":row[6],"fastest_lap_time":row[7],"pole_driver":row[8],"pole_time":row[9],"source_filename":row[10],"import_hash":row[11],"imported_at":row[12],"season":row[13]})

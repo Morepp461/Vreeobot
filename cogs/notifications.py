@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import sheets
-from race_analytics_data import championship_standings, filter_race_division, get_all_races, get_all_results
+from race_analytics_data import championship_standings, filter_race_division, get_analytics_snapshot
 
 
 CATEGORIES = {
@@ -87,7 +87,7 @@ class Notifications(commands.Cog):
         state = {"race": "", "market": "", "paddock": "", "schedule": ""}
 
         if {"race", "championship"} & needed:
-            races = await asyncio.to_thread(get_all_races, guild_id)
+            races, _ = await asyncio.to_thread(get_analytics_snapshot, guild_id)
             latest_race = races[-1] if races else {}
             if latest_race:
                 state["race"] = f"{latest_race.get('race_id','')}|{latest_race.get('imported_at','')}"
@@ -270,7 +270,7 @@ class Notifications(commands.Cog):
                 member_map = {}
                 if {"race", "championship"} & needed:
                     races, results = await asyncio.to_thread(
-                        lambda: (get_all_races(guild_id), get_all_results(guild_id))
+                        get_analytics_snapshot, guild_id
                     )
                     members = await asyncio.to_thread(sheets.get_all_members_live)
                     member_map = {

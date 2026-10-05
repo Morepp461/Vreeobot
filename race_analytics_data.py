@@ -31,6 +31,12 @@ def _key(value: str) -> str:
 _ANALYTICS_SNAPSHOT_CACHE: dict[str, tuple[float, tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = {}
 _ANALYTICS_CACHE_TTL = 120.0
 
+# Raw race ledgers are shared by notification/background jobs and analytics.
+# Keep them briefly cached so those readers do not hit Sheets every minute.
+_RACE_LEDGER_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_RACE_RESULT_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_RACE_LEDGER_CACHE_TTL = 15.0
+
 
 def _season_key(value: Any) -> int:
     try:
@@ -42,11 +48,15 @@ def _season_key(value: Any) -> int:
 def invalidate_analytics_cache(guild_id: str | None = None):
     if guild_id is None:
         _ANALYTICS_SNAPSHOT_CACHE.clear()
+        _RACE_LEDGER_CACHE.clear()
+        _RACE_RESULT_CACHE.clear()
         return
     prefix = f"{str(guild_id)}:"
     for key in list(_ANALYTICS_SNAPSHOT_CACHE):
         if key.startswith(prefix):
             _ANALYTICS_SNAPSHOT_CACHE.pop(key, None)
+    _RACE_LEDGER_CACHE.pop(str(guild_id), None)
+    _RACE_RESULT_CACHE.pop(str(guild_id), None)
 
 
 def _current_season() -> int:
@@ -95,6 +105,12 @@ def _race_order_key(race: dict[str, Any]) -> tuple[int, float, int, str]:
 
 
 def get_all_races(guild_id: str) -> list[dict[str, Any]]:
+    guild_key = str(guild_id)
+    now = time.monotonic()
+    cached = _RACE_LEDGER_CACHE.get(guild_key)
+    if cached and now - cached[0] < _RACE_LEDGER_CACHE_TTL:
+        return list(cached[1])
+
     if sheets.supabase_read_enabled():
         gid = quote(str(guild_id), safe="")
         rows_sb = sheets.supabase_select(
@@ -125,7 +141,8 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
                     "season": season_names.get(str(row.get("season_id")), ""),
                 })
             rows.sort(key=lambda r: _race_order_key(r))
-            return rows
+            _RACE_LEDGER_CACHE[guild_key] = (now, rows)
+            return list(rows)
 
     ws = _sheet("RaceMeta", RACE_META_HEADER)
     rows: list[dict[str, Any]] = []
@@ -141,10 +158,17 @@ def get_all_races(guild_id: str) -> list[dict[str, Any]]:
             "division": row[12] if len(row) > 12 else "", "season": row[13] if len(row) > 13 else "",
         })
     rows.sort(key=lambda r: _race_order_key(r))
-    return rows
+    _RACE_LEDGER_CACHE[guild_key] = (now, rows)
+    return list(rows)
 
 
 def get_all_results(guild_id: str) -> list[dict[str, Any]]:
+    guild_key = str(guild_id)
+    now = time.monotonic()
+    cached = _RACE_RESULT_CACHE.get(guild_key)
+    if cached and now - cached[0] < _RACE_LEDGER_CACHE_TTL:
+        return list(cached[1])
+
     if sheets.supabase_read_enabled():
         gid = quote(str(guild_id), safe="")
         rows_sb = sheets.supabase_select(
@@ -154,13 +178,15 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
         if isinstance(rows_sb, list):
             seasons = sheets.supabase_select("seasons", "?select=id,season_number")
             season_names = {str(s.get("id")): s.get("season_number") for s in seasons if isinstance(seasons, list) and s.get("id")}
-            return [{
+            result = [{
                 "race_id": r.get("race_id", ""), "guild_id": r.get("guild_id", ""), "round": r.get("round", ""),
                 "circuit": r.get("circuit", ""), "pos": r.get("pos"), "driver_number": r.get("driver_number", ""),
                 "driver": r.get("driver_name", ""), "team": r.get("team_name", ""), "grid": r.get("grid"),
                 "time": r.get("time", ""), "gap": r.get("gap", ""), "status": r.get("status", ""),
                 "division": r.get("division", ""), "season": season_names.get(str(r.get("season_id")), ""),
             } for r in rows_sb]
+            _RACE_RESULT_CACHE[guild_key] = (now, result)
+            return list(result)
 
     ws = _sheet("RaceResults", RACE_RESULTS_HEADER)
     rows: list[dict[str, Any]] = []
@@ -175,7 +201,8 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
             "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
             "season": row[14] if len(row) > 14 else "",
         })
-    return rows
+    _RACE_RESULT_CACHE[guild_key] = (now, rows)
+    return list(rows)
 
 
 def race_position(row: dict[str, Any]) -> int | None:

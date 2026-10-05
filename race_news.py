@@ -49,19 +49,8 @@ def _race_order_key(race: dict) -> tuple[int, float, int, str]:
 
 
 def _sheet():
-    import gspread
     import sheets
-    from config import SPREADSHEET_ID
-
-    sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
-    try:
-        ws = sh.worksheet(NEWS_SHEET)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=NEWS_SHEET, rows=1000, cols=4)
-        ws.append_row(NEWS_HEADER)
-    if len(ws.row_values(1)) < 4:
-        ws.update("A1", [NEWS_HEADER])
-    return ws
+    return sheets._get_or_create_worksheet(NEWS_SHEET, NEWS_HEADER)
 
 
 def _published(guild_id, race_id, story_type):
@@ -108,6 +97,11 @@ def _mark(guild_id, race_id, story_type, deliveries=None):
             }],
             "id",
         )
+        try:
+            from paddock_data import invalidate_publication_caches
+            invalidate_publication_caches(str(guild_id))
+        except Exception:
+            pass
         return
 
     _sheet().append_row([
@@ -118,6 +112,11 @@ def _mark(guild_id, race_id, story_type, deliveries=None):
         ",".join(message_ids),
         ",".join(channel_ids),
     ])
+    try:
+        from paddock_data import invalidate_publication_caches
+        invalidate_publication_caches(str(guild_id))
+    except Exception:
+        pass
 
 
 def delete_race_news(guild_id, race_id):
@@ -138,6 +137,11 @@ def delete_race_news(guild_id, race_id):
     for idx in range(len(qrows) - 1, 0, -1):
         if len(qrows[idx]) >= 2 and qrows[idx][0] == guild_id and qrows[idx][1] == race_id:
             qws.delete_rows(idx + 1)
+    try:
+        from paddock_data import invalidate_publication_caches
+        invalidate_publication_caches(str(guild_id))
+    except Exception:
+        pass
     return deliveries
 
 
@@ -388,19 +392,8 @@ _NEWS_WORKERS: dict[str, asyncio.Task] = {}
 
 
 def _queue_sheet():
-    import gspread
     import sheets
-    from config import SPREADSHEET_ID
-    sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
-    try:
-        ws = sh.worksheet(NEWS_QUEUE_SHEET)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=NEWS_QUEUE_SHEET, rows=2000, cols=len(NEWS_QUEUE_HEADER))
-        ws.append_row(NEWS_QUEUE_HEADER)
-        return ws
-    if len(ws.row_values(1)) < len(NEWS_QUEUE_HEADER):
-        ws.update("A1", [NEWS_QUEUE_HEADER])
-    return ws
+    return sheets._get_or_create_worksheet(NEWS_QUEUE_SHEET, NEWS_QUEUE_HEADER)
 
 
 def _queued_items(guild_id: str) -> list[tuple[str, str, dict, int]]:
