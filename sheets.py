@@ -280,13 +280,23 @@ def get_client():
     return _client
 
 
+_WORKSHEET_CACHE: dict[str, tuple[float, Any]] = {}
+_WORKSHEET_CACHE_TTL = 30.0
+
+
 def _get_or_create_worksheet(name: str, header: list[str]):
+    now = time.monotonic()
+    cached = _WORKSHEET_CACHE.get(name)
+    if cached and now - cached[0] < _WORKSHEET_CACHE_TTL:
+        return cached[1]
+
     sh = get_client().open_by_key(SPREADSHEET_ID)
     try:
         ws = sh.worksheet(name)
     except gspread.WorksheetNotFound:
         ws = sh.add_worksheet(title=name, rows=1000, cols=len(header) + 2)
         ws.append_row(header)
+        _WORKSHEET_CACHE[name] = (now, ws)
         return ws
 
     # Sheet lama mungkin dibuat waktu header masih lebih pendek (kolom fisiknya
@@ -297,6 +307,7 @@ def _get_or_create_worksheet(name: str, header: list[str]):
     existing_header = ws.row_values(1)
     if len(existing_header) < len(header):
         ws.update(f"A1", [header])
+    _WORKSHEET_CACHE[name] = (now, ws)
     return ws
 
 
