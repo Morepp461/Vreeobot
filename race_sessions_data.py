@@ -25,7 +25,13 @@ _SESSION_RESULTS_CACHE: dict[str, list[dict[str, Any]]] = {}
 _SESSION_RESULTS_CACHE_TS: dict[str, float] = {}
 _SESSION_RESULTS_SNAPSHOT: dict[str, list[dict[str, Any]]] | None = None
 _SESSION_RESULTS_SNAPSHOT_TS = 0.0
+# Raw metadata is shared by duplicate/event checks during imports. Keeping a
+# short-lived snapshot prevents the same worksheet from being read twice in
+# one save operation (and by concurrent commands).
+_SESSION_META_SNAPSHOT: list[list[Any]] | None = None
+_SESSION_META_SNAPSHOT_TS = 0.0
 _SESSION_CACHE_TTL = 120.0
+_SESSION_RAW_CACHE_TTL = 15.0
 
 def _sheet(name, header):
     sh=sheets.get_client().open_by_key(SPREADSHEET_ID)
@@ -49,9 +55,30 @@ def _invalidate_session_cache(guild_id: str, session_id: str | None = None):
     global _SESSION_RESULTS_SNAPSHOT, _SESSION_RESULTS_SNAPSHOT_TS
     _SESSION_RESULTS_SNAPSHOT = None
     _SESSION_RESULTS_SNAPSHOT_TS = 0.0
+    global _SESSION_META_SNAPSHOT, _SESSION_META_SNAPSHOT_TS
+    _SESSION_META_SNAPSHOT = None
+    _SESSION_META_SNAPSHOT_TS = 0.0
+
+def _session_meta_records() -> list[list[Any]]:
+    """Return a short-lived snapshot of RaceSessionMeta."""
+    global _SESSION_META_SNAPSHOT, _SESSION_META_SNAPSHOT_TS
+    now = time.monotonic()
+    if (
+        _SESSION_META_SNAPSHOT is not None
+        and now - _SESSION_META_SNAPSHOT_TS < _SESSION_RAW_CACHE_TTL
+    ):
+        return _SESSION_META_SNAPSHOT
+
+    records = sheets.get_all_values_with_retry(
+        _sheet(SESSION_META_SHEET, SESSION_META_HEADER)
+    )
+    _SESSION_META_SNAPSHOT = records
+    _SESSION_META_SNAPSHOT_TS = now
+    return records
+
 
 def find_session_by_hash(import_hash):
-    for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
+    for row in _session_meta_records()[1:]:
         if len(row) > 11:
             stored_hash = row[11]
         elif len(row) > 7:
@@ -125,8 +152,9 @@ def save_session(guild_id,round_no,circuit,session_type,division,source_filename
         now=datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S")
         meta_ws=_sheet(SESSION_META_SHEET,SESSION_META_HEADER)
         result_ws=_sheet(SESSION_RESULTS_SHEET,SESSION_RESULTS_HEADER)
-        meta_records=meta_ws.get_all_values()
-        result_records=result_ws.get_all_values()
+        # Reuse the metadata snapshot populated by the duplicate checks above.
+        meta_records=_session_meta_records()
+        result_records=sheets.get_all_values_with_retry(result_ws)
         meta_row=len(meta_records)+1
         result_row=len(result_records)+1
         if meta_row > meta_ws.row_count:
