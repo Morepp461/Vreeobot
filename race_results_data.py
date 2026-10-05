@@ -53,6 +53,36 @@ RACE_RESULTS_HEADER = [
 
 _RACE_WRITE_LOCK = threading.Lock()
 
+# Duplicate/event checks often run back-to-back during an import. Share one
+# short-lived metadata snapshot so those checks do not issue two identical
+# Google Sheets reads.
+_RACE_META_SNAPSHOT: list[list[Any]] | None = None
+_RACE_META_SNAPSHOT_TS = 0.0
+_RACE_RAW_CACHE_TTL = 15.0
+
+
+def _race_meta_records() -> list[list[Any]]:
+    global _RACE_META_SNAPSHOT, _RACE_META_SNAPSHOT_TS
+    now = time.monotonic()
+    if (
+        _RACE_META_SNAPSHOT is not None
+        and now - _RACE_META_SNAPSHOT_TS < _RACE_RAW_CACHE_TTL
+    ):
+        return _RACE_META_SNAPSHOT
+
+    records = sheets.get_all_values_with_retry(
+        _sheet(RACE_META_SHEET, RACE_META_HEADER)
+    )
+    _RACE_META_SNAPSHOT = records
+    _RACE_META_SNAPSHOT_TS = now
+    return records
+
+
+def _invalidate_race_meta_cache() -> None:
+    global _RACE_META_SNAPSHOT, _RACE_META_SNAPSHOT_TS
+    _RACE_META_SNAPSHOT = None
+    _RACE_META_SNAPSHOT_TS = 0.0
+
 
 def _sheet(name: str, header: list[str]):
     sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
@@ -82,7 +112,7 @@ def find_race_by_hash(import_hash: str) -> dict[str, str] | None:
             season_map = {str(x.get("id")): x.get("season_number") for x in seasons}
             return {"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "division": str(r.get("division") or ""), "season": str(season_map.get(str(r.get("season_id"))) or "")}
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
-    for row in ws.get_all_values()[1:]:
+    for row in _race_meta_records()[1:]:
         if len(row) > 10 and row[10] == import_hash:
             return {
                 "race_id": row[0],
@@ -170,8 +200,9 @@ def save_race(
         meta_ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
         result_ws = _sheet(RACE_RESULTS_SHEET, RACE_RESULTS_HEADER)
 
-        meta_records = meta_ws.get_all_values()
-        result_records = result_ws.get_all_values()
+        # Reuse the metadata snapshot populated by the duplicate checks.
+        meta_records = _race_meta_records()
+        result_records = sheets.get_all_values_with_retry(result_ws)
         meta_row = len(meta_records) + 1
         result_row = len(result_records) + 1
 
@@ -265,6 +296,7 @@ def save_race(
         if {"premio", "zwei"}.issubset(existing_divisions):
             sheets.advance_calendar_current(guild_id, round_no)
 
+    _invalidate_race_meta_cache()
     try:
         from race_analytics_data import invalidate_analytics_cache
         invalidate_analytics_cache(guild_id)
@@ -345,6 +377,7 @@ def delete_race(race_id: str, guild_id: str) -> dict[str, Any]:
     except Exception:
         pass
 
+    _invalidate_race_meta_cache()
     # Keep the Supabase shadow aligned with an explicit Sheets deletion.
     sheets.supabase_delete("race_results", f"?race_id=eq.{race_id}")
     sheets.supabase_delete("races", f"?race_id=eq.{race_id}")
