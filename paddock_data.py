@@ -246,6 +246,7 @@ def mark_story_published(story_id: str):
         if row and row[0] == story_id:
             ws.update_cell(idx, 10, "PUBLISHED")
             ws.update_cell(idx, 12, datetime.now(sheets.WIB).strftime("%Y-%m-%d %H:%M:%S"))
+            invalidate_publication_caches(str(row[1]) if len(row) > 1 else None)
             return
 
 
