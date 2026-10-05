@@ -36,18 +36,7 @@ def _invalidate_paddock_config(guild_id: str) -> None:
 
 
 def _sheet(name: str, header: list[str]):
-    sh = sheets.get_client().open_by_key(SPREADSHEET_ID)
-    try:
-        ws = sh.worksheet(name)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=name, rows=1000, cols=len(header) + 2)
-        ws.append_row(header)
-        return ws
-    if ws.col_count < len(header):
-        ws.resize(cols=len(header))
-    if len(ws.row_values(1)) < len(header):
-        ws.update("A1", [header])
-    return ws
+    return sheets._get_or_create_worksheet(name, header)
 
 
 def get_paddock_config(guild_id: str) -> dict[str, Any]:
