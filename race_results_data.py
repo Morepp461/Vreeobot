@@ -138,7 +138,7 @@ def find_race_by_event(guild_id: str, season: int | str, round_no: str, division
                 r = rows[0]
                 return {"race_id": str(r.get("race_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "division": str(r.get("division") or ""), "season": season_key}
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
-    for row in ws.get_all_values()[1:]:
+    for row in _race_meta_records()[1:]:
         if len(row) < 14:
             continue
         if (
@@ -404,7 +404,7 @@ def get_race(race_id: str) -> dict[str, Any] | None:
             driver_map = {str(x.get("id")): x.get("current_name") for x in drivers}
             return {"race_id": str(r.get("race_id") or ""), "guild_id": str(r.get("guild_id") or ""), "round": str(r.get("round") or ""), "circuit": str(r.get("circuit") or ""), "fastest_lap_driver": driver_map.get(str(r.get("fastest_lap_driver_id")), ""), "fastest_lap_time": str(r.get("fastest_lap_time") or ""), "pole_driver": driver_map.get(str(r.get("pole_driver_id")), ""), "pole_time": str(r.get("pole_time") or ""), "driver_of_the_day": driver_map.get(str(r.get("driver_of_the_day_id")), ""), "source_filename": str(r.get("source_filename") or ""), "import_hash": str(r.get("import_hash") or ""), "imported_at": str(r.get("imported_at") or ""), "division": str(r.get("division") or ""), "season": str(season_map.get(str(r.get("season_id"))) or "")}
     ws = _sheet(RACE_META_SHEET, RACE_META_HEADER)
-    for row in ws.get_all_values()[1:]:
+    for row in _race_meta_records()[1:]
         if row and row[0] == race_id:
             return {
                 "race_id": row[0],
