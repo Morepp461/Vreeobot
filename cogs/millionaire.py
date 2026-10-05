@@ -275,7 +275,7 @@ class Millionaire(commands.GroupCog,name="millionaire"):
     @app_commands.command(name="question-add",description="Admin: tambah pertanyaan")
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.choices(category=[app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football"),app_commands.Choice(name="Lore",value="lore")])
-    async def question_add(self,i,category,level:app_commands.Range[int,1,20],question:str,option_a:str,option_b:str,option_c:str,option_d:str,correct:app_commands.Range[int,1,4],explanation:str="",source_url:str=""):
+    async def question_add(self,i,category: app_commands.Choice[str],level:app_commands.Range[int,1,20],question:str,option_a:str,option_b:str,option_c:str,option_d:str,correct:app_commands.Range[int,1,4],explanation:str="",source_url:str=""):
         oo=[option_a.strip(),option_b.strip(),option_c.strip(),option_d.strip()]
         if any(not x for x in oo) or len({x.casefold() for x in oo})<4:await i.response.send_message("4 opsi wajib terisi dan harus berbeda.",ephemeral=True);return
         if not 5 <= len(question.strip()) <= 500:
