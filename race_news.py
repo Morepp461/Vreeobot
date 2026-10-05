@@ -137,6 +137,11 @@ def delete_race_news(guild_id, race_id):
     for idx in range(len(qrows) - 1, 0, -1):
         if len(qrows[idx]) >= 2 and qrows[idx][0] == guild_id and qrows[idx][1] == race_id:
             qws.delete_rows(idx + 1)
+    try:
+        from paddock_data import invalidate_publication_caches
+        invalidate_publication_caches(str(guild_id))
+    except Exception:
+        pass
     return deliveries
 
 
