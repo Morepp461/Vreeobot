@@ -34,153 +34,98 @@ async def sbget(t,q):
     r=await asyncio.to_thread(sheets.supabase_select,t,q); return r if isinstance(r,list) else []
 async def sbup(t,rows,key): return bool(await asyncio.to_thread(sheets.supabase_upsert,t,rows,key))
 async def ensure_seed():
-    # Sports require 10 enabled questions per level. Lore has no minimum count and
-    # is intentionally allowed to be a small, server-specific pool.
     for cat in ("f1","motogp","football"):
         rows=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id,level&limit=1000")
         counts={n:0 for n in range(1,21)}
         for row in rows:
-            try:
-                level=int(row.get("level",0))
-            except (TypeError,ValueError):
-                continue
-            if 1 <= level <= 20:
-                counts[level]+=1
+            try: level=int(row.get("level",0))
+            except (TypeError,ValueError): continue
+            if 1 <= level <= 20: counts[level]+=1
         missing={level:10-count for level,count in counts.items() if count<10}
         if missing:
-            candidates=seed_rows(cat)
-            additions=[]
-            by_level={n:[] for n in range(1,21)}
-            for row in candidates:
-                by_level[row["level"]].append(row)
-            for level,need in missing.items():
-                additions.extend(by_level[level][:need])
+            candidates=seed_rows(cat); additions=[]; by_level={n:[] for n in range(1,21)}
+            for row in candidates: by_level[row["level"]].append(row)
+            for level,need in missing.items(): additions.extend(by_level[level][:need])
             if additions:
                 ok=await sbup("millionaire_questions",additions,"id")
                 print(f"MILLIONAIRE SEED {cat}: added={len(additions)} upsert_ok={ok}")
-                if not ok:
-                    raise RuntimeError(f"Millionaire seed write failed for {cat}")
+                if not ok: raise RuntimeError(f"Millionaire seed write failed for {cat}")
             rows=await sbget("millionaire_questions",f"?category=eq.{cat}&guild_id=is.null&enabled=eq.true&select=id,level&limit=1000")
             counts={n:0 for n in range(1,21)}
             for row in rows:
-                try:
-                    level=int(row.get("level",0))
-                except (TypeError,ValueError):
-                    continue
-                if 1 <= level <= 20:
-                    counts[level]+=1
+                try: level=int(row.get("level",0))
+                except (TypeError,ValueError): continue
+                if 1 <= level <= 20: counts[level]+=1
         bad=[level for level,count in counts.items() if count<10]
-        if bad:
-            raise RuntimeError(f"Millionaire question bank incomplete for {cat}; levels below 10: {bad}")
+        if bad: raise RuntimeError(f"Millionaire question bank incomplete for {cat}; levels below 10: {bad}")
     lore=await sbget("millionaire_questions","?category=eq.lore&enabled=eq.true&select=id&limit=1")
-    if not lore:
-        raise RuntimeError("Millionaire lore question bank is empty")
+    if not lore: raise RuntimeError("Millionaire lore question bank is empty")
 
 class QSelect(discord.ui.Select):
     def __init__(self,v,hidden):
-        self.v=v
-        super().__init__(placeholder="Pilih jawaban...",options=[discord.SelectOption(label=f"{chr(65+i)}. {str(x)[:95]}",value=str(i)) for i,x in enumerate(v.q["options"]) if i not in hidden],custom_id=f"vreeo:mil:q:{v.run['id']}")
+        self.v=v; super().__init__(placeholder="Pilih jawaban...",options=[discord.SelectOption(label=f"{chr(65+i)}. {str(x)[:95]}",value=str(i)) for i,x in enumerate(v.q["options"]) if i not in hidden],custom_id=f"vreeo:mil:q:{v.run['id']}")
     async def callback(self,i): await self.v.answer(i,int(self.values[0]))
 class MilView(discord.ui.View):
     def __init__(self,cog,run,q,hidden=None):
         super().__init__(timeout=600); self.cog=cog; self.run=run; self.q=q; self.hidden=hidden or set(); self.done=False
-        self.add_item(QSelect(self,self.hidden))
-        lives=self.run.get("lifelines") or {}
+        self.add_item(QSelect(self,self.hidden)); lives=self.run.get("lifelines") or {}
         for label,key in [("50:50","fifty_fifty"),("💡 Saran","hint"),("🔄 Ganti Soal","switch")]:
             button=Life(self,label,key); button.disabled=not bool(lives.get(key)); self.add_item(button)
     async def on_timeout(self):
         async with self.cog.lock_for(self.run["id"]):
             if self.done:return
-            self.done=True
-            r=await self.cog.run(self.run["id"])
+            self.done=True; r=await self.cog.run(self.run["id"])
             if r and r.get("status")=="active":
-                cp=int(r.get("checkpoint_level") or 0)
-                await self.cog.finish(r,"abandoned",int(r.get("current_level") or 1),PRIZES.get(cp,0),cp)
+                cp=int(r.get("checkpoint_level") or 0); await self.cog.finish(r,"abandoned",int(r.get("current_level") or 1),PRIZES.get(cp,0),cp)
     async def interaction_check(self,i):
         if str(i.user.id)!=str(self.run["user_id"]): await i.response.send_message("Ini game orang lain. Jangan nyontek.",ephemeral=True); return False
         return True
     async def answer(self,i,idx):
-        lock=self.cog.lock_for(self.run["id"])
-        await lock.acquire()
+        lock=self.cog.lock_for(self.run["id"]); await lock.acquire()
         try:
             if self.done:return
-            self.done=True
-            l=int(self.run["current_level"]); c=int(self.q["correct_index"])
+            self.done=True; l=int(self.run["current_level"]); c=int(self.q["correct_index"])
             if idx==c:
                 if l==20:
-                    await self.cog.finish(self.run,"won",20,PRIZES[20],15)
-                    await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[20],20),view=None)
-                    return
-                cp=l if l in CHECKPOINTS else int(self.run["checkpoint_level"])
-                await self.cog.move(self.run,l+1,PRIZES[l],cp)
+                    await self.cog.finish(self.run,"won",20,PRIZES[20],15); await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[20],20),view=None); return
+                cp=l if l in CHECKPOINTS else int(self.run["checkpoint_level"]); await self.cog.move(self.run,l+1,PRIZES[l],cp)
                 nr=await self.cog.run(self.run["id"]); nq=await self.cog.pick(nr)
                 if not nq:
-                    await self.cog.finish(nr,"abandoned",l,PRIZES[l],cp)
-                    await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[l],l),view=None)
-                    return
+                    await self.cog.finish(nr,"abandoned",l,PRIZES[l],cp); await i.response.edit_message(embed=self.cog.result(self.q,True,PRIZES[l],l),view=None); return
                 await self.cog.show(i,nr,nq)
             else:
-                cp=int(self.run["checkpoint_level"]); p=PRIZES.get(cp,0)
-                await self.cog.finish(self.run,"lost",l,p,cp)
-                await i.response.edit_message(embed=self.cog.result(self.q,False,p,l),view=None)
-        finally:
-            lock.release()
-
+                cp=int(self.run["checkpoint_level"]); p=PRIZES.get(cp,0); await self.cog.finish(self.run,"lost",l,p,cp); await i.response.edit_message(embed=self.cog.result(self.q,False,p,l),view=None)
+        finally: lock.release()
 class Life(discord.ui.Button):
     def __init__(self,v,label,key):
         self.v=v; self.key=key; super().__init__(label=label,style=discord.ButtonStyle.secondary,custom_id=f"vreeo:mil:{key}:{v.run['id']}")
     async def callback(self,i):
-        lock=self.v.cog.lock_for(self.v.run["id"])
-        await lock.acquire()
+        lock=self.v.cog.lock_for(self.v.run["id"]); await lock.acquire()
         try:
             if self.v.done:return
             lives=self.v.run.get("lifelines") or {}
-            if not lives.get(self.key):
-                await i.response.send_message("Bantuan ini sudah dipakai.",ephemeral=True)
-                return
-            lives=dict(lives); lives[self.key]=False
-            await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
+            if not lives.get(self.key): await i.response.send_message("Bantuan ini sudah dipakai.",ephemeral=True); return
+            lives=dict(lives); lives[self.key]=False; await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
             if self.key=="fifty_fifty":
-                c=int(self.v.q["correct_index"]); w=[x for x in range(len(self.v.q["options"])) if x!=c]
-                h=set(random.sample(w,min(2,len(w))))
+                c=int(self.v.q["correct_index"]); w=[x for x in range(len(self.v.q["options"])) if x!=c]; h=set(random.sample(w,min(2,len(w))))
                 await i.response.edit_message(view=MilView(self.v.cog,self.v.run,self.v.q,h)); return
             if self.key=="switch":
                 nq=await self.v.cog.pick(self.v.run,True)
                 if not nq:
-                    lives[self.key]=True
-                    await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives
-                    await i.response.send_message("Belum ada soal pengganti.",ephemeral=True); return
+                    lives[self.key]=True; await self.v.cog.setlife(self.v.run["id"],lives); self.v.run["lifelines"]=lives; await i.response.send_message("Belum ada soal pengganti.",ephemeral=True); return
                 await self.v.cog.show(i,self.v.run,nq); return
-            c=self.v.q["options"][int(self.v.q["correct_index"])]
-            await i.response.send_message(f"💡 Saran: fokus pada kata kunci utama. Opsi yang paling spesifik terhadap konteks adalah {c[:60]}.",ephemeral=True)
-        finally:
-            lock.release()
-
-
+            c=self.v.q["options"][int(self.v.q["correct_index"])]; await i.response.send_message(f"💡 Saran: fokus pada kata kunci utama. Opsi yang paling spesifik terhadap konteks adalah {c[:60]}.",ephemeral=True)
+        finally: lock.release()
 class MillionaireModeSelect(discord.ui.Select):
     def __init__(self,cog):
-        self.cog=cog
-        super().__init__(placeholder="Pilih mode Millionaire...",options=[discord.SelectOption(label="Campuran",value="mixed",description="F1 + MotoGP + sepak bola + Lore random (tanpa minimum)"),discord.SelectOption(label="F1",value="f1",description="Khusus F1"),discord.SelectOption(label="MotoGP",value="motogp",description="Khusus MotoGP"),discord.SelectOption(label="Sepak Bola",value="football",description="Khusus sepak bola")],custom_id="vreeo:mil:mode")
-    async def callback(self,interaction):
-        await self.cog.start_run(interaction,self.values[0],True)
-
+        self.cog=cog; super().__init__(placeholder="Pilih mode Millionaire...",options=[discord.SelectOption(label="Campuran",value="mixed",description="F1 + MotoGP + sepak bola + Lore random (tanpa minimum)"),discord.SelectOption(label="F1",value="f1",description="Khusus F1"),discord.SelectOption(label="MotoGP",value="motogp",description="Khusus MotoGP"),discord.SelectOption(label="Sepak Bola",value="football",description="Khusus sepak bola")],custom_id="vreeo:mil:mode")
+    async def callback(self,interaction): await self.cog.start_run(interaction,self.values[0],True)
 class MillionaireModeView(discord.ui.View):
-    def __init__(self,cog):
-        super().__init__(timeout=180); self.add_item(MillionaireModeSelect(cog))
-
+    def __init__(self,cog): super().__init__(timeout=180); self.add_item(MillionaireModeSelect(cog))
 class Millionaire(commands.GroupCog,name="millionaire"):
-    def __init__(self,bot):
-        self.bot=bot
-        self._locks={}
-        super().__init__()
-
-    def lock_for(self,rid):
-        return self._locks.setdefault(str(rid),asyncio.Lock())
-
-    async def cog_load(self):
-        # Cog loading must stay local. A Supabase failure must never prevent
-        # the whole Millionaire extension from registering with Discord.
-        print("MILLIONAIRE COG LOADED")
+    def __init__(self,bot): self.bot=bot; self._locks={}; super().__init__()
+    def lock_for(self,rid): return self._locks.setdefault(str(rid),asyncio.Lock())
+    async def cog_load(self): print("MILLIONAIRE COG LOADED")
     async def run(self,rid):
         x=await sbget("millionaire_runs",f"?id=eq.{rid}&limit=1"); return x[0] if x else None
     async def active(self,g,u):
@@ -197,22 +142,14 @@ class Millionaire(commands.GroupCog,name="millionaire"):
             except: plan=[]
         cats=[plan[l-1]] if r["mode"]=="mixed" and len(plan)>=l else ([r["mode"]] if r["mode"]!="mixed" else ["f1","motogp","football","lore"])
         for cat in cats:
-            if cat=="lore":
-                gf=f"&guild_id=eq.{r['guild_id']}"
-            else:
-                gf=f"&or=(guild_id.is.null,guild_id.eq.{r['guild_id']})"
-            level_filter="" if cat=="lore" else f"&level=eq.{l}"
+            gf=f"&guild_id=eq.{r['guild_id']}" if cat=="lore" else f"&or=(guild_id.is.null,guild_id.eq.{r['guild_id']})"; level_filter="" if cat=="lore" else f"&level=eq.{l}"
             rows=await sbget("millionaire_questions",f"?category=eq.{cat}{level_filter}&enabled=eq.true{gf}&select=*")
-            history=await sbget("millionaire_question_history",f"?guild_id=eq.{r['guild_id']}&user_id=eq.{r['user_id']}&level=eq.{l}&select=question_id&limit=1000")
-            seen={str(x.get("question_id")) for x in history}
-            blocked={str(y) for y in used}
-            rows=[x for x in rows if str(x["id"]) not in seen and str(x["id"]) not in blocked]
+            history=await sbget("millionaire_question_history",f"?guild_id=eq.{r['guild_id']}&user_id=eq.{r['user_id']}&level=eq.{l}&select=question_id&limit=1000"); seen={str(x.get("question_id")) for x in history}; blocked={str(y) for y in used}; rows=[x for x in rows if str(x["id"]) not in seen and str(x["id"]) not in blocked]
             if rows:return random.choice(rows)
             rows=[x for x in rows if str(x["id"]) not in blocked]
             if rows:return random.choice(rows)
         return None
-    async def show(self,i,r,q):
-        await self.setq(r["id"],q["id"]); r=await self.run(r["id"]) or r; await i.response.edit_message(embed=self.embed(r,q),view=MilView(self,r,q))
+    async def show(self,i,r,q): await self.setq(r["id"],q["id"]); r=await self.run(r["id"]) or r; await i.response.edit_message(embed=self.embed(r,q),view=MilView(self,r,q))
     async def setq(self,rid,qid):
         r=await self.run(rid)
         if r:
@@ -221,47 +158,32 @@ class Millionaire(commands.GroupCog,name="millionaire"):
                 try: used=json.loads(used)
                 except: used=[]
             if qid not in used: used.append(qid)
-            r["current_question_id"]=qid; r["used_question_ids"]=used
-            await sbup("millionaire_runs",[r],"id")
-            await sbup("millionaire_question_history",[{"guild_id":str(r["guild_id"]),"user_id":str(r["user_id"]),"level":int(r["current_level"]),"question_id":str(qid)}],"guild_id,user_id,level,question_id")
-    async def move(self,r,l,p,cp):
-        r=await self.run(r["id"]);r["current_level"]=l;r["current_prize"]=p;r["checkpoint_level"]=cp;await sbup("millionaire_runs",[r],"id")
-    async def setlife(self,rid,l):
-        r=await self.run(rid);r["lifelines"]=l;await sbup("millionaire_runs",[r],"id")
-    async def finish(self,r,status,l,p,cp):
-        r=await self.run(r["id"]);r.update(status=status,current_level=l,current_prize=p,checkpoint_level=cp);await sbup("millionaire_runs",[r],"id")
-    def embed(self,r,q):
-        l=int(r["current_level"]);return discord.Embed(title=f"💰 Be a Millionaire • Level {l}/20",description=f"**Hadiah:** Rp{PRIZES[l]:,}".replace(",",".")+f"\n\n{q['question']}").set_footer(text=f"Checkpoint: {r.get('checkpoint_level',0)} • {LABEL.get(q['category'],q['category'])}")
+            r["current_question_id"]=qid; r["used_question_ids"]=used; await sbup("millionaire_runs",[r],"id"); await sbup("millionaire_question_history",[{"guild_id":str(r["guild_id"]),"user_id":str(r["user_id"]),"level":int(r["current_level"]),"question_id":str(qid)}],"guild_id,user_id,level,question_id")
+    async def move(self,r,l,p,cp): r=await self.run(r["id"]);r["current_level"]=l;r["current_prize"]=p;r["checkpoint_level"]=cp;await sbup("millionaire_runs",[r],"id")
+    async def setlife(self,rid,l): r=await self.run(rid);r["lifelines"]=l;await sbup("millionaire_runs",[r],"id")
+    async def finish(self,r,status,l,p,cp): r=await self.run(r["id"]);r.update(status=status,current_level=l,current_prize=p,checkpoint_level=cp);await sbup("millionaire_runs",[r],"id")
+    def embed(self,r,q): l=int(r["current_level"]);return discord.Embed(title=f"💰 Be a Millionaire • Level {l}/20",description=f"**Hadiah:** Rp{PRIZES[l]:,}".replace(",",".")+f"\n\n{q['question']}").set_footer(text=f"Checkpoint: {r.get('checkpoint_level',0)} • {LABEL.get(q['category'],q['category'])}")
     def result(self,q,ok,p,l):
         if ok and l==20:return discord.Embed(title="🏆 Rp1.000.000.000!",description="Semua 20 level berhasil dilewati.")
         if ok:return discord.Embed(title="✅ Benar!",description=f"Naik ke level berikutnya. Hadiah saat ini Rp{p:,}.".replace(",","."))
         return discord.Embed(title="❌ Jawaban salah",description=f"**Jawaban benar:** {q['options'][int(q['correct_index'])]}\n**Hadiah akhir:** Rp{p:,}\n\n{q.get('explanation','')}".replace(",","."))
     async def start_run(self,i,mode,from_fun=False):
-        try:
-            await ensure_seed()
+        try: await ensure_seed()
         except Exception:
-            await i.response.send_message("Bank soal Millionaire belum siap. Game dibatalkan.",ephemeral=True)
-            return
+            await i.response.send_message("Bank soal Millionaire belum siap. Game dibatalkan.",ephemeral=True); return
         g=gid(i); u=str(i.user.id)
-        if await self.active(g,u):
-            await i.response.send_message("Kamu masih punya game Millionaire aktif.",ephemeral=True); return
-        plan=["lore","lore","f1","motogp","football"]+random.choices(["f1","motogp","football","lore"],k=15) if mode=="mixed" else [mode]*20
-        random.shuffle(plan)
+        if await self.active(g,u): await i.response.send_message("Kamu masih punya game Millionaire aktif.",ephemeral=True); return
+        plan=["lore","lore","f1","motogp","football"]+random.choices(["f1","motogp","football","lore"],k=15) if mode=="mixed" else [mode]*20; random.shuffle(plan)
         r={"guild_id":g,"user_id":u,"mode":mode,"current_level":1,"checkpoint_level":0,"current_prize":0,"status":"active","lifelines":{"fifty_fifty":True,"hint":True,"switch":True},"used_question_ids":[],"category_plan":plan}
-        if not await sbup("millionaire_runs",[r],"id"):
-            await i.response.send_message("Gagal membuat game.",ephemeral=True); return
+        if not await sbup("millionaire_runs",[r],"id"): await i.response.send_message("Gagal membuat game.",ephemeral=True); return
         r=await self.active(g,u); q=await self.pick(r)
-        if not q:
-            await self.finish(r,"abandoned",1,0,0)
-            await i.response.send_message("Bank soal belum memenuhi kebutuhan game ini.",ephemeral=True); return
+        if not q: await self.finish(r,"abandoned",1,0,0); await i.response.send_message("Bank soal belum memenuhi kebutuhan game ini.",ephemeral=True); return
         await self.setq(r["id"],q["id"])
         if from_fun: await i.response.edit_message(embed=self.embed(r,q),view=MilView(self,r,q))
         else: await i.response.send_message(embed=self.embed(r,q),view=MilView(self,r,q))
-
     @app_commands.command(name="play",description="Mulai Be a Millionaire")
     @app_commands.choices(mode=[app_commands.Choice(name="Campuran",value="mixed"),app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football")])
-    async def play(self,i,mode: app_commands.Choice[str]):
-        await self.start_run(i,mode.value,False)
+    async def play(self,i,mode: app_commands.Choice[str]): await self.start_run(i,mode.value,False)
     @app_commands.command(name="leaderboard",description="Leaderboard Be a Millionaire")
     async def leaderboard(self,i):
         rows=await sbget("millionaire_runs",f"?guild_id=eq.{gid(i)}&status=eq.won&select=user_id,current_level,current_prize&order=current_prize.desc,current_level.desc&limit=10")
@@ -278,25 +200,18 @@ class Millionaire(commands.GroupCog,name="millionaire"):
     async def question_add(self,i,category: app_commands.Choice[str],level:app_commands.Range[int,1,20],question:str,option_a:str,option_b:str,option_c:str,option_d:str,correct:app_commands.Range[int,1,4],explanation:str="",source_url:str=""):
         oo=[option_a.strip(),option_b.strip(),option_c.strip(),option_d.strip()]
         if any(not x for x in oo) or len({x.casefold() for x in oo})<4:await i.response.send_message("4 opsi wajib terisi dan harus berbeda.",ephemeral=True);return
-        if not 5 <= len(question.strip()) <= 500:
-            await i.response.send_message("Pertanyaan harus 5-500 karakter.",ephemeral=True); return
-        # Admin-created questions are server-scoped. The built-in sports bank
-        # remains global and protected from one server changing another server's data.
-        question_guild=gid(i)
-        r={"guild_id":question_guild,"category":category.value,"level":level,"question":question.strip(),"options":oo,"correct_index":correct-1,"explanation":explanation.strip(),"source_url":source_url.strip() or None,"enabled":True,"created_by":str(i.user.id),"updated_by":str(i.user.id)}
+        if not 5 <= len(question.strip()) <= 500: await i.response.send_message("Pertanyaan harus 5-500 karakter.",ephemeral=True); return
+        question_guild=gid(i); r={"guild_id":question_guild,"category":category.value,"level":level,"question":question.strip(),"options":oo,"correct_index":correct-1,"explanation":explanation.strip(),"source_url":source_url.strip() or None,"enabled":True,"created_by":str(i.user.id),"updated_by":str(i.user.id)}
         await i.response.send_message("Pertanyaan ditambahkan." if await sbup("millionaire_questions",[r],"id") else "Gagal menambah.",ephemeral=True)
     @app_commands.command(name="question-edit",description="Admin: edit pertanyaan")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def question_edit(self,i,question_id:str,question:str="",option_a:str="",option_b:str="",option_c:str="",option_d:str="",correct:int=0,explanation:str="",source_url:str=""):
-        try:
-            qid=str(uuid.UUID(question_id.strip()))
-        except ValueError:
-            await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
+        try: qid=str(uuid.UUID(question_id.strip()))
+        except ValueError: await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
         rows=await sbget("millionaire_questions",f"?id=eq.{qid}&limit=1")
         if not rows:await i.response.send_message("ID pertanyaan tidak ditemukan.",ephemeral=True);return
         r=rows[0]
-        if not r.get("guild_id") or str(r["guild_id"])!=gid(i):
-            await i.response.send_message("Soal global bawaan tidak bisa diedit dari admin server. Edit hanya soal buatan server ini.",ephemeral=True); return
+        if not r.get("guild_id") or str(r["guild_id"])!=gid(i): await i.response.send_message("Soal global bawaan tidak bisa diedit dari admin server. Edit hanya soal buatan server ini.",ephemeral=True); return
         if question:r["question"]=question.strip()
         if any((option_a,option_b,option_c,option_d)):
             oo=r["options"];v=[option_a,option_b,option_c,option_d];oo=[v[n].strip() or oo[n] for n in range(4)]
@@ -307,25 +222,20 @@ class Millionaire(commands.GroupCog,name="millionaire"):
             r["correct_index"]=correct-1
         if explanation is not None:r["explanation"]=explanation.strip()
         if source_url is not None:r["source_url"]=source_url.strip() or None
-        r["updated_by"]=str(i.user.id)
-        await i.response.send_message("Pertanyaan di-update." if await sbup("millionaire_questions",[r],"id") else "Gagal update.",ephemeral=True)
+        r["updated_by"]=str(i.user.id); await i.response.send_message("Pertanyaan di-update." if await sbup("millionaire_questions",[r],"id") else "Gagal update.",ephemeral=True)
     @app_commands.command(name="question-delete",description="Admin: hapus pertanyaan")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def question_delete(self,i,question_id:str):
-        try:
-            qid=str(uuid.UUID(question_id.strip()))
-        except ValueError:
-            await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
+        try: qid=str(uuid.UUID(question_id.strip()))
+        except ValueError: await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
         rows=await sbget("millionaire_questions",f"?id=eq.{qid}&limit=1")
         if not rows:await i.response.send_message("ID pertanyaan tidak ditemukan.",ephemeral=True);return
-        if not rows[0].get("guild_id") or str(rows[0]["guild_id"])!=gid(i):
-            await i.response.send_message("Soal global bawaan tidak bisa dihapus dari admin server. Hapus hanya soal buatan server ini.",ephemeral=True); return
-        ok=await asyncio.to_thread(sheets.supabase_delete,"millionaire_questions",f"?id=eq.{qid}")
-        await i.response.send_message("Pertanyaan dihapus." if ok else "Gagal menghapus.",ephemeral=True)
+        if not rows[0].get("guild_id") or str(rows[0]["guild_id"])!=gid(i): await i.response.send_message("Soal global bawaan tidak bisa dihapus dari admin server. Hapus hanya soal buatan server ini.",ephemeral=True); return
+        ok=await asyncio.to_thread(sheets.supabase_delete,"millionaire_questions",f"?id=eq.{qid}"); await i.response.send_message("Pertanyaan dihapus." if ok else "Gagal menghapus.",ephemeral=True)
     @app_commands.command(name="question-list",description="Admin: jumlah soal per level")
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.choices(category=[app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football"),app_commands.Choice(name="Lore",value="lore")])
-    async def question_list(self,i,category):
+    async def question_list(self,i,category: app_commands.Choice[str]):
         gf=f"&guild_id=eq.{gid(i)}" if category.value=="lore" else f"&or=(guild_id.is.null,guild_id.eq.{gid(i)})";rows=await sbget("millionaire_questions",f"?category=eq.{category.value}{gf}&select=level,id&order=level,id&limit=1000");c={x:0 for x in range(1,21)}
         for r in rows:c[int(r["level"])]+=1
         await i.response.send_message(f"📚 {LABEL[category.value]}\n"+" • ".join(f"{x:02d}:{c[x]}" for x in range(1,21)),ephemeral=True)
