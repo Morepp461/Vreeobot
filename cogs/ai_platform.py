@@ -33,7 +33,10 @@ async def ai_text(instructions: str, prompt: str) -> str:
     payload = json.dumps({
         "systemInstruction": {"parts": [{"text": instructions[:12000]}]},
         "contents": [{"role": "user", "parts": [{"text": prompt[:20000]}]}],
-        "generationConfig": {"maxOutputTokens": 4000},
+        "generationConfig": {
+            "thinkingConfig": {"thinkingLevel": "low"},
+            "maxOutputTokens": 2500,
+        },
     }).encode()
 
     last_error = None
@@ -48,15 +51,24 @@ async def ai_text(instructions: str, prompt: str) -> str:
 
             def call():
                 try:
-                    with urlopen(req, timeout=45) as response:
+                    with urlopen(req, timeout=30) as response:
                         return response.status, json.loads(response.read().decode())
                 except HTTPError as exc:
                     body = exc.read().decode(errors="replace")
                     return exc.code, body
+                except TimeoutError as exc:
+                    raise RuntimeError("Gemini request timeout (30 detik).") from exc
                 except URLError as exc:
                     raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
 
-            status, data = await asyncio.to_thread(call)
+            try:
+                status, data = await asyncio.to_thread(call)
+            except RuntimeError as exc:
+                last_error = f"Gemini {model}: {exc}"
+                if attempt == 0:
+                    await asyncio.sleep(1.0 * (2 ** model_index))
+                    continue
+                break
 
             if status == 200:
                 out = []
@@ -332,7 +344,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
             answer = await ai_text(str(agent.get("instructions") or ""), prompt + context)
             await interaction.followup.send(answer)
         except Exception as exc:
-            await interaction.followup.send(f"AI belum aktif: {exc}", ephemeral=True)
+            await interaction.followup.send(f"AI Gemini sementara tidak tersedia: {exc}", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):
