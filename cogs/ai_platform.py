@@ -11,36 +11,44 @@ from discord import app_commands
 from discord.ext import commands
 import sheets
 
+
 def gid(i: discord.Interaction) -> str:
     return str(i.guild_id)
 
+
 async def ai_text(instructions: str, prompt: str) -> str:
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+    key = os.getenv("GEMINI_AI_KEY", "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("OPENAI_API_KEY belum diset.")
+        raise RuntimeError("GEMINI_AI_KEY belum diset.")
+
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     payload = json.dumps({
-        "model": os.getenv("OPENAI_MODEL", "gpt-5.6-luna"),
-        "instructions": instructions[:12000],
-        "input": prompt[:20000],
-        "store": False,
+        "systemInstruction": {"parts": [{"text": instructions[:12000]}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt[:20000]}]}],
+        "generationConfig": {"maxOutputTokens": 4000},
     }).encode()
+
     req = Request(
-        os.getenv("OPENAI_API_URL", "https://api.openai.com/v1/responses"),
-        data=payload, method="POST",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent",
+        data=payload,
+        method="POST",
+        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
     )
+
     def call():
         with urlopen(req, timeout=45) as response:
             return json.loads(response.read().decode())
+
     data = await asyncio.to_thread(call)
-    if data.get("output_text"):
-        return str(data["output_text"])[:4000]
     out = []
-    for item in data.get("output", []):
-        for part in item.get("content", []):
-            if part.get("type") == "output_text":
-                out.append(part.get("text", ""))
+    for candidate in data.get("candidates", []):
+        content = candidate.get("content") or {}
+        for part in content.get("parts", []):
+            text = part.get("text")
+            if text:
+                out.append(str(text))
     return "\n".join(out)[:4000] or "Model tidak mengembalikan teks."
+
 
 async def wiki_context(guild_id: str) -> str:
     rows = await asyncio.to_thread(
@@ -53,6 +61,7 @@ async def wiki_context(guild_id: str) -> str:
         for r in rows
     )[:12000]
 
+
 class AIGroup(commands.GroupCog, name="ai"):
     def __init__(self, bot):
         self.bot = bot
@@ -61,8 +70,7 @@ class AIGroup(commands.GroupCog, name="ai"):
     @app_commands.command(name="ask", description="AI Server Brain")
     async def ask(self, interaction: discord.Interaction, question: str):
         settings = await asyncio.to_thread(
-            sheets.supabase_select,
-            "ai_settings",
+            sheets.supabase_select, "ai_settings",
             f"?guild_id=eq.{gid(interaction)}&limit=1",
         )
         cfg = settings[0] if isinstance(settings, list) and settings else {}
@@ -141,6 +149,7 @@ class AIGroup(commands.GroupCog, name="ai"):
         except Exception:
             pass
 
+
 class AgentGroup(commands.GroupCog, name="agent"):
     def __init__(self, bot):
         self.bot = bot
@@ -170,10 +179,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 context = ""
                 if "wiki" in knowledge:
                     context = "\n\nServer knowledge:\n" + await wiki_context(str(message.guild.id))
-                answer = await ai_text(
-                    str(agent.get("instructions") or ""),
-                    prompt + context,
-                )
+                answer = await ai_text(str(agent.get("instructions") or ""), prompt + context)
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
             except Exception:
                 pass
@@ -182,14 +188,9 @@ class AgentGroup(commands.GroupCog, name="agent"):
     @app_commands.command(name="create", description="Buat custom AI Agent")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def create(
-        self,
-        interaction: discord.Interaction,
-        name: str,
-        instructions: str,
-        trigger_mode: str = "manual",
-        actions: str = "reply",
-        knowledge: str = "wiki",
-        channel: discord.TextChannel | None = None,
+        self, interaction: discord.Interaction, name: str, instructions: str,
+        trigger_mode: str = "manual", actions: str = "reply",
+        knowledge: str = "wiki", channel: discord.TextChannel | None = None,
     ):
         name = name.strip()
         if not 2 <= len(name) <= 60 or not instructions.strip():
@@ -211,11 +212,11 @@ class AgentGroup(commands.GroupCog, name="agent"):
             knowledge_sources = ["none"]
         row = {
             "guild_id": gid(interaction), "name": name, "description": "",
-            "instructions": instructions[:12000], "knowledge": list(dict.fromkeys(knowledge_sources)), "actions": action_set,
+            "instructions": instructions[:12000],
+            "knowledge": list(dict.fromkeys(knowledge_sources)), "actions": action_set,
             "trigger_mode": trigger_mode,
             "channel_ids": [str(channel.id)] if channel else [],
-            "enabled": True,
-            "created_by": str(interaction.user.id),
+            "enabled": True, "created_by": str(interaction.user.id),
         }
         ok = await asyncio.to_thread(sheets.supabase_upsert, "ai_agents", [row], "guild_id,name")
         await interaction.response.send_message(
@@ -256,16 +257,10 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 context = ""
                 if "wiki" in knowledge:
                     context = "\n\nServer knowledge:\n" + await wiki_context(gid(interaction))
-                answer = await ai_text(
-                    str(agent.get("instructions") or ""),
-                    message.content + context,
-                )
+                answer = await ai_text(str(agent.get("instructions") or ""), message.content + context)
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
-            await interaction.response.send_message(
-                f"Agent action gagal: {type(exc).__name__}.",
-                ephemeral=True,
-            )
+            await interaction.response.send_message(f"Agent action gagal: {type(exc).__name__}.", ephemeral=True)
             return
         await interaction.response.send_message("Agent action selesai.", ephemeral=True)
 
@@ -298,14 +293,12 @@ class AgentGroup(commands.GroupCog, name="agent"):
             knowledge = agent.get("knowledge") or []
             context = ""
             if "wiki" in knowledge:
-                context = "\n\nServer knowledge:\n" + await AIGroup(self.bot).wiki_context(gid(interaction))
-            answer = await ai_text(
-                str(agent.get("instructions") or ""),
-                prompt + context,
-            )
+                context = "\n\nServer knowledge:\n" + await wiki_context(gid(interaction))
+            answer = await ai_text(str(agent.get("instructions") or ""), prompt + context)
             await interaction.followup.send(answer)
         except Exception as exc:
             await interaction.followup.send(f"AI belum aktif: {exc}", ephemeral=True)
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(AIGroup(bot))
