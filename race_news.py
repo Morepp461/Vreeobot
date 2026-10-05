@@ -108,6 +108,11 @@ def _mark(guild_id, race_id, story_type, deliveries=None):
             }],
             "id",
         )
+        try:
+            from paddock_data import invalidate_publication_caches
+            invalidate_publication_caches(str(guild_id))
+        except Exception:
+            pass
         return
 
     _sheet().append_row([
@@ -118,6 +123,11 @@ def _mark(guild_id, race_id, story_type, deliveries=None):
         ",".join(message_ids),
         ",".join(channel_ids),
     ])
+    try:
+        from paddock_data import invalidate_publication_caches
+        invalidate_publication_caches(str(guild_id))
+    except Exception:
+        pass
 
 
 def delete_race_news(guild_id, race_id):
