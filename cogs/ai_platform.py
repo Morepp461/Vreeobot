@@ -51,7 +51,7 @@ async def ai_text(instructions: str, prompt: str) -> str:
 
             def call():
                 try:
-                    with urlopen(req, timeout=30) as response:
+                    with urlopen(req, timeout=12) as response:
                         return response.status, json.loads(response.read().decode())
                 except HTTPError as exc:
                     body = exc.read().decode(errors="replace")
@@ -90,8 +90,8 @@ async def ai_text(instructions: str, prompt: str) -> str:
                     raise RuntimeError(f"Gemini {model} menolak request (HTTP {status}).")
                 raise RuntimeError(last_error)
 
-            if attempt == 0:
-                await asyncio.sleep(1.5 * (2 ** model_index))
+            if attempt == 0 and status in {429, 500, 502, 503, 504}:
+                await asyncio.sleep(0.8 * (2 ** model_index))
 
     raise RuntimeError(
         f"Semua model Gemini sementara tidak tersedia ({last_error}). Coba lagi beberapa saat lagi."
