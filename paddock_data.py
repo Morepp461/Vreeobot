@@ -27,6 +27,9 @@ SPY_STATE_HEADER = ["User ID", "Next Available", "Cooldown Days", "Last Target",
 
 _PADDOCK_CONFIG_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _PADDOCK_CONFIG_TTL = 30.0
+_PUBLICATION_COUNT_CACHE: dict[str, tuple[float, int]] = {}
+_LAST_PUBLICATION_CACHE: dict[str, tuple[float, dict[str, str] | None]] = {}
+_PUBLICATION_CACHE_TTL = 15.0
 
 def _invalidate_paddock_config(guild_id: str) -> None:
     _PADDOCK_CONFIG_CACHE.pop(str(guild_id), None)
@@ -247,8 +250,24 @@ def mark_story_published(story_id: str):
 
 
 
+def invalidate_publication_caches(guild_id: str | None = None) -> None:
+    if guild_id is None:
+        _PUBLICATION_COUNT_CACHE.clear()
+        _LAST_PUBLICATION_CACHE.clear()
+        return
+    key = str(guild_id)
+    _PUBLICATION_COUNT_CACHE.pop(key, None)
+    _LAST_PUBLICATION_CACHE.pop(key, None)
+
+
 def get_article_count_today(guild_id: str) -> int:
     """Count all published Vreeo Paddock articles for the current WIB day."""
+    key = str(guild_id)
+    cached = _PUBLICATION_COUNT_CACHE.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _PUBLICATION_CACHE_TTL:
+        return cached[1]
+
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
 
     # In Supabase read mode, avoid Sheets reads for the quota gate. The
@@ -291,6 +310,7 @@ def get_article_count_today(guild_id: str) -> int:
                 total += 1
     except gspread.WorksheetNotFound:
         pass
+    _PUBLICATION_COUNT_CACHE[key] = (now, total)
     return total
 
 
@@ -300,6 +320,12 @@ def get_daily_article_limit() -> int:
 
 def get_last_published_article(guild_id: str) -> dict[str, str] | None:
     """Return the most recently published Paddock article across source and race news."""
+    key = str(guild_id)
+    cached = _LAST_PUBLICATION_CACHE.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _PUBLICATION_CACHE_TTL:
+        return cached[1]
+
     today = datetime.now(sheets.WIB).strftime("%Y-%m-%d")
     latest = None
 
@@ -354,6 +380,7 @@ def get_last_published_article(guild_id: str) -> dict[str, str] | None:
                     latest = candidate
     except gspread.WorksheetNotFound:
         pass
+    _LAST_PUBLICATION_CACHE[key] = (now, latest)
     return latest
 
 
