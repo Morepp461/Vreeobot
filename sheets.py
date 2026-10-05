@@ -1179,7 +1179,18 @@ def get_member_by_discord_id(discord_user_id: str) -> dict | None:
     return None
 
 def get_all_members_live() -> list[dict]:
-    """Read the master Members sheet directly, including explicit Division."""
+    """Read the master Members sheet directly, including explicit Division.
+
+    The member roster is intentionally kept short-lived in memory because it
+    is read by background loops as well as manual race input. This does not
+    change the source of truth; it only prevents repeated identical reads
+    from hammering the Sheets API.
+    """
+    key = "all_members_live"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+
     ws = get_members_sheet()
     result = []
     for row in ws.get_all_values()[1:]:
@@ -1195,7 +1206,7 @@ def get_all_members_live() -> list[dict]:
             "status": str(row[6]).strip(),
             "division": str(row[7]).strip() if len(row) > 7 else "",
         })
-    return result
+    return _cache_set(key, result)
 
 
 def get_race_roster(division: str) -> dict[str, list[str]]:
