@@ -178,7 +178,7 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
         if isinstance(rows_sb, list):
             seasons = sheets.supabase_select("seasons", "?select=id,season_number")
             season_names = {str(s.get("id")): s.get("season_number") for s in seasons if isinstance(seasons, list) and s.get("id")}
-            return [{
+            result = [{
                 "race_id": r.get("race_id", ""), "guild_id": r.get("guild_id", ""), "round": r.get("round", ""),
                 "circuit": r.get("circuit", ""), "pos": r.get("pos"), "driver_number": r.get("driver_number", ""),
                 "driver": r.get("driver_name", ""), "team": r.get("team_name", ""), "grid": r.get("grid"),
@@ -201,7 +201,8 @@ def get_all_results(guild_id: str) -> list[dict[str, Any]]:
             "division": row[13] if len(row) > 13 else (row[12] if len(row) > 12 else ""),
             "season": row[14] if len(row) > 14 else "",
         })
-    return rows
+    _RACE_RESULT_CACHE[guild_key] = (now, rows)
+    return list(rows)
 
 
 def race_position(row: dict[str, Any]) -> int | None:
