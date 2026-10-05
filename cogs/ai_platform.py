@@ -109,6 +109,75 @@ async def wiki_context(guild_id: str) -> str:
     )[:12000]
 
 
+
+async def db_select(table: str, query: str) -> list[dict]:
+    rows = await asyncio.to_thread(sheets.supabase_select, table, query)
+    return rows if isinstance(rows, list) else []
+
+
+async def database_context(guild_id: str, sources: list[str]) -> str:
+    source_set = {str(x).casefold() for x in sources}
+    if "database" in source_set:
+        source_set.update({"race", "standings", "driver", "team", "market", "development", "season"})
+    chunks: list[str] = []
+
+    async def add(label: str, table: str, query: str, limit_chars: int = 7000):
+        rows = await db_select(table, query)
+        if rows:
+            chunks.append(f"\n[{label}]\n{json.dumps(rows, ensure_ascii=False, default=str)[:limit_chars]}")
+
+    if "race" in source_set:
+        await add("RACE DATA", "races", f"?guild_id=eq.{guild_id}&order=round.desc&limit=20", 5000)
+        await add("RACE RESULTS", "race_results", f"?guild_id=eq.{guild_id}&order=round.desc,pos.asc&limit=120", 9000)
+        await add("SESSION RESULTS / SPRINT", "session_results", f"?guild_id=eq.{guild_id}&order=round.desc,pos.asc&limit=120", 9000)
+
+    if "standings" in source_set:
+        await add("SEASON SCORING CONFIG", "season_scoring", "?order=season_id.desc&limit=5", 5000)
+        await add("CHAMPIONSHIP RACE RESULTS", "race_results", f"?guild_id=eq.{guild_id}&order=round.asc,pos.asc&limit=200", 12000)
+        await add("CHAMPIONSHIP SPRINT RESULTS", "session_results", f"?guild_id=eq.{guild_id}&session_type=ilike.*sprint*&order=round.asc,pos.asc&limit=200", 12000)
+
+    if "driver" in source_set:
+        await add("DRIVERS", "drivers", "?order=current_name.asc&limit=100", 7000)
+        await add("DRIVER LICENSES", "licenses", "?order=updated_at.desc&limit=100", 7000)
+
+    if "team" in source_set:
+        await add("TEAMS", "teams", "?order=name.asc&limit=100", 5000)
+
+    if "market" in source_set:
+        await add("MARKET PROFILES", "market_profiles", "?order=updated_at.desc&limit=100", 9000)
+        await add("MARKET UPDATES", "market_updates", "?order=created_at.desc&limit=100", 7000)
+
+    if "development" in source_set:
+        await add("DEVELOPMENT TARGETS", "development_targets", "?order=updated_at.desc&limit=100", 9000)
+        await add("DEVELOPMENT HISTORY", "development_history", "?order=event_timestamp.desc&limit=120", 10000)
+        await add("DEVELOPMENT CONFIG", "development_configs", "?order=updated_at.desc&limit=10", 5000)
+
+    if "season" in source_set:
+        await add("SEASONS", "seasons", "?order=created_at.desc&limit=10", 4000)
+        await add("SEASON ARCHIVE", "season_archive", "?order=archived_at.desc&limit=100", 8000)
+        await add("HALL OF FAME", "hall_of_fame", "?order=recorded_at.desc&limit=100", 8000)
+
+    if "attendance" in source_set:
+        await add("ATTENDANCE", "absences", f"?guild_id=eq.{guild_id}&order=attendance_date.desc,attendance_time.desc&limit=150", 10000)
+
+    return "\n".join(chunks)[:30000]
+
+
+async def agent_context(guild_id: str, knowledge: list[str]) -> str:
+    sources = {str(x).casefold() for x in knowledge}
+    parts: list[str] = []
+    if "wiki" in sources:
+        wiki = await wiki_context(guild_id)
+        if wiki:
+            parts.append("[SERVER KNOWLEDGE]\n" + wiki)
+    db_sources = sources & {"database", "race", "standings", "driver", "team", "market", "development", "season", "attendance"}
+    if db_sources:
+        db = await database_context(guild_id, list(db_sources))
+        if db:
+            parts.append("[VREEOBOT DATABASE]\n" + db)
+    return "\n\n".join(parts)[:34000]
+
+
 class AIGroup(commands.GroupCog, name="ai"):
     def __init__(self, bot):
         self.bot = bot
@@ -223,10 +292,11 @@ class AgentGroup(commands.GroupCog, name="agent"):
             prompt = message.content.replace(self.bot.user.mention, "").strip()
             try:
                 knowledge = agent.get("knowledge") or []
-                context = ""
-                if "wiki" in knowledge:
-                    context = "\n\nServer knowledge:\n" + await wiki_context(str(message.guild.id))
-                answer = await ai_text(str(agent.get("instructions") or ""), prompt + context)
+                context = await agent_context(str(message.guild.id), knowledge)
+                answer = await ai_text(
+                    str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
+                    prompt + ("\n\n" + context if context else ""),
+                )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
             except Exception:
                 pass
@@ -252,8 +322,9 @@ class AgentGroup(commands.GroupCog, name="agent"):
             await interaction.response.send_message("Actions yang tersedia: reply,pin,delete.", ephemeral=True)
             return
         knowledge_sources = [x.strip().casefold() for x in knowledge.split(",") if x.strip()]
-        if any(x not in {"wiki", "none"} for x in knowledge_sources):
-            await interaction.response.send_message("Knowledge hanya: wiki atau none.", ephemeral=True)
+        allowed_knowledge = {"wiki", "database", "race", "standings", "driver", "team", "market", "development", "season", "attendance", "none"}
+        if any(x not in allowed_knowledge for x in knowledge_sources):
+            await interaction.response.send_message("Knowledge: wiki,database,race,standings,driver,team,market,development,season,attendance,none.", ephemeral=True)
             return
         if not knowledge_sources:
             knowledge_sources = ["none"]
@@ -301,10 +372,11 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 await message.delete()
             elif action == "reply":
                 knowledge = agent.get("knowledge") or []
-                context = ""
-                if "wiki" in knowledge:
-                    context = "\n\nServer knowledge:\n" + await wiki_context(gid(interaction))
-                answer = await ai_text(str(agent.get("instructions") or ""), message.content + context)
+                context = await agent_context(gid(interaction), knowledge)
+                answer = await ai_text(
+                    str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
+                    message.content + ("\n\n" + context if context else ""),
+                )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
             await interaction.response.send_message(f"Agent action gagal: {type(exc).__name__}.", ephemeral=True)
@@ -338,10 +410,11 @@ class AgentGroup(commands.GroupCog, name="agent"):
         agent = rows[0]
         try:
             knowledge = agent.get("knowledge") or []
-            context = ""
-            if "wiki" in knowledge:
-                context = "\n\nServer knowledge:\n" + await wiki_context(gid(interaction))
-            answer = await ai_text(str(agent.get("instructions") or ""), prompt + context)
+            context = await agent_context(gid(interaction), knowledge)
+            answer = await ai_text(
+                str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
+                prompt + ("\n\n" + context if context else ""),
+            )
             await interaction.followup.send(answer)
         except Exception as exc:
             await interaction.followup.send(f"AI Gemini sementara tidak tersedia: {exc}", ephemeral=True)
