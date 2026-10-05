@@ -101,7 +101,7 @@ def find_session_by_event(guild_id, season, round_no, session_type, division):
     season_key = str(int(float(season)))
     session_key = str(session_type).strip().upper()
     division_key = str(division).strip().casefold()
-    for row in _sheet(SESSION_META_SHEET,SESSION_META_HEADER).get_all_values()[1:]:
+    for row in _session_meta_records()[1:]:
         if len(row) < 14:
             continue
         if (
