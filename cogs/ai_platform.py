@@ -2,6 +2,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -142,14 +143,15 @@ async def db_select(table: str, query: str) -> list[dict]:
 
 async def database_context(guild_id: str, sources: list[str]) -> str:
     source_set = {str(x).casefold() for x in sources}
+    chunks: list[str] = []
+
     if "database" in source_set:
         # "database" means the complete user-facing Vreeobot database,
         # explicitly excluding every Development table.
         full_db = await full_vreeobot_context(guild_id)
         if full_db:
-            chunks.append("[VREEOBOT DATABASE - ALL NON-DEVELOPMENT DATA]\\n" + full_db)
+            chunks.append("[VREEOBOT DATABASE - ALL NON-DEVELOPMENT DATA]\n" + full_db)
         source_set.discard("database")
-    chunks: list[str] = []
 
     async def add(label: str, table: str, query: str, limit_chars: int = 7000):
         rows = await db_select(table, query)
@@ -433,14 +435,22 @@ class AIGroup(commands.GroupCog, name="ai"):
             return
         await interaction.response.defer()
         try:
-            context = await full_vreeobot_context(gid(interaction)) if vreeobot_question(question) else ""
+            if vreeobot_question(question):
+                context = await ai_server_context(interaction.guild, question)
+            else:
+                context = ""
+            instructions = (
+                "Kamu adalah Vreeobot AI. Bahasa default: Bahasa Indonesia santai dan natural, "
+                "dengan slang ringan bila cocok dengan gaya user. "
+                "Untuk pertanyaan umum/random tentang dunia luar server, jawab normal dari pengetahuanmu; "
+                "gunakan web search bila informasi perlu diperbarui dan fitur web tersedia. "
+                "Untuk pertanyaan Vreeobot/server, context yang diberikan adalah source of truth. "
+                "Jangan mengarang data server. Kalau data tidak ada di context, bilang terus terang. "
+                "Jangan membawa topik server ke pertanyaan yang tidak relevan."
+            )
             answer = await ai_text(
-                "You are Vreeobot AI. Answer general questions normally from your own knowledge. "
-                "When the question needs Vreeobot/server facts, use the supplied database context as the source of truth. "
-                "The database context contains all relevant non-Development Vreeobot data available to the bot. "
-                "Do not force server context onto unrelated questions. Do not invent Vreeobot facts. "
-                "For general questions, answer directly without mentioning the database.",
-                question + ("\\n\\nRelevant Vreeobot database context:\\n" + context if context else ""),
+                instructions,
+                question + ("\n\nRelevant Vreeobot/server context:\n" + context if context else ""),
             )
             await interaction.followup.send(answer)
         except Exception as exc:
