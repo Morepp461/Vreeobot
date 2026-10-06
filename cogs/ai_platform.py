@@ -275,6 +275,86 @@ def _question_tokens(question: str) -> list[str]:
     return list(dict.fromkeys([x for x in raw.split() if len(x) >= 3][:40]))
 
 
+async def exact_database_facts(question: str) -> str:
+    """Return deterministic facts for questions where guessing is unacceptable."""
+    q = str(question).casefold()
+    facts: list[str] = []
+
+    # Market value: use the Supabase market profile as the authoritative live value.
+    if any(term in q for term in ("market value", "marketvalue", "market worth", "harga pasar")):
+        tokens = _question_tokens(question)
+        candidates = [t for t in tokens if t not in {"market", "value", "marketvalue", "harga", "pasar", "berapa"}]
+        if candidates:
+            rows = await db_select(
+                "market_profiles",
+                "?select=market_value,previous_market_value,driver_id,drivers!inner(current_name)"
+                "&order=updated_at.desc&limit=100",
+            )
+            matches = []
+            for r in rows:
+                name = str((r.get("drivers") or {}).get("current_name") or "").casefold()
+                if name and all(t in name for t in candidates if len(t) >= 3):
+                    matches.append(r)
+            if matches:
+                r = matches[0]
+                name = str((r.get("drivers") or {}).get("current_name") or "")
+                facts.append(
+                    f"EXACT FACT — Market Value {name}: {r.get('market_value')}. "
+                    f"Previous Market Value: {r.get('previous_market_value')}."
+                )
+
+    # Driver/principal counts: count the live MEMBERS spreadsheet, not the
+    # historical Supabase drivers shadow. This avoids estimates from an LLM.
+    count_driver = any(term in q for term in ("total driver", "jumlah driver", "driver aktif", "active driver", "berapa driver"))
+    count_principal = any(term in q for term in ("total principal", "jumlah principal", "principal aktif", "active principal", "berapa principal"))
+    if count_driver or count_principal:
+        def read_member_counts():
+            try:
+                sh = sheets.get_client().open_by_key(MEMBERS_SPREADSHEET_ID)
+                ws = sh.worksheet(MEMBERS_SHEET_NAME)
+                rows = sheets.get_all_values_with_retry(
+                    ws, value_render_option="UNFORMATTED_VALUE", max_retries=2
+                )
+                if not rows:
+                    return None
+                header = [str(x).strip().casefold() for x in rows[0]]
+                role_i = header.index("role") if "role" in header else None
+                category_i = header.index("kategori") if "kategori" in header else None
+                status_i = header.index("status") if "status" in header else None
+                if role_i is None and category_i is None:
+                    return None
+
+                def val(row, i):
+                    return str(row[i]).strip().casefold() if i is not None and i < len(row) else ""
+
+                active_drivers = 0
+                active_principals = 0
+                for row in rows[1:]:
+                    role = val(row, role_i)
+                    category = val(row, category_i)
+                    status = val(row, status_i)
+                    is_active = status in {"", "active"} or "active" in status
+                    if not is_active:
+                        continue
+                    if role == "driver" or category == "driver":
+                        active_drivers += 1
+                    if role.strip() == "principal" or category.strip() == "principal":
+                        active_principals += 1
+                return active_drivers, active_principals
+            except Exception:
+                return None
+
+        counts = await asyncio.to_thread(read_member_counts)
+        if counts:
+            drivers, principals = counts
+            if count_driver:
+                facts.append(f"EXACT FACT — Active drivers in live MEMBERS spreadsheet: {drivers}.")
+            if count_principal:
+                facts.append(f"EXACT FACT — Active principals in live MEMBERS spreadsheet: {principals}.")
+
+    return "\n".join(facts)
+
+
 async def spreadsheet_context(question: str) -> str:
     """Search every configured live Google Spreadsheet except Development."""
     tokens = _question_tokens(question)
@@ -437,6 +517,9 @@ class AIGroup(commands.GroupCog, name="ai"):
         try:
             if vreeobot_question(question):
                 context = await ai_server_context(interaction.guild, question)
+                exact = await exact_database_facts(question)
+                if exact:
+                    context = exact + "\n\n" + context
             else:
                 context = ""
             instructions = (
@@ -445,6 +528,9 @@ class AIGroup(commands.GroupCog, name="ai"):
                 "Untuk pertanyaan umum/random tentang dunia luar server, jawab normal dari pengetahuanmu; "
                 "gunakan web search bila informasi perlu diperbarui dan fitur web tersedia. "
                 "Untuk pertanyaan Vreeobot/server, context yang diberikan adalah source of truth. "
+                "Bagian berlabel EXACT FACT adalah hasil lookup deterministik dan WAJIB dipakai apa adanya; "
+                "jangan mengganti, membulatkan, menebak, atau mengambil angka lain yang bertentangan dengannya. "
+                "Untuk angka/count, jangan pernah menjawab 'sekitar' jika EXACT FACT tersedia. "
                 "Jangan mengarang data server. Kalau data tidak ada di context, bilang terus terang. "
                 "Jangan membawa topik server ke pertanyaan yang tidak relevan."
             )
@@ -545,10 +631,14 @@ class AgentGroup(commands.GroupCog, name="agent"):
             try:
                 knowledge = [str(x).casefold() for x in (agent.get("knowledge") or [])]
                 context = "" if "none" in knowledge else await agent_context(str(message.guild.id), knowledge, prompt, guild=message.guild)
+                exact = await exact_database_facts(prompt) if "none" not in knowledge else ""
+                if exact:
+                    context = exact + "\n\n" + context
                 answer = await ai_text(
                     str(agent.get("instructions") or "") + "\n\n"
                     "Answer general/random questions normally. Use server context only when relevant to the question. "
-                    "Never steer unrelated questions toward server topics. If context is irrelevant, ignore it.",
+                    "Never steer unrelated questions toward server topics. If context is irrelevant, ignore it. "
+                    "Any EXACT FACT supplied in context is authoritative; never override or approximate it.",
                     prompt + ("\n\nRelevant server context:\n" + context if context else ""),
                 )
                 await message.reply(answer[:1900], allowed_mentions=discord.AllowedMentions.none())
@@ -667,8 +757,11 @@ class AgentGroup(commands.GroupCog, name="agent"):
         try:
             knowledge = agent.get("knowledge") or []
             context = await agent_context(gid(interaction), knowledge, prompt, guild=interaction.guild)
+            exact = await exact_database_facts(prompt) if "none" not in knowledge else ""
+            if exact:
+                context = exact + "\n\n" + context
             answer = await ai_text(
-                str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
+                str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so. EXACT FACT values are authoritative and must not be changed or approximated.",
                 prompt + ("\n\n" + context if context else ""),
             )
             await interaction.followup.send(answer)
