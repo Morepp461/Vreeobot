@@ -177,11 +177,6 @@ async def database_context(guild_id: str, sources: list[str]) -> str:
         await add("MARKET PROFILES", "market_profiles", "?order=updated_at.desc&limit=100", 9000)
         await add("MARKET UPDATES", "market_updates", "?order=created_at.desc&limit=100", 7000)
 
-    if "development" in source_set:
-        await add("DEVELOPMENT TARGETS", "development_targets", "?order=updated_at.desc&limit=100", 9000)
-        await add("DEVELOPMENT HISTORY", "development_history", "?order=event_timestamp.desc&limit=120", 10000)
-        await add("DEVELOPMENT CONFIG", "development_configs", "?order=updated_at.desc&limit=10", 5000)
-
     if "season" in source_set:
         await add("SEASONS", "seasons", "?order=created_at.desc&limit=10", 4000)
         await add("SEASON ARCHIVE", "season_archive", "?order=archived_at.desc&limit=100", 8000)
@@ -391,7 +386,7 @@ async def agent_context(guild_id: str, knowledge: list[str], question: str = "",
         if wiki:
             parts.append("[SERVER KNOWLEDGE]\n" + wiki)
 
-    db_sources = sources & {"database", "race", "standings", "driver", "team", "market", "development", "season", "attendance"}
+    db_sources = sources & {"database", "race", "standings", "driver", "team", "market", "season", "attendance"}
     if db_sources:
         db = await database_context(guild_id, list(db_sources))
         if db:
@@ -571,9 +566,9 @@ class AgentGroup(commands.GroupCog, name="agent"):
             await interaction.response.send_message("Actions yang tersedia: reply,pin,delete.", ephemeral=True)
             return
         knowledge_sources = [x.strip().casefold() for x in knowledge.split(",") if x.strip()]
-        allowed_knowledge = {"wiki", "database", "race", "standings", "driver", "team", "market", "development", "season", "attendance", "none"}
+        allowed_knowledge = {"wiki", "database", "race", "standings", "driver", "team", "market", "season", "attendance", "none"}
         if any(x not in allowed_knowledge for x in knowledge_sources):
-            await interaction.response.send_message("Knowledge: wiki,database,race,standings,driver,team,market,development,season,attendance,none.", ephemeral=True)
+            await interaction.response.send_message("Knowledge: wiki,database,race,standings,driver,team,market,season,attendance,none.", ephemeral=True)
             return
         if not knowledge_sources:
             knowledge_sources = ["none"]
