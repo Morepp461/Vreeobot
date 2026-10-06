@@ -11,6 +11,11 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 import sheets
+from config import (
+    SPREADSHEET_ID, LICENSE_SPREADSHEET_ID, LICENSE_SHEET_NAME,
+    MARKET_SPREADSHEET_ID, MARKET_SHEET_NAME, MEMBERS_SPREADSHEET_ID,
+    MEMBERS_SHEET_NAME, DEVELOPMENT_SPREADSHEET_ID,
+)
 
 
 def gid(i: discord.Interaction) -> str:
@@ -41,6 +46,7 @@ async def ai_text(instructions: str, prompt: str) -> str:
             "reasoning_effort": "low",
             "max_completion_tokens": 2500,
             "temperature": 0.7,
+            **({"tools": [{"type": "browser_search"}]} if os.getenv("GROQ_WEB_SEARCH", "").strip().lower() in {"1", "true", "yes", "on"} and model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"} else {}),
         }).encode()
 
         for attempt in range(2):
@@ -267,6 +273,143 @@ async def full_vreeobot_context(guild_id: str) -> str:
             chunks.append(f"\\n[{table.upper()}]\\n{json.dumps(rows, ensure_ascii=False, default=str)[:2500]}")
     return "\\n".join(chunks)[:30000]
 
+def _question_tokens(question: str) -> list[str]:
+    raw = re.sub(r"[^\w@#.+-]+", " ", str(question).casefold())
+    return list(dict.fromkeys([x for x in raw.split() if len(x) >= 3][:40]))
+
+
+async def spreadsheet_context(question: str) -> str:
+    """Search every configured live Google Spreadsheet except Development."""
+    tokens = _question_tokens(question)
+    if not tokens:
+        return ""
+
+    workbooks = [
+        ("OPERATIONS", SPREADSHEET_ID),
+        ("MEMBERS", MEMBERS_SPREADSHEET_ID),
+        ("LICENSE", LICENSE_SPREADSHEET_ID),
+        ("MARKET", MARKET_SPREADSHEET_ID),
+    ]
+    chunks: list[str] = []
+
+    def read_workbook(label: str, spreadsheet_id: str):
+        if not spreadsheet_id or spreadsheet_id == DEVELOPMENT_SPREADSHEET_ID:
+            return []
+        try:
+            sh = sheets.get_client().open_by_key(spreadsheet_id)
+            output = []
+            for ws in sh.worksheets():
+                try:
+                    rows = sheets.get_all_values_with_retry(
+                        ws, value_render_option="UNFORMATTED_VALUE", max_retries=2
+                    )
+                except Exception:
+                    continue
+                if not rows:
+                    continue
+                matches = []
+                for row in rows[1:]:
+                    text = " ".join(str(v) for v in row).casefold()
+                    if any(token in text for token in tokens):
+                        matches.append(row[:30])
+                        if len(matches) >= 24:
+                            break
+                if matches:
+                    output.append({"sheet": ws.title, "header": rows[0][:30], "rows": matches})
+            return output
+        except Exception:
+            return []
+
+    results = await asyncio.gather(
+        *[asyncio.to_thread(read_workbook, label, spreadsheet_id) for label, spreadsheet_id in workbooks]
+    )
+    for (label, _), result in zip(workbooks, results):
+        if result:
+            chunks.append(f"[LIVE SPREADSHEET: {label}]\n{json.dumps(result, ensure_ascii=False, default=str)}")
+    return "\n\n".join(chunks)[:26000]
+
+
+async def server_context(guild: discord.Guild, question: str) -> str:
+    """Build live Discord server facts without touching any database."""
+    q = str(question).casefold()
+    lines = [
+        f"Server: {guild.name}",
+        f"Server ID: {guild.id}",
+        f"Owner: {guild.owner.display_name if guild.owner else guild.owner_id}",
+        f"Member count: {guild.member_count}",
+        f"Role count: {len(guild.roles)}",
+        f"Channel count: {len(guild.channels)}",
+    ]
+    if guild.description:
+        lines.append(f"Description: {guild.description}")
+
+    role_names = [r.name for r in guild.roles if r.name != "@everyone"]
+    if role_names:
+        lines.append("Roles: " + ", ".join(role_names[:120]))
+
+    channel_lines = [
+        f"- {ch.name} ({getattr(ch.type, 'name', str(ch.type))})"
+        for ch in guild.channels
+    ]
+    if channel_lines:
+        lines.append("Channels:\n" + "\n".join(channel_lines[:180]))
+
+    member_terms = (
+        "member", "anggota", "user", "pengguna", "siapa", "owner", "admin",
+        "driver", "pembalap", "team", "tim", "role", "jabatan", "nama",
+    )
+    if any(term in q for term in member_terms):
+        tokens = _question_tokens(question)
+        matches = []
+        for member in guild.members:
+            hay = " ".join([
+                member.display_name or "",
+                member.name or "",
+                " ".join(role.name for role in member.roles),
+            ]).casefold()
+            if any(token in hay for token in tokens):
+                matches.append({
+                    "name": member.display_name,
+                    "username": member.name,
+                    "roles": [r.name for r in member.roles if r.name != "@everyone"],
+                    "bot": member.bot,
+                })
+                if len(matches) >= 80:
+                    break
+        if matches:
+            lines.append("Relevant members:\n" + json.dumps(matches, ensure_ascii=False, default=str))
+
+    return "\n".join(lines)[:16000]
+
+
+async def agent_context(guild_id: str, knowledge: list[str], question: str = "", guild: discord.Guild | None = None) -> str:
+    sources = {str(x).casefold() for x in knowledge}
+    parts: list[str] = []
+
+    if "wiki" in sources:
+        wiki = await wiki_context(guild_id)
+        if wiki:
+            parts.append("[SERVER KNOWLEDGE]\n" + wiki)
+
+    db_sources = sources & {"database", "race", "standings", "driver", "team", "market", "development", "season", "attendance"}
+    if db_sources:
+        db = await database_context(guild_id, list(db_sources))
+        if db:
+            parts.append("[VREEOBOT DATABASE]\n" + db)
+
+    if sources and "none" not in sources and guild is not None:
+        live = await server_context(guild, question)
+        if live:
+            parts.append("[LIVE DISCORD SERVER]\n" + live)
+
+    if "database" in sources and question:
+        live_sheets = await spreadsheet_context(question)
+        if live_sheets:
+            parts.append(live_sheets)
+
+    return "\n\n".join(parts)[:42000]
+
+
 async def agent_context(guild_id: str, knowledge: list[str]) -> str:
     sources = {str(x).casefold() for x in knowledge}
     parts: list[str] = []
@@ -400,7 +543,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
             prompt = message.content.replace(self.bot.user.mention, "").strip()
             try:
                 knowledge = [str(x).casefold() for x in (agent.get("knowledge") or [])]
-                context = "" if "none" in knowledge else await agent_context(str(message.guild.id), knowledge)
+                context = "" if "none" in knowledge else await agent_context(str(message.guild.id), knowledge, prompt, guild=message.guild)
                 answer = await ai_text(
                     str(agent.get("instructions") or "") + "\n\n"
                     "Answer general/random questions normally. Use server context only when relevant to the question. "
@@ -482,7 +625,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
                 await message.delete()
             elif action == "reply":
                 knowledge = [str(x).casefold() for x in (agent.get("knowledge") or [])]
-                context = "" if "none" in knowledge else await agent_context(gid(interaction), knowledge)
+                context = "" if "none" in knowledge else await agent_context(gid(interaction), knowledge, message.content, guild=interaction.guild)
                 answer = await ai_text(
                     str(agent.get("instructions") or "") + "\n\n"
                     "Answer general/random questions normally. Use server context only when relevant to the question. "
@@ -522,7 +665,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
         agent = rows[0]
         try:
             knowledge = agent.get("knowledge") or []
-            context = await agent_context(gid(interaction), knowledge)
+            context = await agent_context(gid(interaction), knowledge, prompt, guild=interaction.guild)
             answer = await ai_text(
                 str(agent.get("instructions") or "") + "\n\nYou may answer general/random questions from your own knowledge. For Vreeobot facts, trust only supplied context; if missing, say so.",
                 prompt + ("\n\n" + context if context else ""),
