@@ -84,7 +84,11 @@ async def ai_text(instructions: str, prompt: str) -> str:
             last_error = f"Groq {model}: HTTP {status}"
             retryable = status in {429, 500, 502, 503, 504}
             if not retryable:
-                if status in {400, 401, 403, 404}:
+                # 403 is commonly a model/project permission restriction on Groq.
+                # Do not abort here: try the next configured fallback model.
+                if status == 403:
+                    break
+                if status in {400, 401, 404}:
                     raise RuntimeError(f"Groq {model} menolak request (HTTP {status}).")
                 raise RuntimeError(last_error)
 
@@ -116,7 +120,12 @@ async def db_select(table: str, query: str) -> list[dict]:
 async def database_context(guild_id: str, sources: list[str]) -> str:
     source_set = {str(x).casefold() for x in sources}
     if "database" in source_set:
-        source_set.update({"race", "standings", "driver", "team", "market", "development", "season"})
+        # "database" means the complete user-facing Vreeobot database,
+        # explicitly excluding every Development table.
+        full_db = await full_vreeobot_context(guild_id)
+        if full_db:
+            chunks.append("[VREEOBOT DATABASE - ALL NON-DEVELOPMENT DATA]\\n" + full_db)
+        source_set.discard("database")
     chunks: list[str] = []
 
     async def add(label: str, table: str, query: str, limit_chars: int = 7000):
@@ -161,6 +170,86 @@ async def database_context(guild_id: str, sources: list[str]) -> str:
     return "\n".join(chunks)[:30000]
 
 
+VREEOBOT_DATABASE_SOURCES = {
+    # Guild-scoped operational data.
+    "guilds": "?guild_id=eq.{guild_id}&limit=5",
+    "members": "?order=updated_at.desc&limit=100",
+    "guild_seasons": "?guild_id=eq.{guild_id}&limit=10",
+    "races": "?guild_id=eq.{guild_id}&order=round.desc&limit=30",
+    "race_results": "?guild_id=eq.{guild_id}&order=round.desc,pos.asc&limit=200",
+    "sessions": "?guild_id=eq.{guild_id}&order=round.desc&limit=100",
+    "session_results": "?guild_id=eq.{guild_id}&order=round.desc,pos.asc&limit=250",
+    "absences": "?guild_id=eq.{guild_id}&order=attendance_date.desc,attendance_time.desc&limit=150",
+    "calendar": "?guild_id=eq.{guild_id}&order=event_date.asc&limit=100",
+    "community_wiki": "?guild_id=eq.{guild_id}&order=updated_at.desc&limit=100",
+    "community_activity_daily": "?guild_id=eq.{guild_id}&order=activity_date.desc&limit=100",
+    "community_settings": "?guild_id=eq.{guild_id}&limit=5",
+    "autoreact_configs": "?guild_id=eq.{guild_id}&limit=50",
+    "highlight_configs": "?guild_id=eq.{guild_id}&limit=50",
+    "ticket_configs": "?guild_id=eq.{guild_id}&limit=10",
+    "ticket_categories": "?guild_id=eq.{guild_id}&limit=50",
+    "ticket_category_roles": "?guild_id=eq.{guild_id}&limit=100",
+    "ticket_logs": "?guild_id=eq.{guild_id}&order=created_at.desc&limit=100",
+    "paddock_configs": "?guild_id=eq.{guild_id}&limit=10",
+    "paddock_channels": "?guild_id=eq.{guild_id}&limit=50",
+    "paddock_stories": "?guild_id=eq.{guild_id}&order=created_at.desc&limit=100",
+    "race_news_logs": "?guild_id=eq.{guild_id}&order=created_at.desc&limit=100",
+    "race_news_queue": "?guild_id=eq.{guild_id}&order=created_at.desc&limit=50",
+    "notification_preferences": "?guild_id=eq.{guild_id}&limit=20",
+    "community_settings": "?guild_id=eq.{guild_id}&limit=5",
+    "automod_rules": "?guild_id=eq.{guild_id}&limit=50",
+    "custom_commands": "?guild_id=eq.{guild_id}&limit=50",
+    "welcome_configs": "?guild_id=eq.{guild_id}&limit=10",
+    "custom_embeds": "?guild_id=eq.{guild_id}&limit=50",
+    "polls": "?guild_id=eq.{guild_id}&order=created_at.desc&limit=50",
+    "poll_votes": "?limit=200",
+    "ai_settings": "?guild_id=eq.{guild_id}&limit=5",
+    "ai_agents": "?guild_id=eq.{guild_id}&limit=50",
+    "dashboard_configs": "?guild_id=eq.{guild_id}&limit=5",
+    "millionaire_questions": "?guild_id=eq.{guild_id}&enabled=eq.true&limit=100",
+    "millionaire_question_history": "?guild_id=eq.{guild_id}&limit=100",
+    "millionaire_runs": "?guild_id=eq.{guild_id}&order=started_at.desc&limit=50",
+    # Global Vreeobot data. Development_* is intentionally absent.
+    "seasons": "?order=season_number.desc&limit=10",
+    "teams": "?order=name.asc&limit=100",
+    "drivers": "?order=current_name.asc&limit=100",
+    "licenses": "?order=updated_at.desc&limit=100",
+    "season_scoring": "?order=season_id.desc&limit=10",
+    "season_archive": "?order=archived_at.desc&limit=100",
+    "hall_of_fame": "?order=recorded_at.desc&limit=100",
+    "market_profiles": "?order=updated_at.desc&limit=100",
+    "market_updates": "?order=created_at.desc&limit=100",
+    "market_rules": "?order=created_at.desc&limit=50",
+}
+
+# Tables intentionally excluded from AI context:
+# development_configs, development_targets, development_skills,
+# development_history, development_audit_log, migration_runs, source_snapshots.
+# The last two are infrastructure/import internals rather than user-facing Vreeobot data.
+
+def vreeobot_question(question: str) -> bool:
+    q = question.casefold()
+    terms = (
+        "vreeobot", "server", "guild", "discord", "member", "driver", "pembalap",
+        "team", "tim", "race", "balapan", "grand prix", "gp", "sprint", "qualifying",
+        "quali", "standing", "klasemen", "poin", "point", "round", "championship",
+        "juara", "market", "harga", "value", "lisensi", "license", "absence", "absen",
+        "calendar", "jadwal", "wiki", "paddock", "news", "millionaire", "poll",
+        "ticket", "attendance", "musim", "season"
+    )
+    return any(term in q for term in terms)
+
+async def full_vreeobot_context(guild_id: str) -> str:
+    chunks: list[str] = []
+    for table, query_template in VREEOBOT_DATABASE_SOURCES.items():
+        try:
+            rows = await db_select(table, query_template.format(guild_id=guild_id))
+        except Exception:
+            continue
+        if rows:
+            chunks.append(f"\\n[{table.upper()}]\\n{json.dumps(rows, ensure_ascii=False, default=str)[:2500]}")
+    return "\\n".join(chunks)[:30000]
+
 async def agent_context(guild_id: str, knowledge: list[str]) -> str:
     sources = {str(x).casefold() for x in knowledge}
     parts: list[str] = []
@@ -193,11 +282,14 @@ class AIGroup(commands.GroupCog, name="ai"):
             return
         await interaction.response.defer()
         try:
+            context = await full_vreeobot_context(gid(interaction)) if vreeobot_question(question) else ""
             answer = await ai_text(
                 "You are Vreeobot AI. Answer general questions normally from your own knowledge. "
-                "Only discuss server/Vreeobot-specific facts when the user asks about them. "
-                "Do not force server context onto unrelated questions. Do not invent server facts.",
-                question,
+                "When the question needs Vreeobot/server facts, use the supplied database context as the source of truth. "
+                "The database context contains all relevant non-Development Vreeobot data available to the bot. "
+                "Do not force server context onto unrelated questions. Do not invent Vreeobot facts. "
+                "For general questions, answer directly without mentioning the database.",
+                question + ("\\n\\nRelevant Vreeobot database context:\\n" + context if context else ""),
             )
             await interaction.followup.send(answer)
         except Exception as exc:
