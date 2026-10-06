@@ -81,15 +81,28 @@ async def ai_text(instructions: str, prompt: str) -> str:
                     return answer
                 raise RuntimeError("Groq mengembalikan respons tanpa teks.")
 
-            last_error = f"Groq {model}: HTTP {status}"
+            detail = ""
+            if isinstance(data, str):
+                try:
+                    parsed = json.loads(data)
+                    if isinstance(parsed, dict):
+                        err = parsed.get("error")
+                        if isinstance(err, dict):
+                            detail = str(err.get("message") or err.get("code") or "").strip()
+                        elif err:
+                            detail = str(err).strip()
+                except (json.JSONDecodeError, TypeError):
+                    detail = data.strip()
+            detail = " ".join(detail.split())[:500]
+            last_error = f"Groq {model}: HTTP {status}" + (f" — {detail}" if detail else "")
             retryable = status in {429, 500, 502, 503, 504}
             if not retryable:
-                # 403 is commonly a model/project permission restriction on Groq.
-                # Do not abort here: try the next configured fallback model.
+                # 403 can be model/project/account access related. Try the next model,
+                # but keep the provider's actual error so the user can diagnose the key/account.
                 if status == 403:
                     break
                 if status in {400, 401, 404}:
-                    raise RuntimeError(f"Groq {model} menolak request (HTTP {status}).")
+                    raise RuntimeError(last_error)
                 raise RuntimeError(last_error)
 
             if attempt == 0:
