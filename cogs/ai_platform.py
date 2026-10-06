@@ -18,83 +18,81 @@ def gid(i: discord.Interaction) -> str:
 
 
 async def ai_text(instructions: str, prompt: str) -> str:
-    key = os.getenv("GEMINI_AI_KEY", "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    key = os.getenv("GROQ_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("GEMINI_AI_KEY belum diset.")
+        raise RuntimeError("GROQ_API_KEY belum diset.")
 
-    primary = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-    fallback_env = os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.7-flash,gemini-3.6-flash")
+    primary = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b"
+    fallback_env = os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-20b")
     models = []
     for model in [primary, *fallback_env.split(",")]:
         model = model.strip()
         if model and model not in models:
             models.append(model)
 
-    payload = json.dumps({
-        "systemInstruction": {"parts": [{"text": instructions[:12000]}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt[:20000]}]}],
-        "generationConfig": {
-            "thinkingConfig": {"thinkingLevel": "low"},
-            "maxOutputTokens": 2500,
-        },
-    }).encode()
-
     last_error = None
     for model_index, model in enumerate(models):
+        payload = json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": instructions[:12000]},
+                {"role": "user", "content": prompt[:20000]},
+            ],
+            "reasoning_effort": "low",
+            "max_completion_tokens": 2500,
+            "temperature": 0.7,
+        }).encode()
+
         for attempt in range(2):
             req = Request(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent",
+                "https://api.groq.com/openai/v1/chat/completions",
                 data=payload,
                 method="POST",
-                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             )
 
             def call():
                 try:
-                    with urlopen(req, timeout=12) as response:
+                    with urlopen(req, timeout=10) as response:
                         return response.status, json.loads(response.read().decode())
                 except HTTPError as exc:
                     body = exc.read().decode(errors="replace")
                     return exc.code, body
                 except TimeoutError as exc:
-                    raise RuntimeError("Gemini request timeout (30 detik).") from exc
+                    raise RuntimeError("Groq request timeout (10 detik).") from exc
                 except URLError as exc:
-                    raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
+                    raise RuntimeError(f"Groq network error: {exc.reason}") from exc
 
             try:
                 status, data = await asyncio.to_thread(call)
             except RuntimeError as exc:
-                last_error = f"Gemini {model}: {exc}"
+                last_error = f"Groq {model}: {exc}"
                 if attempt == 0:
-                    await asyncio.sleep(1.0 * (2 ** model_index))
+                    await asyncio.sleep(0.6 * (2 ** model_index))
                     continue
                 break
 
             if status == 200:
-                out = []
-                for candidate in data.get("candidates", []):
-                    content = candidate.get("content") or {}
-                    for part in content.get("parts", []):
-                        text = part.get("text")
-                        if text:
-                            out.append(str(text))
-                answer = "\n".join(out)[:4000]
+                try:
+                    answer = str(data["choices"][0]["message"].get("content") or "").strip()[:4000]
+                except (KeyError, IndexError, TypeError):
+                    answer = ""
                 if answer:
                     return answer
-                raise RuntimeError("Gemini mengembalikan respons tanpa teks.")
+                raise RuntimeError("Groq mengembalikan respons tanpa teks.")
 
-            last_error = f"Gemini {model}: HTTP {status}"
+            last_error = f"Groq {model}: HTTP {status}"
             retryable = status in {429, 500, 502, 503, 504}
             if not retryable:
                 if status in {400, 401, 403, 404}:
-                    raise RuntimeError(f"Gemini {model} menolak request (HTTP {status}).")
+                    raise RuntimeError(f"Groq {model} menolak request (HTTP {status}).")
                 raise RuntimeError(last_error)
 
-            if attempt == 0 and status in {429, 500, 502, 503, 504}:
-                await asyncio.sleep(0.8 * (2 ** model_index))
+            if attempt == 0:
+                await asyncio.sleep(0.6 * (2 ** model_index))
 
     raise RuntimeError(
-        f"Semua model Gemini sementara tidak tersedia ({last_error}). Coba lagi beberapa saat lagi."
+        f"Semua model Groq sementara tidak tersedia ({last_error}). Coba lagi beberapa saat lagi."
     )
 
 async def wiki_context(guild_id: str) -> str:
@@ -203,7 +201,7 @@ class AIGroup(commands.GroupCog, name="ai"):
             )
             await interaction.followup.send(answer)
         except Exception as exc:
-            await interaction.followup.send(f"AI Gemini sementara tidak tersedia: {exc}", ephemeral=True)
+            await interaction.followup.send(f"AI Groq sementara tidak tersedia: {exc}", ephemeral=True)
 
     @app_commands.command(name="search", description="Cari knowledge server")
     async def search(self, interaction: discord.Interaction, query: str):
@@ -422,7 +420,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
             )
             await interaction.followup.send(answer)
         except Exception as exc:
-            await interaction.followup.send(f"AI Gemini sementara tidak tersedia: {exc}", ephemeral=True)
+            await interaction.followup.send(f"AI Groq sementara tidak tersedia: {exc}", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):
