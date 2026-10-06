@@ -48,7 +48,11 @@ async def ai_text(instructions: str, prompt: str) -> str:
                 "https://api.groq.com/openai/v1/chat/completions",
                 data=payload,
                 method="POST",
-                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "Vreeobot/1.0",
+                },
             )
 
             def call():
