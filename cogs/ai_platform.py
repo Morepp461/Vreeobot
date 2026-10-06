@@ -410,19 +410,15 @@ async def agent_context(guild_id: str, knowledge: list[str], question: str = "",
     return "\n\n".join(parts)[:42000]
 
 
-async def agent_context(guild_id: str, knowledge: list[str]) -> str:
-    sources = {str(x).casefold() for x in knowledge}
-    parts: list[str] = []
-    if "wiki" in sources:
-        wiki = await wiki_context(guild_id)
-        if wiki:
-            parts.append("[SERVER KNOWLEDGE]\n" + wiki)
-    db_sources = sources & {"database", "race", "standings", "driver", "team", "market", "development", "season", "attendance"}
-    if db_sources:
-        db = await database_context(guild_id, list(db_sources))
-        if db:
-            parts.append("[VREEOBOT DATABASE]\n" + db)
-    return "\n\n".join(parts)[:34000]
+async def ai_server_context(guild: discord.Guild, question: str) -> str:
+    parts = [await server_context(guild, question)]
+    db = await full_vreeobot_context(str(guild.id))
+    if db:
+        parts.append("[VREEOBOT SUPABASE SHADOW]\n" + db)
+    live_sheets = await spreadsheet_context(question)
+    if live_sheets:
+        parts.append(live_sheets)
+    return "\n\n".join(p for p in parts if p)[:42000]
 
 
 class AIGroup(commands.GroupCog, name="ai"):
