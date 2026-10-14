@@ -11,6 +11,8 @@ from urllib.error import HTTPError, URLError
 import discord
 from discord import app_commands
 from discord.ext import commands
+from admin_checks import require_admin
+
 import sheets
 from config import (
     SPREADSHEET_ID, LICENSE_SPREADSHEET_ID, LICENSE_SHEET_NAME,
@@ -562,7 +564,7 @@ class AIGroup(commands.GroupCog, name="ai"):
         )
 
     @app_commands.command(name="brain", description="Aktif/nonaktifkan AI Server Brain")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def brain(self, interaction: discord.Interaction, enabled: bool):
         row = {
             "guild_id": gid(interaction),
@@ -577,7 +579,7 @@ class AIGroup(commands.GroupCog, name="ai"):
         )
 
     @app_commands.command(name="onboarding", description="Aktif/nonaktifkan AI Member Onboarding")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def onboarding(self, interaction: discord.Interaction, enabled: bool):
         row = {"guild_id": gid(interaction), "onboarding_enabled": enabled, "updated_by": str(interaction.user.id)}
         ok = await asyncio.to_thread(sheets.supabase_upsert, "ai_settings", [row], "guild_id")
@@ -647,7 +649,7 @@ class AgentGroup(commands.GroupCog, name="agent"):
             break
 
     @app_commands.command(name="create", description="Buat custom AI Agent")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def create(
         self, interaction: discord.Interaction, name: str, instructions: str,
         trigger_mode: str = "manual", actions: str = "reply",
