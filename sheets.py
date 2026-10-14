@@ -1326,8 +1326,33 @@ def get_member_by_name(name: str) -> dict | None:
 
 
 def is_admin_member(discord_user_id: str) -> bool:
-    """Backend check: hanya member aktif dengan Role/Kategori Admin yang boleh memakai command admin."""
-    member = get_member_by_discord_id(discord_user_id)
+    """Check active admin status, preferring the live Supabase Members record.
+
+    The admin gate must not depend on SUPABASE_READ_MODE: that setting controls
+    general read migration behavior, not authorization. If Supabase is unavailable
+    or has no matching row, retain the existing Sheets fallback.
+    """
+    target_id = re.sub(r"\\D", "", str(discord_user_id))
+    if target_id and _SUPABASE_BASE:
+        sb = supabase_select(
+            "members",
+            f"?discord_user_id=eq.{urllib.parse.quote(target_id, safe='')}&select=discord_user_id,role,category,status&limit=1",
+        )
+        if isinstance(sb, list) and sb:
+            row = sb[0]
+            member = {
+                "role": str(row.get("role") or "").strip(),
+                "category": str(row.get("category") or "").strip(),
+                "status": str(row.get("status") or "").strip(),
+            }
+            if not _is_active_member(member):
+                return False
+            return (
+                member["category"].lower() == "admin"
+                or member["role"].lower() == "admin"
+            )
+
+    member = get_member_by_discord_id(target_id)
     if not member or not _is_active_member(member):
         return False
     return (
