@@ -10,6 +10,8 @@ from urllib.parse import quote
 import discord
 from discord import app_commands
 from discord.ext import commands
+from admin_checks import require_admin
+
 import sheets
 
 def q(v: str) -> str:
@@ -27,7 +29,7 @@ class WelcomeGroup(commands.GroupCog, name="welcome"):
         super().__init__()
 
     @app_commands.command(name="setup", description="Konfigurasi Welcome System Pro")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def setup(
         self,
         interaction: discord.Interaction,
@@ -53,7 +55,7 @@ class WelcomeGroup(commands.GroupCog, name="welcome"):
         await interaction.response.send_message("Welcome System disimpan." if ok else "Gagal menyimpan.", ephemeral=True)
 
     @app_commands.command(name="off", description="Matikan Welcome System")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def off(self, interaction: discord.Interaction):
         row = {"guild_id": gid(interaction), "enabled": False, "updated_by": str(interaction.user.id)}
         ok = await asyncio.to_thread(sheets.supabase_upsert, "welcome_configs", [row], "guild_id")
@@ -101,7 +103,7 @@ class EmbedGroup(commands.GroupCog, name="embed"):
         super().__init__()
 
     @app_commands.command(name="send", description="Kirim custom embed")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def send(
         self, interaction: discord.Interaction, channel: discord.TextChannel,
         title: str, description: str, color: str = "#5865F2",
@@ -130,7 +132,7 @@ class EmbedGroup(commands.GroupCog, name="embed"):
         await interaction.response.send_message("Embed terkirim.", ephemeral=True)
 
     @app_commands.command(name="save", description="Simpan custom embed untuk dipakai lagi")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def save(
         self, interaction: discord.Interaction, name: str, title: str, description: str,
         color: str = "#5865F2", footer: str = "", image_url: str = "",
@@ -167,7 +169,7 @@ class EmbedGroup(commands.GroupCog, name="embed"):
         await interaction.response.send_message("Embed tersimpan." if ok else "Gagal menyimpan embed.", ephemeral=True)
 
     @app_commands.command(name="send-saved", description="Kirim embed yang sudah disimpan")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def send_saved(self, interaction: discord.Interaction, channel: discord.TextChannel, name: str):
         rows = await asyncio.to_thread(
             sheets.supabase_select, "custom_embeds",
@@ -498,7 +500,7 @@ class PollGroup(commands.GroupCog, name="poll"):
             offset += 1000
 
     @app_commands.command(name="create", description="Buat poll dengan builder interaktif")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     @app_commands.choices(poll_type=[
         app_commands.Choice(name="Single choice", value="single"),
         app_commands.Choice(name="Multiple choice", value="multiple"),
@@ -864,7 +866,7 @@ class PollAdminGroup(commands.GroupCog, name="polladmin"):
         super().__init__()
 
     @app_commands.command(name="edit", description="Edit pengaturan dasar poll")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def edit(
         self,
         interaction: discord.Interaction,
@@ -911,7 +913,7 @@ class PollAdminGroup(commands.GroupCog, name="polladmin"):
         await interaction.response.send_message("Poll di-update.", ephemeral=True)
 
     @app_commands.command(name="results", description="Lihat hasil poll")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def results(self, interaction: discord.Interaction, poll_id: str):
         rows = await asyncio.to_thread(
             sheets.supabase_select,
@@ -933,7 +935,7 @@ class PollAdminGroup(commands.GroupCog, name="polladmin"):
         )
 
     @app_commands.command(name="close", description="Tutup poll aktif")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def close(self, interaction: discord.Interaction, poll_id: str):
         rows = await asyncio.to_thread(
             sheets.supabase_select,

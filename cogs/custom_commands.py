@@ -9,6 +9,8 @@ from urllib.parse import quote
 import discord
 from discord import app_commands
 from discord.ext import commands
+from admin_checks import require_admin
+
 import sheets
 
 TTL = 30.0
@@ -116,7 +118,7 @@ class CustomCommandGroup(commands.GroupCog, name="customcmd"):
             return
 
     @app_commands.command(name="create", description="Buat custom command !trigger")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def create(
         self,
         interaction: discord.Interaction,
@@ -148,7 +150,7 @@ class CustomCommandGroup(commands.GroupCog, name="customcmd"):
         )
 
     @app_commands.command(name="remove", description="Hapus custom command")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def remove(self, interaction: discord.Interaction, trigger: str):
         query = f"?guild_id=eq.{q(gid(interaction))}&trigger=eq.{q(trigger.casefold().strip())}"
         rows = await asyncio.to_thread(sheets.supabase_select, "custom_commands", query + "&limit=1")
@@ -160,7 +162,7 @@ class CustomCommandGroup(commands.GroupCog, name="customcmd"):
         await interaction.response.send_message("Custom command dihapus." if ok else "Gagal menghapus.", ephemeral=True)
 
     @app_commands.command(name="list", description="Lihat custom commands")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def list_commands(self, interaction: discord.Interaction):
         rows = await self.rules(gid(interaction))
         if not rows:

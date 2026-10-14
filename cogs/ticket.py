@@ -8,6 +8,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 from premium_data import record_development_event
 
@@ -769,7 +771,7 @@ class Ticket(commands.GroupCog, name="ticket"):
     # ---------- Setup channel ----------
 
     @app_commands.command(name="set-channel", description="KHUSUS ADMIN. Channel tempat semua thread tiket dibuat")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_ticket_config, str(interaction.guild_id), channel_id=channel.id)
@@ -782,7 +784,7 @@ class Ticket(commands.GroupCog, name="ticket"):
 
     @app_commands.command(name="category-add", description="KHUSUS ADMIN. Tambah/update kategori tiket")
     @app_commands.describe(nama="Nama kategori, contoh: Development", emoji="Emoji buat kategori ini (opsional)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def category_add(self, interaction: discord.Interaction, nama: str, emoji: str = ""):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_ticket_category, str(interaction.guild_id), nama, emoji)
@@ -792,7 +794,7 @@ class Ticket(commands.GroupCog, name="ticket"):
         )
 
     @app_commands.command(name="category-remove", description="KHUSUS ADMIN. Hapus kategori tiket")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def category_remove(self, interaction: discord.Interaction, nama: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         removed = await asyncio.to_thread(sheets.remove_ticket_category, str(interaction.guild_id), nama)
@@ -824,7 +826,7 @@ class Ticket(commands.GroupCog, name="ticket"):
     # ---------- Role per kategori ----------
 
     @app_commands.command(name="role-add", description="KHUSUS ADMIN. Role yang otomatis ditambahin ke thread buat kategori ini")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def role_add(self, interaction: discord.Interaction, kategori: str, role: discord.Role):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -838,7 +840,7 @@ class Ticket(commands.GroupCog, name="ticket"):
         await interaction.followup.send(f"{role.mention} ditambahin ke kategori **{kategori}** ✅", ephemeral=True)
 
     @app_commands.command(name="role-remove", description="KHUSUS ADMIN. Lepas role dari kategori tiket")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def role_remove(self, interaction: discord.Interaction, kategori: str, role: discord.Role):
         await interaction.response.defer(ephemeral=True, thinking=False)
         removed = await asyncio.to_thread(
@@ -852,7 +854,7 @@ class Ticket(commands.GroupCog, name="ticket"):
     # ---------- Panel & penutupan tiket ----------
 
     @app_commands.command(name="panel", description="KHUSUS ADMIN. Post/refresh dropdown pembuka tiket ke channel tiket")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def panel(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)

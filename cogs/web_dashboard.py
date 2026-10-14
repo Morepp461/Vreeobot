@@ -13,6 +13,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 
 
@@ -308,7 +310,7 @@ sections.forEach(s=>obs.observe(s));
         return _security_headers(response)
 
     @app_commands.command(name="web-setup", description="Buat/config Web Dashboard")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def web_setup(
         self,
         interaction: discord.Interaction,

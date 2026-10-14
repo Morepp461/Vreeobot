@@ -9,6 +9,8 @@ from datetime import timedelta
 import discord
 from discord import app_commands
 from discord.ext import commands
+from admin_checks import require_admin
+
 import sheets
 
 TRIGGERS = {"keyword", "regex", "invite", "mention_spam"}
@@ -130,7 +132,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
                 break
 
     @app_commands.command(name="add", description="Tambah AutoMod rule tanpa batas jumlah")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def add(
         self,
         interaction: discord.Interaction,
@@ -166,7 +168,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         await interaction.response.send_message(f"AutoMod {name} {'dibuat' if ok else 'gagal disimpan'}.", ephemeral=True)
 
     @app_commands.command(name="remove", description="Hapus AutoMod rule")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def remove(self, interaction: discord.Interaction, name: str):
         query = f"?guild_id=eq.{q(gid(interaction))}&name=eq.{q(name.strip())}"
         rows = await asyncio.to_thread(sheets.supabase_select, "automod_rules", query + "&limit=1")
@@ -178,7 +180,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         await interaction.response.send_message("Rule dihapus." if ok else "Gagal menghapus rule.", ephemeral=True)
 
     @app_commands.command(name="list", description="Lihat AutoMod rules aktif")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def list_rules(self, interaction: discord.Interaction):
         rows = await self.rules(gid(interaction))
         if not rows:
@@ -190,7 +192,7 @@ class AutoModGroup(commands.GroupCog, name="automod"):
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
     @app_commands.command(name="toggle", description="Aktif/nonaktifkan AutoMod rule")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def toggle(self, interaction: discord.Interaction, name: str, enabled: bool):
         query = f"?guild_id=eq.{q(gid(interaction))}&name=eq.{q(name.strip())}"
         rows = await asyncio.to_thread(sheets.supabase_select, "automod_rules", query + "&limit=1")

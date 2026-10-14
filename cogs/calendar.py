@@ -6,6 +6,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 from premium_graphics import render_calendar
 
@@ -38,7 +40,7 @@ class Calendar(commands.GroupCog, name="calendar"):
 
     @app_commands.command(name="setup", description="KHUSUS ADMIN. Input jadwal 1 season sekaligus (timpa yang lama)")
     @app_commands.describe(rounds='Format: "1:Monaco, 2:Silverstone, 3:Suzuka" (pisah koma, round:sirkuit)')
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def setup(self, interaction: discord.Interaction, rounds: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         parsed = _parse_rounds(rounds)
@@ -111,7 +113,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         await interaction.followup.send(f"🏁 **Round {match['round']}: {match['circuit']}**")
 
     @app_commands.command(name="next", description="Maju ke round berikutnya (abis race selesai)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def next_round(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -135,7 +137,7 @@ class Calendar(commands.GroupCog, name="calendar"):
         await interaction.followup.send(f"Maju ke **Round {next_r['round']}: {next_r['circuit']}** ✅", ephemeral=True)
 
     @app_commands.command(name="set-current", description="Loncat langsung ke round tertentu")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_current(self, interaction: discord.Interaction, round: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -152,7 +154,7 @@ class Calendar(commands.GroupCog, name="calendar"):
 
     @app_commands.command(name="edit", description="KHUSUS ADMIN. Edit sirkuit buat 1 round (misal kalau ada typo)")
     @app_commands.describe(round="Nomor round yang mau diedit", circuit="Nama sirkuit yang baru")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def edit(self, interaction: discord.Interaction, round: str, circuit: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -167,7 +169,7 @@ class Calendar(commands.GroupCog, name="calendar"):
 
     @app_commands.command(name="add", description="KHUSUS ADMIN. Tambah 1 round baru tanpa nimpa yang lain")
     @app_commands.describe(round="Nomor round baru", circuit="Nama sirkuit")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def add(self, interaction: discord.Interaction, round: str, circuit: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -186,7 +188,7 @@ class Calendar(commands.GroupCog, name="calendar"):
 
     @app_commands.command(name="remove", description="KHUSUS ADMIN. Hapus 1 round dari jadwal")
     @app_commands.describe(round="Nomor round yang mau dihapus")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def remove(self, interaction: discord.Interaction, round: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)

@@ -6,6 +6,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 
 
@@ -86,14 +88,14 @@ class Highlight(commands.GroupCog, name="highlight"):
             pass
 
     @app_commands.command(name="set-channel", description="Set channel tujuan repost highlight")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), highlight_channel_id=channel.id)
         await interaction.followup.send(f"Channel highlight di-set ke {channel.mention} ✅", ephemeral=True)
 
     @app_commands.command(name="watch", description="Pantau 1 channel: pesan yang reaksinya nyampe threshold otomatis di-repost")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def watch(self, interaction: discord.Interaction, channel: discord.TextChannel, threshold: app_commands.Range[int, 1, 100] = 5):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -104,7 +106,7 @@ class Highlight(commands.GroupCog, name="highlight"):
         )
 
     @app_commands.command(name="unwatch", description="Berhenti pantau 1 channel")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def unwatch(self, interaction: discord.Interaction, channel: discord.TextChannel):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)

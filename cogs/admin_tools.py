@@ -7,6 +7,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 from championship_chance_data import set_config
 from cogs.championship_chance import _calculate, _season_number
@@ -28,7 +30,7 @@ class AdminTools(commands.Cog):
     )
 
     @admin.command(name="data-audit", description="Cari mismatch data Members, Race, Market, dan Calendar.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def data_audit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
         guild_id = str(interaction.guild_id)
@@ -162,7 +164,7 @@ class AdminTools(commands.Cog):
             ephemeral=True,
         )
     @admin.command(name="health", description="Cek kesehatan komponen utama Vreeo.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def health(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
         guild_id = str(interaction.guild_id)
