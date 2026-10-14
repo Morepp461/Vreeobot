@@ -6,6 +6,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 
 
@@ -17,28 +19,28 @@ class Settings(commands.GroupCog, name="absen"):
         super().__init__()
 
     @app_commands.command(name="set-channel", description="Set channel tempat tombol absen otomatis muncul tiap jam 6 pagi")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), channel_id=channel.id)
         await interaction.followup.send(f"Channel absen di-set ke {channel.mention} ✅", ephemeral=True)
 
     @app_commands.command(name="set-role", description="Set role yang bakal di-tag tiap absen muncul + wajib absen (buat reminder)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_role(self, interaction: discord.Interaction, role: discord.Role):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), role_id=role.id)
         await interaction.followup.send(f"Role di-set ke {role.mention} ✅ (bakal di-tag tiap absen muncul)", ephemeral=True)
 
     @app_commands.command(name="set-message", description="Custom teks pesan absen (yang muncul di atas tombol)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_message(self, interaction: discord.Interaction, pesan: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), absen_message=pesan)
         await interaction.followup.send(f"Pesan absen di-set jadi:\n> {pesan}", ephemeral=True)
 
     @app_commands.command(name="set-reminder", description="Aktifkan reminder DM jam sekian (WIB) buat yang belum absen")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_reminder(
         self,
         interaction: discord.Interaction,
@@ -56,7 +58,7 @@ class Settings(commands.GroupCog, name="absen"):
         await interaction.followup.send(f"Reminder di-set jam {jam:02d}:{menit:02d} WIB ✅", ephemeral=True)
 
     @app_commands.command(name="reminder-off", description="Matikan reminder DM")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def reminder_off(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=False)
         await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), reminder_enabled="FALSE")
@@ -85,7 +87,7 @@ class Settings(commands.GroupCog, name="absen"):
         )
 
     @app_commands.command(name="post-now", description="[Testing] Munculin tombol absen sekarang, tanpa nunggu jam 6 pagi")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def post_now(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=False, thinking=False)
         guild_id = str(interaction.guild_id)
