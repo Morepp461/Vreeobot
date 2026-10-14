@@ -6,6 +6,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from admin_checks import require_admin
+
 import sheets
 
 
@@ -61,7 +63,7 @@ class AutoReact(commands.GroupCog, name="autoreact"):
                 continue
 
     @app_commands.command(name="set", description="Set daftar emoji auto-react di 1 channel (ganti yang lama, pisah spasi)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_channel(self, interaction: discord.Interaction, channel: discord.TextChannel, emojis: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         emoji_list = _parse_emojis(emojis)
@@ -79,7 +81,7 @@ class AutoReact(commands.GroupCog, name="autoreact"):
         )
 
     @app_commands.command(name="add-emoji", description="Tambah 1+ emoji ke channel yang udah ada auto-react-nya")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def add_emoji(self, interaction: discord.Interaction, channel: discord.TextChannel, emoji: str):
         await interaction.response.defer(ephemeral=True, thinking=False)
         new_emoji = _parse_emojis(emoji)
@@ -100,7 +102,7 @@ class AutoReact(commands.GroupCog, name="autoreact"):
         )
 
     @app_commands.command(name="remove-channel", description="Matiin auto-react di 1 channel")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def remove_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
