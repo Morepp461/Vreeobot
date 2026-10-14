@@ -6,6 +6,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 
 MEDALS = ["🥇", "🥈", "🥉"]
@@ -142,7 +144,7 @@ class Market(commands.GroupCog, name="market"):
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="resync-race-scores", description="Hitung ulang Performance dan Achievement dari data race yang tersimpan.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def resync_race_scores(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
@@ -176,7 +178,7 @@ class Market(commands.GroupCog, name="market"):
             ephemeral=True,
         )
     @app_commands.command(name="backfill-resync-news", description="Buat berita Paddock dari hasil resync Market terakhir.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def backfill_resync_news(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
