@@ -1332,7 +1332,7 @@ def is_admin_member(discord_user_id: str) -> bool:
     general read migration behavior, not authorization. If Supabase is unavailable
     or has no matching row, retain the existing Sheets fallback.
     """
-    target_id = re.sub(r"\\D", "", str(discord_user_id))
+    target_id = re.sub(r"\D", "", str(discord_user_id))
     if target_id and _SUPABASE_BASE:
         sb = supabase_select(
             "members",
