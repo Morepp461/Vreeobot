@@ -7,6 +7,8 @@ import discord
 from discord.ext import commands, tasks
 from discord import app_commands
 
+from admin_checks import require_admin
+
 import sheets
 from paddock_data import (
     add_paddock_channel,
@@ -271,7 +273,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         await self.bot.wait_until_ready()
 
     @app_commands.command(name="add-source", description="Tambah channel sumber Paddock.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def add_source(
         self,
         interaction: discord.Interaction,
@@ -293,7 +295,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         ))
 
     @app_commands.command(name="remove-source", description="Hapus channel sumber Paddock.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def remove_source(
         self,
         interaction: discord.Interaction,
@@ -311,7 +313,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         ))
 
     @app_commands.command(name="add-output", description="Tambah channel output Paddock.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def add_output(
         self,
         interaction: discord.Interaction,
@@ -332,7 +334,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         ))
 
     @app_commands.command(name="remove-output", description="Hapus channel output Paddock.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def remove_output(
         self,
         interaction: discord.Interaction,
@@ -350,7 +352,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         ))
 
     @app_commands.command(name="status", description="Lihat konfigurasi Paddock News.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def status(self, interaction: discord.Interaction):
         await interaction.response.send_message("⏳ Membaca status Paddock...", ephemeral=True)
         guild_id = str(interaction.guild_id)
@@ -410,7 +412,7 @@ class PaddockNews(commands.GroupCog, name="paddock"):
         name="backfill-race",
         description="Generate missing Paddock stories for an existing race.",
     )
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def backfill_race(
         self,
         interaction: discord.Interaction,
