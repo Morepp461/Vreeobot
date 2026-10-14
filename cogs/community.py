@@ -10,6 +10,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from admin_checks import require_admin
+
 import sheets
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -67,7 +69,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
         super().__init__()
 
     @app_commands.command(name="add", description="Tambah artikel ke Server Wiki")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def add(self, interaction: discord.Interaction, title: str, content: str, category: str = "General", tags: str = ""):
         if len(title.strip()) < 2 or len(content.strip()) < 2:
             await interaction.response.send_message("Judul dan isi terlalu pendek.", ephemeral=True)
@@ -93,7 +95,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
         await interaction.response.send_message(f"Wiki `{slug}` {'berhasil dibuat' if ok else 'gagal disimpan'}.", ephemeral=True)
 
     @app_commands.command(name="edit", description="Edit artikel Server Wiki")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def edit(self, interaction: discord.Interaction, slug: str, content: str, category: str = "General", tags: str = ""):
         if len(content) > MAX_WIKI_CONTENT:
             await interaction.response.send_message(f"Isi maksimal {MAX_WIKI_CONTENT} karakter.", ephemeral=True)
@@ -116,7 +118,7 @@ class WikiGroup(commands.GroupCog, name="wiki"):
         await interaction.response.send_message("Artikel di-update." if ok else "Gagal update artikel.", ephemeral=True)
 
     @app_commands.command(name="delete", description="Hapus artikel Server Wiki")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def delete(self, interaction: discord.Interaction, slug: str):
         guild_id = _gid(interaction)
         slug = _slugify(slug)
@@ -295,7 +297,7 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         await interaction.response.send_message(embed=await self._build_digest(_gid(interaction)))
 
     @app_commands.command(name="setup", description="Set channel dan jadwal digest aktivitas otomatis")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def setup(self, interaction: discord.Interaction, channel: discord.TextChannel, weekday: app_commands.Range[int,0,6] = 1, hour: app_commands.Range[int,0,23] = 9):
         ok = await asyncio.to_thread(
             sheets.supabase_upsert,
@@ -310,7 +312,7 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         await interaction.response.send_message(f"Activity digest {'diaktifkan' if ok else 'gagal disimpan'} di {channel.mention}, setiap {days[weekday]} jam {hour:02d}:00 WIB.", ephemeral=True)
 
     @app_commands.command(name="off", description="Matikan digest aktivitas otomatis")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def off(self, interaction: discord.Interaction):
         ok = await asyncio.to_thread(
             sheets.supabase_upsert,
