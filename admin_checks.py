@@ -17,18 +17,17 @@ def require_admin(**discord_permissions: bool):
         if interaction.guild_id is None:
             return False
 
-        if await asyncio.to_thread(sheets.is_admin_member, str(interaction.user.id)):
-            return True
-
         permissions = getattr(interaction, "permissions", None)
         if permissions is None:
             permissions = getattr(interaction.user, "guild_permissions", None)
-        if permissions is None:
-            return False
-
-        return all(
+        if permissions is not None and all(
             getattr(permissions, name, False) == required
             for name, required in discord_permissions.items()
+        ):
+            return True
+
+        return await asyncio.to_thread(
+            sheets.is_admin_member, str(interaction.user.id)
         )
 
     return app_commands.check(predicate)
