@@ -7,6 +7,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 from race_results_data import delete_race, find_race_by_hash, make_import_hash, save_race
 from race_sessions_data import delete_session, find_session_by_hash, find_session_by_event, get_session_results, save_session
@@ -1395,7 +1397,7 @@ class RaceResults(commands.GroupCog, name="race"):
         super().__init__()
 
     @app_commands.command(name="reset", description="Reset race result yang sudah tersimpan.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     @app_commands.describe(race_id="Race ID dari hasil import, contoh R20260925163000-ABC123")
     async def reset_result(self, interaction: discord.Interaction, race_id: str):
         race_id = race_id.strip()
@@ -1507,7 +1509,7 @@ class RaceResults(commands.GroupCog, name="race"):
         view.message = message
 
     @app_commands.command(name="reset-session", description="Reset qualification atau sprint yang sudah diimport.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     @app_commands.describe(session_id="ID session")
     async def reset_session(self, interaction, session_id: str):
         await interaction.response.defer(ephemeral=True)
@@ -1539,21 +1541,21 @@ class RaceResults(commands.GroupCog, name="race"):
         )
 
     @app_commands.command(name="qual", description="Input hasil qualification secara manual.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     @app_commands.describe(division="Divisi", round_no="Round")
     @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
     async def import_qualification(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99]):
         await _start_manual_input(interaction, division, round_no, "QUALIFICATION")
 
     @app_commands.command(name="sprint", description="Input hasil sprint secara manual.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     @app_commands.describe(division="Divisi", round_no="Round")
     @app_commands.choices(division=[app_commands.Choice(name="Premio", value="Premio"), app_commands.Choice(name="Zwei", value="Zwei")])
     async def import_sprint(self, interaction: discord.Interaction, division: app_commands.Choice[str], round_no: app_commands.Range[int, 1, 99]):
         await _start_manual_input(interaction, division, round_no, "SPRINT")
 
     @app_commands.command(name="import", description="Input hasil race secara manual.")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     @app_commands.describe(division="Divisi race", round_no="Round/putaran race")
     @app_commands.choices(
         division=[
