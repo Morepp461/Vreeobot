@@ -3,6 +3,8 @@ import asyncio, json, random, uuid
 import discord
 from discord import app_commands
 from discord.ext import commands
+from admin_checks import require_admin
+
 import sheets
 
 PRIZES={1:1000,2:2000,3:5000,4:10000,5:25000,6:50000,7:100000,8:250000,9:500000,10:1000000,11:2500000,12:5000000,13:10000000,14:25000000,15:50000000,16:100000000,17:250000000,18:500000000,19:750000000,20:1000000000}
@@ -195,7 +197,7 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if not rows:await i.response.send_message("Belum ada statistik.",ephemeral=True);return
         await i.response.send_message(f"🏆 Stats\nGame: {len(rows)}\nMenang: {sum(x.get('status')=='won' for x in rows)}\nLevel tertinggi: {max(int(x['current_level']) for x in rows)}\nHadiah tertinggi: Rp{max(int(x['current_prize']) for x in rows):,}".replace(",","."),ephemeral=True)
     @app_commands.command(name="question-add",description="Admin: tambah pertanyaan")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     @app_commands.choices(category=[app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football"),app_commands.Choice(name="Lore",value="lore")])
     async def question_add(self,i,category: app_commands.Choice[str],level:app_commands.Range[int,1,20],question:str,option_a:str,option_b:str,option_c:str,option_d:str,correct:app_commands.Range[int,1,4],explanation:str="",source_url:str=""):
         oo=[option_a.strip(),option_b.strip(),option_c.strip(),option_d.strip()]
@@ -204,7 +206,7 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         question_guild=gid(i); r={"guild_id":question_guild,"category":category.value,"level":level,"question":question.strip(),"options":oo,"correct_index":correct-1,"explanation":explanation.strip(),"source_url":source_url.strip() or None,"enabled":True,"created_by":str(i.user.id),"updated_by":str(i.user.id)}
         await i.response.send_message("Pertanyaan ditambahkan." if await sbup("millionaire_questions",[r],"id") else "Gagal menambah.",ephemeral=True)
     @app_commands.command(name="question-edit",description="Admin: edit pertanyaan")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def question_edit(self,i,question_id:str,question:str="",option_a:str="",option_b:str="",option_c:str="",option_d:str="",correct:int=0,explanation:str="",source_url:str=""):
         try: qid=str(uuid.UUID(question_id.strip()))
         except ValueError: await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
@@ -224,7 +226,7 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if source_url is not None:r["source_url"]=source_url.strip() or None
         r["updated_by"]=str(i.user.id); await i.response.send_message("Pertanyaan di-update." if await sbup("millionaire_questions",[r],"id") else "Gagal update.",ephemeral=True)
     @app_commands.command(name="question-delete",description="Admin: hapus pertanyaan")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     async def question_delete(self,i,question_id:str):
         try: qid=str(uuid.UUID(question_id.strip()))
         except ValueError: await i.response.send_message("ID pertanyaan harus UUID yang valid.",ephemeral=True); return
@@ -233,7 +235,7 @@ class Millionaire(commands.GroupCog,name="millionaire"):
         if not rows[0].get("guild_id") or str(rows[0]["guild_id"])!=gid(i): await i.response.send_message("Soal global bawaan tidak bisa dihapus dari admin server. Hapus hanya soal buatan server ini.",ephemeral=True); return
         ok=await asyncio.to_thread(sheets.supabase_delete,"millionaire_questions",f"?id=eq.{qid}"); await i.response.send_message("Pertanyaan dihapus." if ok else "Gagal menghapus.",ephemeral=True)
     @app_commands.command(name="question-list",description="Admin: jumlah soal per level")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @require_admin(manage_guild=True)
     @app_commands.choices(category=[app_commands.Choice(name="F1",value="f1"),app_commands.Choice(name="MotoGP",value="motogp"),app_commands.Choice(name="Sepak Bola",value="football"),app_commands.Choice(name="Lore",value="lore")])
     async def question_list(self,i,category: app_commands.Choice[str]):
         gf=f"&guild_id=eq.{gid(i)}" if category.value=="lore" else f"&or=(guild_id.is.null,guild_id.eq.{gid(i)})";rows=await sbget("millionaire_questions",f"?category=eq.{category.value}{gf}&select=level,id&order=level,id&limit=1000");c={x:0 for x in range(1,21)}
