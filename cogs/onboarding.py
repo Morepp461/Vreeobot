@@ -6,6 +6,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from admin_checks import require_admin
+
 import sheets
 
 
@@ -59,7 +61,7 @@ class Onboarding(commands.GroupCog, name="onboarding"):
             pass  # DM member ditutup, skip aja
 
     @app_commands.command(name="toggle", description="Nyalain/matiin DM onboarding otomatis buat member baru")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def toggle(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
@@ -71,7 +73,7 @@ class Onboarding(commands.GroupCog, name="onboarding"):
         await interaction.followup.send(f"DM onboarding otomatis {status}", ephemeral=True)
 
     @app_commands.command(name="set-message", description="Custom isi pesan DM onboarding (buka form)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def set_message(self, interaction: discord.Interaction):
         guild_id = str(interaction.guild_id)
         cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
@@ -79,7 +81,7 @@ class Onboarding(commands.GroupCog, name="onboarding"):
         await interaction.response.send_modal(OnboardingMessageModal(current or sheets.DEFAULT_ONBOARDING_MESSAGE))
 
     @app_commands.command(name="preview", description="Lihat preview pesan onboarding (dikirim ke DM kamu sendiri)")
-    @app_commands.checks.has_permissions(administrator=True)
+    @require_admin(administrator=True)
     async def preview(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=False)
         guild_id = str(interaction.guild_id)
