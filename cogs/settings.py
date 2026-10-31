@@ -183,7 +183,9 @@ class Settings(commands.GroupCog, name="absen"):
         for b in data:
             e, ms, hits = b["event"], b["members"], b["absences"]
             present = {str(x["discord_user_id"]) for x in hits}; slots += len(ms); attended += len(present)
-            lines.append("\n" + (e.get("message") or e["id"][:8]) + ": " + str(len(present)) + "/" + str(len(ms)) + " hadir")
+            unique_members.update(str(m["discord_user_id"]) for m in ms)
+            pct = round(len(present) / len(ms) * 100) if ms else 0
+            lines.append("\n" + (e.get("message") or e["id"][:8]) + ": " + str(len(present)) + "/" + str(len(ms)) + " hadir (" + str(pct) + "%)")
             lines.append("Hadir: " + (", ".join(m["nickname"] for m in ms if str(m["discord_user_id"]) in present) or "-"))
             lines.append("Belum: " + (", ".join(m["nickname"] for m in ms if str(m["discord_user_id"]) not in present) or "-"))
         lines.insert(1, "Member unik: " + str(len(unique_members)) + " | Total slot hadir: " + str(attended) + "/" + str(slots))
