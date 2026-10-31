@@ -156,7 +156,7 @@ def upload_reminder_image(guild_id, content, content_type):
         "Cache-Control": "3600"
     }
     try:
-        with urlopen(Request(url, data=content, method="PUT", headers=headers), timeout=45) as response:
+        with urlopen(Request(url, data=content, method="POST", headers=headers), timeout=45) as response:
             if response.status not in (200, 201):
                 raise AttendanceError("Upload gambar gagal (HTTP " + str(response.status) + ").")
         return BASE.rsplit("/rest/v1", 1)[0] + "/storage/v1/object/public/attendance-reminders/" + path + "?v=" + str(int(datetime.now(timezone.utc).timestamp()))
