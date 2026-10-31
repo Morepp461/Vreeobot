@@ -103,6 +103,9 @@ class Settings(commands.GroupCog, name="absen"):
                 allowed_mentions=discord.AllowedMentions(roles=roles, users=False, everyone=False))
             await asyncio.to_thread(store.set_message_id, event["id"], str(posted.id)); self.bot.add_view(view)
         except Exception as exc:
+            if event:
+                try: await asyncio.to_thread(store.delete_event, event["id"])
+                except Exception: pass
             await interaction.followup.send("Gagal membuat absensi: " + str(exc)[:300], ephemeral=True); return
         await interaction.followup.send("Absensi diposting di " + channel.mention + ". Ditutup " +
             closes.strftime("%d-%m-%Y %H:%M WIB") + ". Target " + str(len(members)) + " member.", ephemeral=True)
@@ -137,6 +140,13 @@ class Settings(commands.GroupCog, name="absen"):
         await interaction.response.defer(ephemeral=True)
         await asyncio.to_thread(store.save_config, str(interaction.guild_id), reminder_hour=jam, reminder_minute=menit, reminder_enabled=True)
         await interaction.followup.send("Reminder aktif pukul %02d:%02d WIB." % (jam, menit), ephemeral=True)
+
+    @app_commands.command(name="reminder-off", description="Matikan reminder absensi")
+    @require_admin(administrator=True)
+    async def reminder_off(self, interaction):
+        await interaction.response.defer(ephemeral=True)
+        await asyncio.to_thread(store.save_config, str(interaction.guild_id), reminder_enabled=False)
+        await interaction.followup.send("Reminder absensi dimatikan.", ephemeral=True)
 
     @app_commands.command(name="status", description="Lihat status absensi")
     async def status(self, interaction):
