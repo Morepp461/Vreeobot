@@ -1,12 +1,14 @@
 from __future__ import annotations
 import json, os
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 BASE = os.getenv("SUPABASE_URL", "").strip().rstrip("/") + "/rest/v1"
 KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+WIB = ZoneInfo("Asia/Jakarta")
 
 class AttendanceError(RuntimeError): pass
 class DuplicateAttendance(AttendanceError): pass
@@ -72,7 +74,9 @@ def create_event(guild_id, guild_name, channel_id, message, role_ids, members, c
         "closes_at": closes_at.astimezone(timezone.utc).isoformat(), "status": "OPEN"
     }, prefer="return=representation")
     event = made[0]
-    snapshot = [{"event_id": event["id"], **m} for m in members]
+    snapshot = [{"event_id": event["id"], "discord_user_id": m["discord_user_id"],
+        "nickname": m["nickname"], "username": m["username"],
+        "role_ids": m["role_ids"], "role_names": m["role_names"]} for m in members]
     try:
         for i in range(0, len(snapshot), 200):
             req("POST", "attendance_event_members", snapshot[i:i+200], prefer="return=minimal")
@@ -98,13 +102,20 @@ def close_event(event_id):
     req("PATCH", "attendance_events", {"status": "CLOSED", "closed_at": datetime.now(timezone.utc).isoformat()},
         query="?id=eq." + quote(event_id) + "&status=eq.OPEN", prefer="return=minimal")
 
+def delete_event(event_id):
+    req("DELETE", "attendance_events", query="?id=eq." + quote(event_id), prefer="return=minimal")
+
 def close_expired():
     now = datetime.now(timezone.utc)
+    closed = []
     for item in open_events():
         try:
             closes = datetime.fromisoformat(item["closes_at"].replace("Z", "+00:00"))
-            if closes <= now: close_event(item["id"])
+            if closes <= now:
+                close_event(item["id"])
+                closed.append(item)
         except (KeyError, ValueError): continue
+    return closed
 
 def checkin(event_id, member):
     item = event(event_id)
@@ -114,15 +125,17 @@ def checkin(event_id, member):
         close_event(event_id)
         return "closed"
     eligible = rows("attendance_event_members", "?event_id=eq." + quote(event_id) +
-                    "&discord_user_id=eq." + quote(member["discord_user_id"]) + "&select=id&limit=1")
+                    "&discord_user_id=eq." + quote(member["discord_user_id"]) + "&select=role_names&limit=1")
     if not eligible: return "not_eligible"
+    role_name = ", ".join(eligible[0].get("role_names") or []) or "-"
+    now = datetime.now(WIB)
     try:
         req("POST", "absences", {
             "guild_id": item["guild_id"], "event_id": event_id, "season_id": item["season_id"],
-            "absen_day": event_id, "attendance_date": datetime.now().date().isoformat(),
-            "attendance_time": datetime.now().strftime("%H:%M:%S"),
-            "nickname": member["nickname"], "username": member["username"],
-            "discord_user_id": member["discord_user_id"], "role_name": member["role_name"]
+            "absen_day": event_id, "attendance_date": now.date().isoformat(),
+            "attendance_time": now.strftime("%H:%M:%S"), "nickname": member["nickname"],
+            "username": member["username"], "discord_user_id": member["discord_user_id"],
+            "role_name": role_name
         }, prefer="return=minimal")
     except DuplicateAttendance: return "duplicate"
     return "success"
