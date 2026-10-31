@@ -92,6 +92,7 @@ class Settings(commands.GroupCog, name="absen"):
         cfg = await asyncio.to_thread(store.config, str(guild.id))
         message = (pesan or cfg.get("absen_message") or "Silakan check-in sebelum waktu penutupan.").strip()
         event = None
+        posted = None
         try:
             event = await asyncio.to_thread(store.create_event, str(guild.id), guild.name, str(channel.id),
                 message, ids, list(members.values()), closes, str(interaction.user.id))
@@ -103,6 +104,9 @@ class Settings(commands.GroupCog, name="absen"):
                 allowed_mentions=discord.AllowedMentions(roles=roles, users=False, everyone=False))
             await asyncio.to_thread(store.set_message_id, event["id"], str(posted.id)); self.bot.add_view(view)
         except Exception as exc:
+            if posted:
+                try: await posted.delete()
+                except discord.HTTPException: pass
             if event:
                 try: await asyncio.to_thread(store.delete_event, event["id"])
                 except Exception: pass
@@ -173,14 +177,16 @@ class Settings(commands.GroupCog, name="absen"):
             data = await asyncio.to_thread(bundles, events)
         except Exception as exc: await interaction.followup.send("Rekap gagal: " + str(exc)[:300], ephemeral=True); return
         if not data: await interaction.followup.send("Tidak ada event pada rentang tanggal tersebut.", ephemeral=True); return
-        slots = attended = 0; lines = ["REKAP ABSENSI " + mulai + " s.d. " + sampai]
+        slots = attended = 0
+        unique_members = set()
+        lines = ["REKAP ABSENSI " + mulai + " s.d. " + sampai]
         for b in data:
             e, ms, hits = b["event"], b["members"], b["absences"]
             present = {str(x["discord_user_id"]) for x in hits}; slots += len(ms); attended += len(present)
             lines.append("\n" + (e.get("message") or e["id"][:8]) + ": " + str(len(present)) + "/" + str(len(ms)) + " hadir")
             lines.append("Hadir: " + (", ".join(m["nickname"] for m in ms if str(m["discord_user_id"]) in present) or "-"))
             lines.append("Belum: " + (", ".join(m["nickname"] for m in ms if str(m["discord_user_id"]) not in present) or "-"))
-        lines.insert(1, "Total slot kehadiran: " + str(attended) + "/" + str(slots))
+        lines.insert(1, "Member unik: " + str(len(unique_members)) + " | Total slot hadir: " + str(attended) + "/" + str(slots))
         output = "\n".join(lines)
         for i in range(0, len(output), 1850): await interaction.followup.send(output[i:i+1850], ephemeral=True)
 
