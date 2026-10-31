@@ -45,9 +45,9 @@ jobs:
               assert "gambar" in {parameter.name for parameter in reminder.parameters}, "Reminder banner attachment option missing"
               class FakeMember:
                   def __init__(self, user_id): self.mention = "<@%d>" % user_id
-              chunks = mention_chunks([FakeMember(i) for i in range(150)])
+              chunks = mention_chunks([FakeMember(i) for i in range(300)])
               assert len(chunks) > 1, "Reminder mentions must split before Discord's message limit"
-              assert sum(len(" ".join(member.mention for member in chunk)) for chunk in chunks) <= 150 * 20
+              assert sum(len(" ".join(member.mention for member in chunk)) for chunk in chunks) <= 300 * 20
               await bot.close()
           asyncio.run(main())
           print("attendance command tree OK")
