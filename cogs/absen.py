@@ -32,10 +32,8 @@ class AbsenView(discord.ui.View):
         except Exception as exc:
             await interaction.followup.send("Gagal menyimpan absensi: " + str(exc)[:300], ephemeral=True)
             return
-        text = {"success": "Check-in berhasil dicatat.",
-                "duplicate": "Kamu sudah tercatat hadir di event ini.",
-                "closed": "Absensi event ini sudah ditutup.",
-                "not_eligible": "Role kamu tidak termasuk target absensi event ini."}
+        text = {"success": "Check-in berhasil dicatat.", "duplicate": "Kamu sudah tercatat hadir di event ini.",
+                "closed": "Absensi event ini sudah ditutup.", "not_eligible": "Role kamu tidak termasuk target absensi event ini."}
         await interaction.followup.send(text.get(result, "Check-in gagal."), ephemeral=True)
 
 class Absen(commands.Cog):
@@ -52,7 +50,17 @@ class Absen(commands.Cog):
 
     @tasks.loop(seconds=30)
     async def close_expired(self):
-        try: await asyncio.to_thread(store.close_expired)
+        try:
+            closed = await asyncio.to_thread(store.close_expired)
+            for event in closed:
+                guild = self.bot.get_guild(int(event["guild_id"]))
+                channel = guild.get_channel(int(event["channel_id"])) if guild else None
+                if channel and event.get("message_id"):
+                    try:
+                        message = await channel.fetch_message(int(event["message_id"]))
+                        await message.edit(view=None)
+                    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                        pass
         except Exception as exc: print("ABSEN AUTO-CLOSE FAILED:", exc)
 
     @close_expired.before_loop
