@@ -47,6 +47,7 @@ def config(guild_id):
     return data[0] if data else {}
 
 def save_config(guild_id, **values):
+    upsert("guilds", {"guild_id": guild_id}, "guild_id")
     upsert("guild_configs", {"guild_id": guild_id, **values}, "guild_id")
     return config(guild_id)
 
