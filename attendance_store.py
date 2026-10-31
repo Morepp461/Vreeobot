@@ -53,9 +53,7 @@ def save_config(guild_id, **values):
 
 def roles(guild_id):
     cfg = config(guild_id)
-    values = cfg.get("target_role_ids") or []
-    if not values and cfg.get("target_role_id"): values = [cfg["target_role_id"]]
-    return [str(x) for x in values]
+    return [str(x) for x in (cfg.get("target_role_ids") or [])]
 
 def active_season(guild_id):
     found = rows("attendance_seasons", "?guild_id=eq." + quote(guild_id) + "&is_active=eq.true&select=*&limit=1")
