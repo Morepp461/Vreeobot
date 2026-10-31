@@ -43,6 +43,7 @@ alter table public.attendance_seasons enable row level security;
 alter table public.attendance_events enable row level security;
 alter table public.attendance_event_members enable row level security;
 grant all on public.attendance_seasons,public.attendance_events,public.attendance_event_members,public.absences,public.guild_configs to service_role;
+grant usage, select on sequence public.attendance_event_members_id_seq, public.absences_id_seq to service_role;
 revoke all on public.attendance_seasons,public.attendance_events,public.attendance_event_members from anon,authenticated;
 
 
