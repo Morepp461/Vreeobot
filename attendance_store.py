@@ -146,10 +146,9 @@ def upload_reminder_image(guild_id, content, content_type):
         raise AttendanceError("Format gambar harus PNG, JPG, WEBP, atau GIF.")
     if not content or len(content) > 8 * 1024 * 1024:
         raise AttendanceError("Ukuran gambar maksimal 8 MB.")
-    extension = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}[content_type]
     if not BASE.startswith("https://") or not KEY:
         raise AttendanceError("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi")
-    path = quote(str(guild_id) + "/reminder-banner." + extension, safe="/")
+    path = quote(str(guild_id) + "/reminder-banner", safe="/")
     url = BASE.rsplit("/rest/v1", 1)[0] + "/storage/v1/object/attendance-reminders/" + path
     headers = {
         "apikey": KEY, "Authorization": "Bearer " + KEY,
