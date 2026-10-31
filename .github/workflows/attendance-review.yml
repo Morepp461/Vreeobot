@@ -30,6 +30,8 @@ jobs:
           import attendance_store, cogs.absen, cogs.reminder
           from cogs.reminder import mention_chunks
           from cogs.settings import Settings
+          from unittest.mock import patch
+          import attendance_store
 
           async def main():
               bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
@@ -48,6 +50,23 @@ jobs:
               chunks = mention_chunks([FakeMember(i) for i in range(300)])
               assert len(chunks) > 1, "Reminder mentions must split before Discord's message limit"
               assert sum(len(" ".join(member.mention for member in chunk)) for chunk in chunks) <= 300 * 20
+              class FakeResponse:
+                  status = 200
+                  def __enter__(self): return self
+                  def __exit__(self, *args): return False
+              attendance_store.BASE = "https://example.supabase.co/rest/v1"
+              attendance_store.KEY = "test-service-key"
+              with patch("attendance_store.urlopen", return_value=FakeResponse()) as upload:
+                  url = attendance_store.upload_reminder_image("12345", b"fake-image", "image/png")
+                  request = upload.call_args.args[0]
+                  assert request.get_method() == "POST"
+                  assert "/storage/v1/object/attendance-reminders/12345/reminder-banner" in request.full_url
+                  assert url.startswith("https://example.supabase.co/storage/v1/object/public/attendance-reminders/")
+              try:
+                  attendance_store.upload_reminder_image("12345", b"bad", "text/plain")
+                  raise AssertionError("Non-image upload was accepted")
+              except attendance_store.AttendanceError:
+                  pass
               await bot.close()
           asyncio.run(main())
           print("attendance command tree OK")
