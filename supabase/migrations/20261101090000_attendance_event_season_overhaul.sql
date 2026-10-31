@@ -92,6 +92,12 @@ begin
   ) then
     return 'duplicate';
   end if;
+  if exists (
+    select 1 from public.attendance_events
+    where id = p_event_id and status = 'OPEN' and closes_at > now()
+  ) then
+    return 'not_eligible';
+  end if;
   return 'closed';
 end;
 $$;
