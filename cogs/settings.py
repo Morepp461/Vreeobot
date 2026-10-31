@@ -1,118 +1,245 @@
 from __future__ import annotations
-
-import asyncio
-
+import asyncio, io
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import discord
 from discord import app_commands
 from discord.ext import commands
-
+from openpyxl import Workbook
 from admin_checks import require_admin
+import attendance_store as store
+from cogs.absen import AbsenView, payload
 
-import sheets
+WIB = ZoneInfo("Asia/Jakarta")
 
+def parse_date(value):
+    try: return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError as exc: raise ValueError("Format tanggal wajib YYYY-MM-DD.") from exc
+
+def current_members(guild, role_ids):
+    roles = [guild.get_role(int(x)) for x in role_ids]
+    found = {}
+    for role in filter(None, roles):
+        for member in role.members:
+            if not member.bot: found[str(member.id)] = payload(member, role_ids)
+    return found
+
+def bundles(events):
+    return [b for e in events if (b := store.bundle(e["id"]))]
+
+def workbook(data):
+    wb = Workbook()
+    summary = wb.active; summary.title = "Summary"
+    summary.append(["Event", "Dibuat", "Ditutup", "Target", "Hadir", "Tidak Hadir", "Persentase"])
+    yes = wb.create_sheet("Hadir"); yes.append(["Event", "Discord ID", "Nickname", "Username", "Waktu", "Role"])
+    no = wb.create_sheet("Tidak Hadir"); no.append(["Event", "Discord ID", "Nickname", "Username", "Role"])
+    raw = wb.create_sheet("Raw Data"); raw.append(["Event ID", "Season ID", "Guild ID", "Discord ID", "Nickname", "Username", "Tanggal", "Waktu", "Role"])
+    for b in data:
+        e, members, checkins = b["event"], b["members"], b["absences"]
+        checked = {str(x["discord_user_id"]): x for x in checkins}
+        title = e.get("message") or e["id"]
+        total, count = len(members), len(checked)
+        summary.append([title, e.get("created_at"), e.get("closes_at"), total, count, total-count, round(count/total*100, 2) if total else 0])
+        for m in members:
+            uid = str(m["discord_user_id"]); hit = checked.get(uid)
+            role = ", ".join(m.get("role_names") or [])
+            if hit:
+                yes.append([title, uid, m.get("nickname"), m.get("username"), hit.get("attendance_time"), hit.get("role_name")])
+                raw.append([e["id"], e["season_id"], e["guild_id"], uid, m.get("nickname"), m.get("username"), hit.get("attendance_date"), hit.get("attendance_time"), hit.get("role_name")])
+            else: no.append([title, uid, m.get("nickname"), m.get("username"), role])
+    for sheet in wb.worksheets:
+        sheet.freeze_panes = "A2"; sheet.auto_filter.ref = sheet.dimensions
+        for col in sheet.columns:
+            sheet.column_dimensions[col[0].column_letter].width = min(max(max(len(str(c.value or "")) for c in col)+2, 12), 42)
+    out = io.BytesIO(); wb.save(out); out.seek(0); return out
+
+class ResetView(discord.ui.View):
+    def __init__(self, guild_id): super().__init__(timeout=60); self.guild_id = guild_id
+    @discord.ui.button(label="Hapus permanen", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            result = await asyncio.to_thread(store.reset_season, self.guild_id)
+            await interaction.followup.send("Season " + result["season"]["name"] + " dihapus permanen. " +
+                str(result["events"]) + " event dan " + str(result["absences"]) +
+                " record kehadiran dihapus. Season baru dibuat saat event berikutnya diposting.", ephemeral=True)
+        except Exception as exc: await interaction.followup.send("Reset gagal: " + str(exc)[:300], ephemeral=True)
+        self.stop()
+    @discord.ui.button(label="Batal", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        await interaction.response.edit_message(content="Reset dibatalkan.", view=None); self.stop()
 
 class Settings(commands.GroupCog, name="absen"):
-    """Semua pengaturan bot absen, lewat /absen ... Setting sekali di-set, jalan selamanya."""
+    data = app_commands.Group(name="data", description="Pengelolaan data absensi")
+    role = app_commands.Group(name="role", description="Pengaturan role target")
+    def __init__(self, bot): self.bot = bot; super().__init__()
 
-    def __init__(self, bot: commands.Bot):
-        self.bot = bot
-        super().__init__()
-
-    @app_commands.command(name="set-channel", description="Set channel tempat tombol absen otomatis muncul tiap jam 6 pagi")
+    @app_commands.command(name="post", description="Posting absensi event secara manual")
     @require_admin(administrator=True)
-    async def set_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
-        await interaction.response.defer(ephemeral=True, thinking=False)
-        await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), channel_id=channel.id)
-        await interaction.followup.send(f"Channel absen di-set ke {channel.mention} ✅", ephemeral=True)
+    async def post(self, interaction, channel: discord.TextChannel,
+                   jam_tutup: app_commands.Range[int,0,23], menit_tutup: app_commands.Range[int,0,59]=0,
+                   pesan: str | None=None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild = interaction.guild
+        ids = await asyncio.to_thread(store.roles, str(guild.id))
+        roles = [guild.get_role(int(x)) for x in ids]
+        roles = [r for r in roles if r]
+        if not roles: await interaction.followup.send("Atur role dulu dengan /absen role add.", ephemeral=True); return
+        members = current_members(guild, ids)
+        if not members: await interaction.followup.send("Role target tidak memiliki member non-bot.", ephemeral=True); return
+        now = datetime.now(WIB); closes = now.replace(hour=jam_tutup, minute=menit_tutup, second=0, microsecond=0)
+        if closes <= now: closes += timedelta(days=1)
+        cfg = await asyncio.to_thread(store.config, str(guild.id))
+        message = (pesan or cfg.get("absen_message") or "Silakan check-in sebelum waktu penutupan.").strip()
+        event = None
+        posted = None
+        try:
+            event = await asyncio.to_thread(store.create_event, str(guild.id), guild.name, str(channel.id),
+                message, ids, list(members.values()), closes, str(interaction.user.id))
+            embed = discord.Embed(title="ABSENSI EVENT", description=message, color=discord.Color.green())
+            embed.add_field(name="Ditutup", value=closes.strftime("%d-%m-%Y %H:%M WIB"))
+            embed.add_field(name="Target", value=str(len(members)) + " member")
+            view = AbsenView(event["id"])
+            posted = await channel.send(content=" ".join(r.mention for r in roles), embed=embed, view=view,
+                allowed_mentions=discord.AllowedMentions(roles=roles, users=False, everyone=False))
+            await asyncio.to_thread(store.set_message_id, event["id"], str(posted.id)); self.bot.add_view(view)
+        except Exception as exc:
+            if posted:
+                try: await posted.delete()
+                except discord.HTTPException: pass
+            if event:
+                try: await asyncio.to_thread(store.delete_event, event["id"])
+                except Exception: pass
+            await interaction.followup.send("Gagal membuat absensi: " + str(exc)[:300], ephemeral=True); return
+        await interaction.followup.send("Absensi diposting di " + channel.mention + ". Ditutup " +
+            closes.strftime("%d-%m-%Y %H:%M WIB") + ". Target " + str(len(members)) + " member.", ephemeral=True)
 
-    @app_commands.command(name="set-role", description="Set role yang bakal di-tag tiap absen muncul + wajib absen (buat reminder)")
+    @role.command(name="add", description="Tambahkan role target absensi")
     @require_admin(administrator=True)
-    async def set_role(self, interaction: discord.Interaction, role: discord.Role):
-        await interaction.response.defer(ephemeral=True, thinking=False)
-        await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), role_id=role.id)
-        await interaction.followup.send(f"Role di-set ke {role.mention} ✅ (bakal di-tag tiap absen muncul)", ephemeral=True)
+    async def role_add(self, interaction, role: discord.Role):
+        await interaction.response.defer(ephemeral=True)
+        ids = await asyncio.to_thread(store.roles, str(interaction.guild_id))
+        if str(role.id) not in ids: ids.append(str(role.id))
+        await asyncio.to_thread(store.save_config, str(interaction.guild_id), target_role_ids=ids)
+        await interaction.followup.send("Role " + role.mention + " ditambahkan.", ephemeral=True)
 
-    @app_commands.command(name="set-message", description="Custom teks pesan absen (yang muncul di atas tombol)")
+    @role.command(name="remove", description="Hapus role target absensi")
     @require_admin(administrator=True)
-    async def set_message(self, interaction: discord.Interaction, pesan: str):
-        await interaction.response.defer(ephemeral=True, thinking=False)
-        await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), absen_message=pesan)
-        await interaction.followup.send(f"Pesan absen di-set jadi:\n> {pesan}", ephemeral=True)
+    async def role_remove(self, interaction, role: discord.Role):
+        await interaction.response.defer(ephemeral=True)
+        ids = [x for x in await asyncio.to_thread(store.roles, str(interaction.guild_id)) if x != str(role.id)]
+        await asyncio.to_thread(store.save_config, str(interaction.guild_id), target_role_ids=ids)
+        await interaction.followup.send("Role " + role.mention + " dihapus.", ephemeral=True)
 
-    @app_commands.command(name="set-reminder", description="Aktifkan reminder DM jam sekian (WIB) buat yang belum absen")
+    @app_commands.command(name="message", description="Atur pesan default absensi")
     @require_admin(administrator=True)
-    async def set_reminder(
-        self,
-        interaction: discord.Interaction,
-        jam: app_commands.Range[int, 0, 23],
-        menit: app_commands.Range[int, 0, 59] = 0,
-    ):
-        await interaction.response.defer(ephemeral=True, thinking=False)
-        await asyncio.to_thread(
-            sheets.upsert_guild_config,
-            str(interaction.guild_id),
-            reminder_hour=jam,
-            reminder_minute=menit,
-            reminder_enabled="TRUE",
-        )
-        await interaction.followup.send(f"Reminder di-set jam {jam:02d}:{menit:02d} WIB ✅", ephemeral=True)
+    async def message(self, interaction, pesan: str):
+        await interaction.response.defer(ephemeral=True)
+        await asyncio.to_thread(store.save_config, str(interaction.guild_id), absen_message=pesan)
+        await interaction.followup.send("Pesan default diperbarui.", ephemeral=True)
 
-    @app_commands.command(name="reminder-off", description="Matikan reminder DM")
+    @app_commands.command(name="reminder", description="Atur waktu reminder event")
     @require_admin(administrator=True)
-    async def reminder_off(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=False)
-        await asyncio.to_thread(sheets.upsert_guild_config, str(interaction.guild_id), reminder_enabled="FALSE")
-        await interaction.followup.send("Reminder dimatikan ✅", ephemeral=True)
+    async def reminder(self, interaction, jam: app_commands.Range[int,0,23], menit: app_commands.Range[int,0,59]=0):
+        await interaction.response.defer(ephemeral=True)
+        await asyncio.to_thread(store.save_config, str(interaction.guild_id), reminder_hour=jam, reminder_minute=menit, reminder_enabled=True)
+        await interaction.followup.send("Reminder aktif pukul %02d:%02d WIB." % (jam, menit), ephemeral=True)
 
-    @app_commands.command(name="status", description="Lihat pengaturan absen server ini saat ini")
-    async def status(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=False)
-        cfg = await asyncio.to_thread(sheets.get_guild_config, str(interaction.guild_id))
-        if not cfg:
-            await interaction.followup.send(
-                "Belum ada pengaturan buat server ini. Mulai dari `/absen set-channel`.", ephemeral=True
-            )
-            return
-        channel = f"<#{cfg['channel_id']}>" if cfg["channel_id"] else "belum di-set"
-        role = f"<@&{cfg['role_id']}>" if cfg["role_id"] else "belum di-set"
-        reminder = (
-            f"jam {int(cfg['reminder_hour']):02d}:{int(cfg['reminder_minute']):02d} WIB"
-            if cfg["reminder_enabled"] == "TRUE"
-            else "nonaktif"
-        )
+    @app_commands.command(name="reminder-off", description="Matikan reminder absensi")
+    @require_admin(administrator=True)
+    async def reminder_off(self, interaction):
+        await interaction.response.defer(ephemeral=True)
+        await asyncio.to_thread(store.save_config, str(interaction.guild_id), reminder_enabled=False)
+        await interaction.followup.send("Reminder absensi dimatikan.", ephemeral=True)
+
+    @app_commands.command(name="status", description="Lihat status absensi")
+    async def status(self, interaction):
+        await interaction.response.defer(ephemeral=True)
+        events = await asyncio.to_thread(store.open_events, str(interaction.guild_id))
+        ids = await asyncio.to_thread(store.roles, str(interaction.guild_id))
+        cfg = await asyncio.to_thread(store.config, str(interaction.guild_id))
+        lines = ["Event aktif: " + (str(len(events)))]
+        for e in events:
+            closes = datetime.fromisoformat(e["closes_at"].replace("Z","+00:00"))
+            lines.append("• " + (e.get("message") or e["id"][:8]) + " — tutup <t:" + str(int(closes.timestamp())) + ":R>")
+        lines += ["Role: " + (", ".join("<@&"+x+">" for x in ids) or "belum diatur"),
+                  "Reminder: " + (("%02d:%02d WIB" % (cfg.get("reminder_hour") or 0, cfg.get("reminder_minute") or 0)) if cfg.get("reminder_enabled") else "nonaktif")]
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
+
+    @app_commands.command(name="recap", description="Rekap beberapa hari berdasarkan rentang tanggal")
+    @require_admin(administrator=True)
+    async def recap(self, interaction, mulai: str, sampai: str):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            start, end = parse_date(mulai), parse_date(sampai)
+            if end < start: raise ValueError("Tanggal akhir sebelum tanggal awal.")
+            events = await asyncio.to_thread(store.list_events, str(interaction.guild_id), start.isoformat(), end.isoformat())
+            data = await asyncio.to_thread(bundles, events)
+        except Exception as exc: await interaction.followup.send("Rekap gagal: " + str(exc)[:300], ephemeral=True); return
+        if not data: await interaction.followup.send("Tidak ada event pada rentang tanggal tersebut.", ephemeral=True); return
+        slots = attended = 0
+        unique_members = set()
+        lines = ["REKAP ABSENSI " + mulai + " s.d. " + sampai]
+        for b in data:
+            e, ms, hits = b["event"], b["members"], b["absences"]
+            present = {str(x["discord_user_id"]) for x in hits}; slots += len(ms); attended += len(present)
+            unique_members.update(str(m["discord_user_id"]) for m in ms)
+            pct = round(len(present) / len(ms) * 100) if ms else 0
+            lines.append("\n" + (e.get("message") or e["id"][:8]) + ": " + str(len(present)) + "/" + str(len(ms)) + " hadir (" + str(pct) + "%)")
+            lines.append("Hadir: " + (", ".join(m["nickname"] for m in ms if str(m["discord_user_id"]) in present) or "-"))
+            lines.append("Belum: " + (", ".join(m["nickname"] for m in ms if str(m["discord_user_id"]) not in present) or "-"))
+        lines.insert(1, "Member unik: " + str(len(unique_members)) + " | Total slot hadir: " + str(attended) + "/" + str(slots))
+        output = "\n".join(lines)
+        for i in range(0, len(output), 1850): await interaction.followup.send(output[i:i+1850], ephemeral=True)
+
+    @app_commands.command(name="streak", description="Total hadir dan streak seluruh member role target")
+    @require_admin(administrator=True)
+    async def streak(self, interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        ids = await asyncio.to_thread(store.roles, str(interaction.guild_id))
+        current = current_members(interaction.guild, ids)
+        events = await asyncio.to_thread(store.list_events, str(interaction.guild_id))
+        data = await asyncio.to_thread(bundles, events)
+        stats = {uid: [0,0] for uid in current}
+        for b in data:
+            if b["event"]["status"] != "CLOSED": continue
+            eligible = {str(m["discord_user_id"]) for m in b["members"]}
+            present = {str(m["discord_user_id"]) for m in b["absences"]}
+            for uid in stats:
+                if uid in eligible:
+                    if uid in present: stats[uid][0] += 1; stats[uid][1] += 1
+                    else: stats[uid][1] = 0
+        ordered = sorted(stats.items(), key=lambda x: (x[1][0],x[1][1]), reverse=True)
+        lines = ["MEMBER | TOTAL HADIR | STREAK"]
+        lines += [current[uid]["nickname"] + " | " + str(v[0]) + " | " + str(v[1]) for uid,v in ordered]
+        text = "\n".join(lines) or "Tidak ada member role target."
+        for i in range(0, len(text), 1850): await interaction.followup.send(text[i:i+1850], ephemeral=True)
+
+    @app_commands.command(name="export", description="Ekspor data absensi ke Excel")
+    @require_admin(administrator=True)
+    async def export(self, interaction, mulai: str, sampai: str):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            start, end = parse_date(mulai), parse_date(sampai)
+            if end < start: raise ValueError("Tanggal akhir sebelum tanggal awal.")
+            events = await asyncio.to_thread(store.list_events, str(interaction.guild_id), start.isoformat(), end.isoformat())
+            data = await asyncio.to_thread(bundles, events)
+            if not data: await interaction.followup.send("Tidak ada data pada rentang tanggal tersebut.", ephemeral=True); return
+            output = await asyncio.to_thread(workbook, data)
+            await interaction.followup.send(file=discord.File(output, filename="absen-" + mulai + "-" + sampai + ".xlsx"), ephemeral=True)
+        except Exception as exc: await interaction.followup.send("Export gagal: " + str(exc)[:300], ephemeral=True)
+
+    @data.command(name="reset", description="Hapus permanen data season absensi aktif")
+    @require_admin(administrator=True)
+    async def data_reset(self, interaction):
+        await interaction.response.defer(ephemeral=True)
+        season = await asyncio.to_thread(store.active_season, str(interaction.guild_id))
+        events = await asyncio.to_thread(store.list_events, str(interaction.guild_id), season_id=season["id"])
+        data = await asyncio.to_thread(bundles, events)
+        count = sum(len(x["absences"]) for x in data)
         await interaction.followup.send(
-            f"**Pengaturan Absen**\nChannel: {channel}\nRole: {role}\nReminder: {reminder}\n"
-            f"Pesan: {cfg['absen_message']}",
-            ephemeral=True,
-        )
+            "RESET PERMANEN\nSeason: " + season["name"] + "\nEvent: " + str(len(events)) +
+            "\nRecord hadir: " + str(count) + "\nSemua data event, snapshot, dan check-in season ini akan dihapus. Lanjutkan?",
+            view=ResetView(str(interaction.guild_id)), ephemeral=True)
 
-    @app_commands.command(name="post-now", description="[Testing] Munculin tombol absen sekarang, tanpa nunggu jam 6 pagi")
-    @require_admin(administrator=True)
-    async def post_now(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=False, thinking=False)
-        guild_id = str(interaction.guild_id)
-        cfg = await asyncio.to_thread(sheets.get_guild_config, guild_id)
-        if not cfg:
-            await interaction.followup.send("Belum ada pengaturan buat server ini. Mulai dari `/absen set-channel`.")
-            return
-
-        from cogs.absen import build_embed, AbsenView
-
-        content = None
-        allowed_mentions = discord.AllowedMentions.none()
-        if cfg.get("role_id"):
-            role = interaction.guild.get_role(int(cfg["role_id"]))
-            if role is not None:
-                content = role.mention
-                allowed_mentions = discord.AllowedMentions(roles=True)
-
-        await interaction.followup.send(
-            content=content,
-            embed=build_embed(cfg.get("absen_message", sheets.DEFAULT_MESSAGE)),
-            view=AbsenView(),
-            allowed_mentions=allowed_mentions,
-        )
-
-
-async def setup(bot: commands.Bot):
-    await bot.add_cog(Settings(bot))
+async def setup(bot): await bot.add_cog(Settings(bot))

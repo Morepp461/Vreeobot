@@ -1,0 +1,46 @@
+name: Attendance review
+on:
+  pull_request:
+    paths:
+      - "attendance_store.py"
+      - "cogs/absen.py"
+      - "cogs/settings.py"
+      - "cogs/reminder.py"
+      - "supabase/migrations/*attendance*"
+      - "requirements.txt"
+      - ".github/workflows/attendance-review.yml"
+jobs:
+  static-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install attendance dependencies
+        run: pip install "discord.py>=2.3.2" "openpyxl>=3.1.5" "gspread>=6.0.0" "google-auth>=2.28.0" "google-auth-oauthlib>=1.2.0" "python-dotenv>=1.0.0"
+      - name: Compile changed Python modules
+        run: python -m compileall -q attendance_store.py cogs/absen.py cogs/settings.py cogs/reminder.py
+      - name: Import attendance extensions
+        run: |
+          python - <<'PY'
+          import asyncio
+          import discord
+          from discord.ext import commands
+          import attendance_store, cogs.absen, cogs.reminder
+          from cogs.settings import Settings
+
+          async def main():
+              bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
+              await bot.add_cog(Settings(bot))
+              root = next((item for item in bot.tree.get_commands() if item.name == "absen"), None)
+              assert root is not None, "Missing /absen root command"
+              names = {item.name for item in root.commands}
+              expected = {"post", "role", "message", "reminder", "reminder-off", "status", "recap", "streak", "export", "data"}
+              assert expected.issubset(names), f"Missing attendance commands: {expected - names}"
+              assert {"add", "remove"}.issubset({item.name for item in root.get_command("role").commands})
+              assert "reset" in {item.name for item in root.get_command("data").commands}
+              await bot.close()
+          asyncio.run(main())
+          print("attendance command tree OK")
+          PY
