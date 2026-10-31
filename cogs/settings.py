@@ -58,6 +58,11 @@ class ResetView(discord.ui.View):
     @discord.ui.button(label="Hapus permanen", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction, button):
         await interaction.response.defer(ephemeral=True)
+        for item in self.children: item.disabled = True
+        try:
+            await interaction.message.edit(view=self)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            pass
         try:
             result = await asyncio.to_thread(store.reset_season, self.guild_id)
             await interaction.followup.send("Season " + result["season"]["name"] + " dihapus permanen. " +
