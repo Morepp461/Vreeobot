@@ -159,7 +159,7 @@ def upload_reminder_image(guild_id, content, content_type):
         with urlopen(Request(url, data=content, method="PUT", headers=headers), timeout=45) as response:
             if response.status not in (200, 201):
                 raise AttendanceError("Upload gambar gagal (HTTP " + str(response.status) + ").")
-        return BASE.rsplit("/rest/v1", 1)[0] + "/storage/v1/object/public/attendance-reminders/" + path
+        return BASE.rsplit("/rest/v1", 1)[0] + "/storage/v1/object/public/attendance-reminders/" + path + "?v=" + str(int(datetime.now(timezone.utc).timestamp()))
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
         raise AttendanceError("Upload Supabase Storage gagal: " + detail) from exc
