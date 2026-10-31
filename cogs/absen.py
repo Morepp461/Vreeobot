@@ -34,6 +34,13 @@ class AbsenView(discord.ui.View):
             return
         text = {"success": "Check-in berhasil dicatat.", "duplicate": "Kamu sudah tercatat hadir di event ini.",
                 "closed": "Absensi event ini sudah ditutup.", "not_eligible": "Role kamu tidak termasuk target absensi event ini."}
+        if result == "closed":
+            for item in self.children:
+                item.disabled = True
+            try:
+                await interaction.message.edit(view=self)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                pass
         await interaction.followup.send(text.get(result, "Check-in gagal."), ephemeral=True)
 
 class Absen(commands.Cog):
