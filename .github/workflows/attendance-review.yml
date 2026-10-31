@@ -28,6 +28,7 @@ jobs:
           import discord
           from discord.ext import commands
           import attendance_store, cogs.absen, cogs.reminder
+          from cogs.reminder import mention_chunks
           from cogs.settings import Settings
 
           async def main():
@@ -40,6 +41,13 @@ jobs:
               assert expected.issubset(names), f"Missing attendance commands: {expected - names}"
               assert {"add", "remove"}.issubset({item.name for item in root.get_command("role").commands})
               assert "reset" in {item.name for item in root.get_command("data").commands}
+              reminder = root.get_command("reminder")
+              assert "gambar" in {parameter.name for parameter in reminder.parameters}, "Reminder banner attachment option missing"
+              class FakeMember:
+                  def __init__(self, user_id): self.mention = "<@%d>" % user_id
+              chunks = mention_chunks([FakeMember(i) for i in range(300)])
+              assert len(chunks) > 1, "Reminder mentions must split before Discord's message limit"
+              assert sum(len(" ".join(member.mention for member in chunk)) for chunk in chunks) <= 300 * 20
               await bot.close()
           asyncio.run(main())
           print("attendance command tree OK")

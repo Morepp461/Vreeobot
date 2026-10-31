@@ -141,6 +141,32 @@ def list_events(guild_id, start=None, end=None, season_id=None):
     if season_id: query += "&season_id=eq." + quote(season_id)
     return rows("attendance_events", query)
 
+def upload_reminder_image(guild_id, content, content_type):
+    if content_type not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+        raise AttendanceError("Format gambar harus PNG, JPG, WEBP, atau GIF.")
+    if not content or len(content) > 8 * 1024 * 1024:
+        raise AttendanceError("Ukuran gambar maksimal 8 MB.")
+    if not BASE.startswith("https://") or not KEY:
+        raise AttendanceError("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi")
+    path = quote(str(guild_id) + "/reminder-banner", safe="/")
+    url = BASE.rsplit("/rest/v1", 1)[0] + "/storage/v1/object/attendance-reminders/" + path
+    headers = {
+        "apikey": KEY, "Authorization": "Bearer " + KEY,
+        "Content-Type": content_type, "x-upsert": "true",
+        "Cache-Control": "3600"
+    }
+    try:
+        with urlopen(Request(url, data=content, method="POST", headers=headers), timeout=45) as response:
+            if response.status not in (200, 201):
+                raise AttendanceError("Upload gambar gagal (HTTP " + str(response.status) + ").")
+        return BASE.rsplit("/rest/v1", 1)[0] + "/storage/v1/object/public/attendance-reminders/" + path + "?v=" + str(int(datetime.now(timezone.utc).timestamp()))
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise AttendanceError("Upload Supabase Storage gagal: " + detail) from exc
+    except (URLError, TimeoutError) as exc:
+        raise AttendanceError("Koneksi Supabase Storage gagal: " + str(exc)) from exc
+
+
 def mark_reminder(event_id):
     req("PATCH", "attendance_events", {"reminder_sent": True},
         query="?id=eq." + quote(event_id) + "&reminder_sent=eq.false", prefer="return=minimal")

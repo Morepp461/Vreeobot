@@ -145,10 +145,29 @@ class Settings(commands.GroupCog, name="absen"):
 
     @app_commands.command(name="reminder", description="Atur waktu reminder event")
     @require_admin(administrator=True)
-    async def reminder(self, interaction, jam: app_commands.Range[int,0,23], menit: app_commands.Range[int,0,59]=0):
-        await interaction.response.defer(ephemeral=True)
-        await asyncio.to_thread(store.save_config, str(interaction.guild_id), reminder_hour=jam, reminder_minute=menit, reminder_enabled=True)
-        await interaction.followup.send("Reminder aktif pukul %02d:%02d WIB." % (jam, menit), ephemeral=True)
+    async def reminder(self, interaction, jam: app_commands.Range[int,0,23], menit: app_commands.Range[int,0,59]=0,
+                       gambar: discord.Attachment | None=None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            updates = {"reminder_hour": jam, "reminder_minute": menit, "reminder_enabled": True}
+            if gambar is not None:
+                content_type = (gambar.content_type or "").split(";")[0].lower()
+                if content_type not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+                    await interaction.followup.send("File harus berupa gambar PNG, JPG, WEBP, atau GIF.", ephemeral=True)
+                    return
+                if gambar.size > 8 * 1024 * 1024:
+                    await interaction.followup.send("Ukuran gambar maksimal 8 MB.", ephemeral=True)
+                    return
+                image_bytes = await gambar.read()
+                image_url = await asyncio.to_thread(store.upload_reminder_image, str(interaction.guild_id), image_bytes, content_type)
+                updates["reminder_image_url"] = image_url
+            await asyncio.to_thread(store.save_config, str(interaction.guild_id), **updates)
+            cfg = await asyncio.to_thread(store.config, str(interaction.guild_id))
+            has_image = bool(cfg.get("reminder_image_url"))
+            suffix = " Banner tersimpan." if gambar is not None else (" Banner sebelumnya tetap digunakan." if has_image else " Belum ada banner; unggah gambar lewat parameter gambar.")
+            await interaction.followup.send("Reminder aktif pukul %02d:%02d WIB.%s" % (jam, menit, suffix), ephemeral=True)
+        except Exception as exc:
+            await interaction.followup.send("Gagal mengatur reminder: " + str(exc)[:300], ephemeral=True)
 
     @app_commands.command(name="reminder-off", description="Matikan reminder absensi")
     @require_admin(administrator=True)
