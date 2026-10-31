@@ -44,3 +44,57 @@ alter table public.attendance_events enable row level security;
 alter table public.attendance_event_members enable row level security;
 grant all on public.attendance_seasons,public.attendance_events,public.attendance_event_members,public.absences,public.guild_configs to service_role;
 revoke all on public.attendance_seasons,public.attendance_events,public.attendance_event_members from anon,authenticated;
+
+
+-- Atomic check-in: the database verifies eligibility, event state and deadline
+-- in the same statement that inserts the attendance row.
+create or replace function public.attendance_checkin(
+  p_event_id uuid,
+  p_discord_user_id text,
+  p_nickname text,
+  p_username text
+) returns text
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  inserted_id bigint;
+begin
+  insert into public.absences (
+    guild_id, event_id, season_id, absen_day, attendance_date, attendance_time,
+    nickname, username, discord_user_id, role_name
+  )
+  select
+    e.guild_id, e.id, e.season_id, e.id::text,
+    timezone('Asia/Jakarta', now())::date,
+    timezone('Asia/Jakarta', now())::time,
+    p_nickname, p_username, p_discord_user_id,
+    coalesce((
+      select string_agg(r.role_name, ', ')
+      from jsonb_array_elements_text(m.role_names) as r(role_name)
+    ), '-')
+  from public.attendance_events e
+  join public.attendance_event_members m on m.event_id = e.id
+  where e.id = p_event_id
+    and e.status = 'OPEN'
+    and e.closes_at > now()
+    and m.discord_user_id = p_discord_user_id
+  on conflict (event_id, discord_user_id) where event_id is not null do nothing
+  returning id into inserted_id;
+
+  if inserted_id is not null then
+    return 'success';
+  end if;
+  if exists (
+    select 1 from public.absences
+    where event_id = p_event_id and discord_user_id = p_discord_user_id
+  ) then
+    return 'duplicate';
+  end if;
+  return 'closed';
+end;
+$$;
+
+revoke all on function public.attendance_checkin(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.attendance_checkin(uuid, text, text, text) to service_role;
