@@ -21,7 +21,7 @@ class AbsenView(discord.ui.View):
         self.event_id = event_id
         self.checkin.custom_id = "attendance_checkin:" + event_id
 
-    @discord.ui.button(label="Absen Hadir", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Absen Klik Disini ye", style=discord.ButtonStyle.success)
     async def checkin(self, interaction, button):
         await interaction.response.defer(ephemeral=True, thinking=False)
         if not isinstance(interaction.user, discord.Member):
@@ -32,8 +32,8 @@ class AbsenView(discord.ui.View):
         except Exception as exc:
             await interaction.followup.send("Gagal menyimpan absensi: " + str(exc)[:300], ephemeral=True)
             return
-        text = {"success": "Check-in berhasil dicatat.", "duplicate": "Kamu sudah tercatat hadir di event ini.",
-                "closed": "Absensi event ini sudah ditutup.", "not_eligible": "Role kamu tidak termasuk target absensi event ini."}
+        text = {"success": "Absen Berhasil Cuyyy.", "duplicate": "Lu udah absen bjir, ngapain absen lagi.",
+                "closed": "Lu telat Ngen....", "not_eligible": "Mau ngapain ikut absen juga? Lu tuh ga diajak akwksowkoakeok."}
         if result == "closed":
             for item in self.children:
                 item.disabled = True
@@ -41,7 +41,7 @@ class AbsenView(discord.ui.View):
                 await interaction.message.edit(view=self)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
-        await interaction.followup.send(text.get(result, "Check-in gagal."), ephemeral=True)
+        await interaction.followup.send(text.get(result, "Absen gagal njir, coba ulangi klik absen 1 menit lagi."), ephemeral=True)
 
 class Absen(commands.Cog):
     def __init__(self, bot): self.bot = bot
