@@ -69,8 +69,8 @@ class Reminder(commands.Cog):
                 chunks = mention_chunks(pending)
                 for index, chunk in enumerate(chunks, start=1):
                     embed = discord.Embed(
-                        title="BANG ABSEN BANG",
-                        description="Member berikut belum melakukan check-in untuk **%s**.\nBatas absensi: <t:%d:F> (<t:%d:R>)." % (
+                        title="Absen atau namamu abadi di channel ini? 🗿",
+                        description="Mereka belum absen nih, bantu follow up yahh.... **%s**.\nBatas absensi: <t:%d:F> (<t:%d:R>)." % (
                             (event.get("message") or "event absensi")[:500],
                             int(closes.timestamp()), int(closes.timestamp())
                         ),
