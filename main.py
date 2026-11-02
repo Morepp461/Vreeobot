@@ -37,7 +37,7 @@ INITIAL_EXTENSIONS = [
     "cogs.admin_tools",
     "cogs.championship_chance",
     "cogs.notifications",
-    "cogs.community",
+    "cogs.community",\n    "cogs.milestone",
     "cogs.automod",
     "cogs.custom_commands",
     "cogs.pro_community",
