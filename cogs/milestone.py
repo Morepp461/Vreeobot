@@ -53,9 +53,9 @@ def _render_message(template: str, member: discord.Member, name: str,
 
 def _safe_custom_emojis(guild: discord.Guild, template: str) -> str:
     def replace(match: re.Match) -> str:
-        emoji_id = int(match.group(2))
+        emoji_id = int(match.group(3))
         return match.group(0) if guild.get_emoji(emoji_id) else "🏆"
-    return re.sub(r"<(a?):([A-Za-z0-9_]+):(\\d+)>", replace, template)
+    return re.sub(r"<(a?):([A-Za-z0-9_]+):(\d+)>", replace, template)
 
 
 class MilestoneGroup(commands.GroupCog, name="milestone"):
