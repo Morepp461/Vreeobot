@@ -1027,11 +1027,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
     async def _before_worker(self):
         await self.bot.wait_until_ready()
 
-    @app_commands.command(name="setup", description="Atur channel, reward role, target dan pesan milestone")
+    @app_commands.command(name="setup", description="Atur channel, role per tier Lifetime, target dan pesan milestone")
     @app_commands.default_permissions(administrator=True)
     async def setup(self, interaction: discord.Interaction,
                     announcement_channel: discord.TextChannel | None = None,
-                    lifetime_initiate_role: discord.Role | None = None,
                     lifetime_initiate_role: discord.Role | None = None,
                     lifetime_contributor_role: discord.Role | None = None,
                     lifetime_achiever_role: discord.Role | None = None,
