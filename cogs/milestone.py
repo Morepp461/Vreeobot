@@ -56,7 +56,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         self.bot = bot
         self._pending = defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
         self._lock = asyncio.Lock()
-        self._last_evaluated: dict[tuple[str, str], int] = {}
+        self._last_evaluated: dict[tuple[str, str, str], int] = {}
         super().__init__()
         self._worker.start()
 
@@ -381,7 +381,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 for row in activity_rows:
                     member_totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
                 for user_id, current_total in member_totals.items():
-                    marker = (str(guild.id), user_id)
+                    marker = (str(guild.id), start.isoformat(), user_id)
                     if today.weekday() != 6 and self._last_evaluated.get(marker) == current_total:
                         continue
                     member = guild.get_member(int(user_id))
