@@ -461,9 +461,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                       label, font=font, fill=fill)
 
         # Pull only recorded activity. Tracking began at activation; no historical claims are made.
-        activity_rows = await self._select(
-            "community_member_activity_daily",
-            f"?guild_id=eq.{member.guild.id}&user_id=eq.{member.id}&order=day.asc")
+        try:
+            activity_rows = await self._select(
+                "community_member_activity_daily",
+                f"?guild_id=eq.{member.guild.id}&user_id=eq.{member.id}&order=day.asc")
+        except Exception as exc:
+            print(f"Milestone card profile lookup failed user={member.id}: {type(exc).__name__}: {exc}")
+            activity_rows = []
         total_messages = sum(int(row.get("message_count") or 0) for row in activity_rows)
         active_dates = sorted({
             str(row.get("day")) for row in activity_rows
