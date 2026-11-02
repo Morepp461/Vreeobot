@@ -363,6 +363,27 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             if len(rows) < 1000:
                 break
             offset += 1000
+        # Clean up legacy duplicate tier roles so each progression family keeps its highest tier only.
+        tier_families = (
+            [f"Lifetime {label}" for label in ("Initiate","Contributor","Achiever","Veteran","Champion","Icon","Legend","Mythic","Eternal")],
+            ["Activity: First Week","Activity: One Month","Activity: Three Months","Activity: Half Year","Activity: One Year"],
+            ["Voice Presence I","Voice Presence II","Voice Presence III","Voice Presence IV","Voice Presence V"],
+            [name for _, name in OG_TENURE_TIERS],
+        )
+        for member in guild.members:
+            if member.bot:
+                continue
+            for names in tier_families:
+                held = [role for role in member.roles if role.name in names]
+                if len(held) < 2:
+                    continue
+                highest = max(names.index(role.name) for role in held)
+                outdated = [role for role in held if names.index(role.name) < highest]
+                if outdated:
+                    try:
+                        await member.remove_roles(*outdated, reason="Milestone tier role cleanup")
+                    except discord.HTTPException as exc:
+                        print(f"Milestone tier cleanup failed guild={guild.id} member={member.id}: {exc}")
         self._role_sync_done.add(guild.id)
 
     async def _grant_permanent_combined_role(self, guild: discord.Guild,
@@ -2074,9 +2095,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         role_labels = {
             "lifetime_500": "Initiate", "lifetime_1000": "Contributor",
             "lifetime_2500": "Achiever", "lifetime_5000": "Veteran",
-            "lifetime_10000": "Champion + Staff", "lifetime_25000": "Icon",
+            "lifetime_10000": "Champion", "lifetime_25000": "Icon",
             "lifetime_50000": "Legend + Junior Moderator",
-            "lifetime_500000": "Mythic + Moderator", "lifetime_1000000": "Eternal",
+            "lifetime_500000": "Mythic", "lifetime_1000000": "Eternal",
         }
         role_lines = []
         for key, label in role_labels.items():
@@ -2092,7 +2113,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             text += "\nPerubahan berikutnya aktif: " + str(cfg.get("thresholds_effective_week"))
         embed = discord.Embed(title="Milestone Settings", color=discord.Color.gold())
         embed.add_field(name="Announcement Channel", value=channel, inline=False)
-        embed.add_field(name="Lifetime Role Rewards", value=text[:4000] or "Belum diatur", inline=False)
+        combined_roles = cfg.get("milestone_role_ids") or {}
+        staff_ids = combined_roles.get("staff_role") or []
+        moderator_ids = combined_roles.get("moderator_role") or []
+        if isinstance(staff_ids, (str, int)): staff_ids = [staff_ids]
+        if isinstance(moderator_ids, (str, int)): moderator_ids = [moderator_ids]
+        text += "\\nCombined rewards:\\n• Staff: " + (", ".join(f"<@&{rid}>" for rid in staff_ids) or "Belum diatur")
+        text += "\\n• Moderator: " + (", ".join(f"<@&{rid}>" for rid in moderator_ids) or "Belum diatur")
+        embed.add_field(name="Lifetime & Combined Role Rewards", value=text[:4000] or "Belum diatur", inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="preview", description="Preview pesan milestone")
