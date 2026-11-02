@@ -35,6 +35,7 @@ jobs:
           import asyncio
           import discord
           from discord.ext import commands
+          from cogs.milestone import MilestoneGroup
 
           async def main():
               bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
@@ -42,7 +43,7 @@ jobs:
               root = next((item for item in bot.tree.get_commands() if item.name == "milestone"), None)
               assert root is not None, "Missing /milestone command group"
               names = {item.name for item in root.commands}
-              expected = {"setup", "create-roles", "status", "preview", "history", "check", "members"}
+              expected = {"setup", "create-roles", "status", "preview", "history", "check", "voice-check", "special-award", "members"}
               assert expected.issubset(names), f"Missing milestone commands: {expected - names}"
               setup = root.get_command("setup")
               setup_options = {option.name for option in setup.parameters}
@@ -55,6 +56,8 @@ jobs:
               assert reward_options.issubset(setup_options), f"Missing tier role options: {reward_options - setup_options}"
               members = root.get_command("members")
               assert members is not None and "list" in {item.name for item in members.commands}, "Missing /milestone members list"
+              assert hasattr(MilestoneGroup, "on_voice_state_update"), "Missing voice-state tracking"
+              assert hasattr(MilestoneGroup, "_build_new_milestone_card"), "Missing new milestone card renderer"
               await bot.close()
 
           asyncio.run(main())
