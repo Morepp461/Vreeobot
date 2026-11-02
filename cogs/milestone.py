@@ -554,9 +554,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             family = None
             tiers = None
             if key.startswith("lifetime_"):
-                family, tiers = [(f"lifetime_{n}", f"Lifetime {label}") for n, label in
+                family, tiers = "lifetime", [(f"lifetime_{n}", f"Lifetime {label}") for n, label in
                     ((500,"Initiate"),(1000,"Contributor"),(2500,"Achiever"),(5000,"Veteran"),
-                     (10000,"Champion"),(25000,"Icon"),(50000,"Legend"),(500000,"Mythic"),(1000000,"Eternal"))], "lifetime"
+                     (10000,"Champion"),(25000,"Icon"),(50000,"Legend"),(500000,"Mythic"),(1000000,"Eternal"))]
             elif key.startswith("activity_days_"):
                 family, tiers = "activity", [(f"activity_days_{n}", label) for n, label in
                     ((7,"Activity: First Week"),(30,"Activity: One Month"),(90,"Activity: Three Months"),
