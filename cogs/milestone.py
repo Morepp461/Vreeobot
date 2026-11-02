@@ -16,10 +16,17 @@ WIB = ZoneInfo("Asia/Jakarta")
 DEFAULT_THRESHOLDS = {"100": 100, "250": 250, "500": 500, "1000": 1000,
                       "2500": 2500, "5000": 5000, "10000": 10000}
 WEEKLY_THRESHOLDS = (1000, 2500, 5000, 10000, 25000, 50000)
+DEFAULT_SERVER_THRESHOLDS = {f"weekly_{n}": n for n in WEEKLY_THRESHOLDS}
+DEFAULT_SERVER_THRESHOLDS.update({"daily_1000": 1000, "growth_10": 10, "channel_100": 100})
 CHOICES = [app_commands.Choice(name=f"{n:,} pesan/member/minggu", value=str(n))
            for n in DEFAULT_THRESHOLDS]
 CHOICES += [app_commands.Choice(name=f"Server {n:,} pesan/minggu", value=f"weekly_{n}")
             for n in WEEKLY_THRESHOLDS]
+CHOICES += [
+    app_commands.Choice(name="Daily Surge (pesan/hari)", value="daily_1000"),
+    app_commands.Choice(name="Community Growth (member baru)", value="growth_10"),
+    app_commands.Choice(name="Channel Revival (pesan/channel)", value="channel_100"),
+]
 
 
 def _week_key(day: date) -> str:
@@ -263,14 +270,24 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{min(day, end).isoformat()}&order=day.asc")
         total = sum(int(r.get("message_count") or 0) for r in rows)
         week = _week_key(day)
-        for target in WEEKLY_THRESHOLDS:
-            if total >= target:
-                await self._award(guild, None, f"server_weekly_{target}",
+        cfg = await self._settings(guild_id)
+        thresholds = {**DEFAULT_SERVER_THRESHOLDS, **(cfg.get("thresholds") or {})}
+        effective = cfg.get("thresholds_effective_week")
+        pending = cfg.get("pending_thresholds")
+        if effective and pending and start >= date.fromisoformat(str(effective)):
+            thresholds = {**DEFAULT_SERVER_THRESHOLDS, **pending}
+        for key, default in DEFAULT_SERVER_THRESHOLDS.items():
+            if not key.startswith("weekly_"):
+                continue
+            target = int(thresholds.get(key, default))
+            if target > 0 and total >= target:
+                await self._award(guild, None, f"server_{key}",
                                   f"Server Weekly Milestone {target:,}", week, total, target)
         daily_row = next((r for r in rows if str(r.get("day")) == day.isoformat()), None)
-        if daily_row and int(daily_row.get("message_count") or 0) >= 1000:
-            await self._award(guild, None, "daily_surge_1000", "Daily Surge: 1,000 pesan",
-                              day.isoformat(), int(daily_row["message_count"]), 1000)
+        daily_target = int(thresholds.get("daily_1000", 1000))
+        if daily_row and daily_target > 0 and int(daily_row.get("message_count") or 0) >= daily_target:
+            await self._award(guild, None, "daily_surge_1000", f"Daily Surge: {daily_target:,} pesan",
+                              day.isoformat(), int(daily_row["message_count"]), daily_target)
         if daily_row:
             await self._update_record(guild_id, "highest_daily_messages",
                 int(daily_row.get("message_count") or 0), None, day.isoformat())
@@ -291,15 +308,17 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for row in previous_rows:
                 previous_channels.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
             for channel_id, count in channel_totals.items():
-                if count >= 100 and previous_channels.get(channel_id, 0) == 0:
+                channel_target = int(thresholds.get("channel_100", 100))
+                if count >= channel_target and previous_channels.get(channel_id, 0) == 0:
                     await self._award(guild, None, f"channel_revival_{channel_id}",
-                        "Channel Revival", week, count, 100, {"channel_id": channel_id})
+                        "Channel Revival", week, count, channel_target, {"channel_id": channel_id})
 
         joins = await self._select("community_member_events",
             f"?guild_id=eq.{guild_id}&event_type=eq.join&occurred_at=gte.{start.isoformat()}T00:00:00%2B07:00&occurred_at=lte.{min(day, end).isoformat()}T23:59:59%2B07:00")
-        if len(joins) >= 10:
+        growth_target = int(thresholds.get("growth_10", 10))
+        if growth_target > 0 and len(joins) >= growth_target:
             await self._award(guild, None, "community_growth_10",
-                "Community Growth (+10 members)", week, len(joins), 10)
+                f"Community Growth (+{growth_target} members)", week, len(joins), growth_target)
 
     async def _snapshot_members(self, guild: discord.Guild, today: date):
         await self._upsert("community_member_snapshots", [{
@@ -355,10 +374,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         if reward_minimum is not None:
             payload["reward_minimum"] = int(reward_minimum)
         if threshold is not None and threshold_value is not None:
-            if threshold.startswith("weekly_"):
-                await interaction.response.send_message("Target server mingguan belum dapat diubah dari opsi ini; gunakan konfigurasi default.", ephemeral=True)
-                return
-            values = dict(payload.get("pending_thresholds") or payload.get("thresholds") or DEFAULT_THRESHOLDS)
+            values = {**DEFAULT_SERVER_THRESHOLDS, **DEFAULT_THRESHOLDS,
+                      **(payload.get("pending_thresholds") or payload.get("thresholds") or {})}
             values[threshold] = int(threshold_value)
             next_monday = datetime.now(WIB).date()
             next_monday = next_monday + timedelta(days=(7 - next_monday.weekday()))
