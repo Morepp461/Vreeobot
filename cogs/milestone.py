@@ -315,6 +315,98 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             draw.rectangle((cx - 24, cy + 3, cx + 24, cy + 11),
                            outline=shadow, width=2)
 
+    def _draw_lifetime_texture(self, draw: ImageDraw.ImageDraw, tier: int,
+                                width: int, height: int, accent: tuple[int, int, int],
+                                shadow: tuple[int, int, int]):
+        """Give every lifetime tier a distinct engraved background language."""
+        muted = tuple(max(0, int(channel * 0.22)) for channel in accent)
+        if tier == 0:  # Initiate — brushed graphite
+            for y in range(8, height, 9):
+                draw.line((0, y, width, y), fill=muted, width=1)
+            for x in range(0, width, 83):
+                draw.line((x, 0, x + 110, height), fill=tuple(int(c * 0.55) for c in muted), width=1)
+            for y in range(110, 570, 90):
+                draw.line((70, y, 250, y), fill=shadow, width=2)
+                draw.line((950, y, 1130, y), fill=shadow, width=2)
+        elif tier == 1:  # Contributor — technical circuit traces
+            for side in (0, 1):
+                ox = 65 if side == 0 else width - 65
+                direction = 1 if side == 0 else -1
+                for index in range(7):
+                    y = 125 + index * 65
+                    x1 = ox
+                    x2 = ox + direction * (95 + (index % 3) * 35)
+                    draw.line((x1, y, x2, y), fill=muted, width=2)
+                    draw.line((x2, y, x2, y + 24), fill=muted, width=2)
+                    draw.ellipse((x2 - 4, y + 20, x2 + 4, y + 28), outline=accent, width=2)
+            for x in range(100, width - 80, 180):
+                draw.line((x, 95, x + 34, 112, x + 68, 95), fill=shadow, width=2)
+        elif tier == 2:  # Achiever — layered shield geometry
+            for inset in (0, 18, 36, 54):
+                points = [(width // 2 - 410 + inset, 115 + inset),
+                          (width // 2 + 410 - inset, 115 + inset),
+                          (width // 2 + 350 - inset, 480 - inset),
+                          (width // 2, 590 - inset),
+                          (width // 2 - 350 + inset, 480 - inset),
+                          (width // 2 - 410 + inset, 115 + inset)]
+                draw.line(points, fill=muted if inset else shadow, width=2, joint="curve")
+            for side in (-1, 1):
+                for step in range(5):
+                    x = width // 2 + side * (390 - step * 48)
+                    draw.line((x, 150 + step * 35, x - side * 28, 190 + step * 35),
+                              fill=muted, width=2)
+        elif tier == 3:  # Veteran — engraved laurel branches
+            for side in (-1, 1):
+                points = []
+                for index in range(8):
+                    x = width // 2 + side * (390 - index * 20)
+                    y = 510 - index * 48
+                    points.append((x, y))
+                    leaf_box = (x - 23, y - 10, x + 23, y + 10)
+                    draw.ellipse(leaf_box, outline=muted, width=2)
+                draw.line(points, fill=shadow, width=3)
+            for y in (130, 170, 210):
+                draw.arc((65, y, 230, y + 150), 205, 330, fill=muted, width=2)
+                draw.arc((width - 230, y, width - 65, y + 150), 210, 335, fill=muted, width=2)
+        elif tier == 4:  # Champion — medal engraving and ribbon panels
+            for radius in (190, 235, 280, 325, 370):
+                draw.ellipse((width // 2 - radius, height // 2 - radius,
+                              width // 2 + radius, height // 2 + radius),
+                             outline=muted if radius % 2 else shadow, width=2)
+            for side in (-1, 1):
+                x = width // 2 + side * 430
+                draw.polygon([(x, 95), (x + side * 70, 155),
+                              (x + side * 40, 310), (x, 270)],
+                             outline=shadow, fill=None)
+                draw.line((x, 95, x + side * 70, 155, x + side * 40, 310),
+                          fill=muted, width=3)
+        elif tier == 5:  # Icon — orbital celestial map
+            for bbox, angle in [((120, 105, 1080, 570), 0),
+                                ((180, 75, 1020, 600), 0),
+                                ((250, 35, 950, 640), 0)]:
+                draw.arc(bbox, 8 + angle, 172 + angle, fill=muted, width=2)
+                draw.arc(bbox, 188 + angle, 352 + angle, fill=muted, width=2)
+            nodes = [(170, 190), (1030, 190), (250, 515), (950, 515),
+                     (340, 110), (860, 110), (340, 565), (860, 565)]
+            for x, y in nodes:
+                draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=accent)
+                draw.ellipse((x - 13, y - 13, x + 13, y + 13), outline=muted, width=1)
+        else:  # Legend — crown architecture and ceremonial rays
+            for x in range(90, width - 70, 42):
+                draw.line((x, 90, x, 170), fill=muted, width=2)
+            crown = [(160, 205), (245, 125), (340, 190), (430, 95),
+                     (520, 185), (610, 95), (700, 190), (795, 125),
+                     (880, 205)]
+            draw.line(crown, fill=shadow, width=5, joint="curve")
+            draw.line((160, 205, 880, 205), fill=accent, width=3)
+            for x in (160, 340, 520, 700, 880):
+                draw.ellipse((x - 5, 195, x + 5, 205), fill=accent)
+            for side in (-1, 1):
+                for index in range(5):
+                    x = width // 2 + side * (390 + index * 28)
+                    draw.line((x, 285, x + side * 24, 370),
+                              fill=muted, width=2)
+
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
                                    progress: int, target: int, reward_role_name: str | None):
         width, height = 1200, 675
@@ -328,59 +420,38 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "Lifetime Legend": 6,
         }
         tier = tier_by_name.get(milestone, 0)
-        # Each tier has its own deep background, not merely a different accent.
         palettes = [
-            ((22, 29, 39), (190, 201, 215), (91, 108, 128)),       # graphite / silver
-            ((13, 29, 49), (139, 190, 232), (48, 104, 151)),       # midnight navy / blue
-            ((15, 39, 34), (133, 207, 174), (48, 119, 91)),        # forest / emerald
-            ((34, 22, 48), (196, 160, 231), (112, 76, 151)),       # aubergine / violet
-            ((43, 32, 19), (236, 198, 116), (151, 105, 43)),       # bronze / gold
-            ((20, 22, 55), (190, 180, 255), (91, 83, 174)),        # cosmic indigo
-            ((30, 17, 24), (242, 190, 164), (161, 70, 83)),        # obsidian / crimson
+            ((22, 29, 39), (190, 201, 215), (91, 108, 128)),
+            ((13, 29, 49), (139, 190, 232), (48, 104, 151)),
+            ((15, 39, 34), (133, 207, 174), (48, 119, 91)),
+            ((34, 22, 48), (196, 160, 231), (112, 76, 151)),
+            ((43, 32, 19), (236, 198, 116), (151, 105, 43)),
+            ((20, 22, 55), (190, 180, 255), (91, 83, 174)),
+            ((30, 17, 24), (242, 190, 164), (161, 70, 83)),
         ]
         background, accent, shadow = palettes[tier]
         image = Image.new("RGB", (width, height), background)
         draw = ImageDraw.Draw(image)
+        self._draw_lifetime_texture(draw, tier, width, height, accent, shadow)
 
-        # Subtle tier-tinted architectural texture: restrained diagonal lines,
-        # fine grid, and layered corner geometry. Keep the center quiet for the avatar.
-        for offset in range(-height, width, 42):
-            draw.line((offset, 0, offset + height, height),
-                      fill=tuple(max(0, int(c * 0.16)) for c in accent), width=1)
-        for x in range(70, width, 90):
-            draw.line((x, 105, x, 570),
-                      fill=tuple(max(0, int(c * 0.075)) for c in accent), width=1)
-        for y in range(110, 571, 72):
-            draw.line((70, y, 1130, y),
-                      fill=tuple(max(0, int(c * 0.075)) for c in accent), width=1)
-
-        # A distinct tier treatment through frame weight and ornament density.
+        # Tier-specific framing: higher tiers gain more precise, ceremonial detailing.
         draw.rounded_rectangle((22, 22, 1178, 653), radius=22,
                                outline=shadow, width=3 if tier >= 4 else 2)
         draw.rounded_rectangle((34, 34, 1166, 641), radius=17,
                                outline=tuple(int(c * 0.42) for c in accent), width=1)
-        draw.line((86, 91, 1114, 91), fill=shadow, width=2)
-        draw.line((86, 584, 1114, 584), fill=shadow, width=2)
-
-        # Progressively richer corner insignia; never add visual noise to the focal area.
-        corner_levels = tier + 1
-        for level in range(corner_levels):
-            inset = 48 + level * 10
-            length = 22 if tier < 3 else 30
-            width_line = 2 if tier < 4 else 3
-            draw.line((inset, 48, inset + length, 48), fill=accent, width=width_line)
-            draw.line((48, inset, 48, inset + length), fill=accent, width=width_line)
-            draw.line((width - inset - length, height - 48,
-                       width - inset, height - 48), fill=accent, width=width_line)
-            draw.line((width - 48, height - inset - length,
-                       width - 48, height - inset), fill=accent, width=width_line)
+        if tier >= 4:
+            draw.line((72, 84, 1128, 84), fill=accent, width=2)
+            draw.line((72, 626, 1128, 626), fill=accent, width=2)
+        else:
+            draw.line((86, 91, 1114, 91), fill=shadow, width=2)
+            draw.line((86, 584, 1114, 584), fill=shadow, width=2)
 
         try:
-            regular = ImageFont.truetype("DejaVuSans.ttf", 27)
-            bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 39)
-            hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 49)
-            small = ImageFont.truetype("DejaVuSans.ttf", 20)
-            micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 16)
+            regular = ImageFont.truetype("DejaVuSans.ttf", 24)
+            bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 36)
+            hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 45)
+            small = ImageFont.truetype("DejaVuSans.ttf", 19)
+            micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 15)
         except OSError:
             regular = bold = hero = small = micro = ImageFont.load_default()
 
@@ -389,37 +460,116 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             draw.text(((width - (bounds[2] - bounds[0])) / 2, y),
                       label, font=font, fill=fill)
 
-        # Brand and tier emblem
-        centered("Vreeo.Id  /  COMMUNITY ACHIEVEMENT", 52, small, accent)
-        self._draw_lifetime_emblem(draw, tier, width // 2, 153)
+        # Pull only recorded activity. Tracking began at activation; no historical claims are made.
+        activity_rows = await self._select(
+            "community_member_activity_daily",
+            f"?guild_id=eq.{member.guild.id}&user_id=eq.{member.id}&order=day.asc")
+        total_messages = sum(int(row.get("message_count") or 0) for row in activity_rows)
+        active_dates = sorted({
+            str(row.get("day")) for row in activity_rows
+            if int(row.get("message_count") or 0) > 0 and row.get("day")
+        })
+        channel_ids = set()
+        for row in activity_rows:
+            channel_ids.update(
+                key for key, count in (row.get("channel_counts") or {}).items()
+                if int(count or 0) > 0
+            )
+        longest_streak = current_streak = 0
+        previous_date = None
+        for date_text in active_dates:
+            active_date = date.fromisoformat(date_text)
+            current_streak = (
+                current_streak + 1
+                if previous_date and active_date == previous_date + timedelta(days=1)
+                else 1
+            )
+            longest_streak = max(longest_streak, current_streak)
+            previous_date = active_date
+        active_days = len(active_dates)
+        channel_count = len(channel_ids)
+        total_messages = max(total_messages, int(progress or 0))
+
+        # The copy changes by tier and is grounded in this member's recorded activity.
+        if tier == 0:
+            personal_line = (
+                f"Your first {progress:,} messages sparked {active_days} active days."
+                if active_days else f"Your first {progress:,} messages mark the start of your story here."
+            )
+        elif tier == 1:
+            personal_line = (
+                f"You brought {total_messages:,} messages to {channel_count} channels."
+                if channel_count else f"You have contributed {total_messages:,} messages to this community."
+            )
+        elif tier == 2:
+            personal_line = (
+                f"{total_messages:,} messages across {active_days} active days — progress made visible."
+                if active_days else f"{total_messages:,} messages mark a growing place in this community."
+            )
+        elif tier == 3:
+            personal_line = (
+                f"A {longest_streak}-day active streak stands behind your {total_messages:,} messages."
+                if longest_streak else f"Your {total_messages:,} messages are part of this community's story."
+            )
+        elif tier == 4:
+            personal_line = (
+                f"Your presence reached {channel_count} channels over {active_days} active days."
+                if channel_count and active_days else f"You have contributed {total_messages:,} messages to the community."
+            )
+        elif tier == 5:
+            personal_line = (
+                f"Across {active_days} active days, you added {total_messages:,} messages to the conversation."
+                if active_days else f"Your {total_messages:,} messages helped shape this community."
+            )
+        else:
+            personal_line = (
+                f"A legacy of {total_messages:,} messages, {active_days} active days and {channel_count} channels."
+                if active_days and channel_count else f"Your {total_messages:,} messages are part of this community's legacy."
+            )
+
+        # Brand and tier emblem.
+        centered("Vreeo.Id  /  COMMUNITY ACHIEVEMENT", 48, small, accent)
+        self._draw_lifetime_emblem(draw, tier, width // 2, 143)
 
         # Avatar remains the primary focal point.
         try:
             raw = await member.display_avatar.replace(size=256, static_format="png").read()
             avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
-            avatar = ImageOps.fit(avatar, (176, 176))
-            mask = Image.new("L", (176, 176), 0)
-            ImageDraw.Draw(mask).ellipse((0, 0, 175, 175), fill=255)
-            image.paste(avatar, (512, 205), mask)
+            avatar = ImageOps.fit(avatar, (166, 166))
+            mask = Image.new("L", (166, 166), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 165, 165), fill=255)
+            image.paste(avatar, (517, 198), mask)
         except Exception as exc:
             print(f"Milestone avatar render failed user={member.id}: {exc}")
-        draw.ellipse((502, 195, 698, 391), outline=accent, width=6 if tier >= 5 else 5)
-        draw.ellipse((494, 187, 706, 399), outline=shadow, width=3 if tier >= 4 else 2)
+        draw.ellipse((507, 188, 693, 374), outline=accent, width=6 if tier >= 5 else 5)
+        draw.ellipse((499, 180, 701, 382), outline=shadow, width=3 if tier >= 4 else 2)
 
-        # Discord account username, deliberately not server nickname/display_name.
+        # Discord account username, never the server nickname.
         username = f"@{member.name}"[:32]
-        centered(username, 410, hero, (247, 246, 242))
-        centered(milestone.upper(), 474, bold, accent)
-        centered(f"{progress:,} / {target:,} MESSAGES", 530, regular, (220, 222, 229))
-        if reward_role_name:
-            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:32]}", 596, small, accent)
-        else:
-            centered("RECOGNIZED FOR YOUR CONTRIBUTION", 596, small, (174, 180, 193))
+        centered(username, 389, hero, (247, 246, 242))
+        centered(milestone.upper(), 445, bold, accent)
+        centered(f"{progress:,} / {target:,} MESSAGES", 495, regular, (220, 222, 229))
 
-        # Higher tiers receive a restrained prestige marker count.
-        for index in range(tier + 1):
-            x = width // 2 - (tier * 13) + index * 26
-            draw.ellipse((x - 3, 630, x + 3, 636), fill=accent)
+        # Two-line personalized recognition replaces the old universal template.
+        words = personal_line.split()
+        lines, line = [], ""
+        for word in words:
+            candidate = f"{line} {word}".strip()
+            if draw.textbbox((0, 0), candidate, font=small)[2] <= 1040:
+                line = candidate
+            else:
+                if line:
+                    lines.append(line)
+                line = word
+        if line:
+            lines.append(line)
+        for index, line_text in enumerate(lines[:2]):
+            centered(line_text, 548 + index * 26, small, (226, 229, 236))
+
+        if reward_role_name:
+            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:34]}", 614, micro, accent)
+        else:
+            centered("LIFETIME COMMUNITY HONOUR", 614, micro, shadow)
 
         output = io.BytesIO()
         image.save(output, format="PNG", optimize=True)
