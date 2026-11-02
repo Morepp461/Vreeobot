@@ -229,24 +229,94 @@ class ActivityGroup(commands.GroupCog, name="activity"):
                 )
 
     async def _build_digest(self, guild_id: str, days: int = 7) -> discord.Embed:
+        # Digest always covers the most recently completed Monday-Saturday period (WIB).
         today = datetime.now(WIB).date()
-        start = today - timedelta(days=days - 1)
-        rows = await asyncio.to_thread(
-            sheets.supabase_select,
-            "community_activity_daily",
-            f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{today.isoformat()}&order=day.asc",
+        this_monday = today - timedelta(days=today.weekday())
+        end_day = this_monday - timedelta(days=1)
+        start_day = end_day - timedelta(days=5)
+        previous_end = start_day - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=5)
+
+        async def load_period(start, end):
+            rows = await asyncio.to_thread(
+                sheets.supabase_select,
+                "community_activity_daily",
+                f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{end.isoformat()}&order=day.asc",
+            )
+            rows = rows if isinstance(rows, list) else []
+            total, users, channels, daily = 0, Counter(), Counter(), Counter()
+            for row in rows:
+                count = int(row.get("message_count") or 0)
+                total += count
+                daily[str(row.get("day"))] += count
+                users.update({str(k): int(v) for k, v in (row.get("user_counts") or {}).items()})
+                channels.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
+            return total, users, channels, daily
+
+        total, users, channels, daily = await load_period(start_day, end_day)
+        previous_total, _, _, _ = await load_period(previous_start, previous_end)
+        guild = self.bot.get_guild(int(guild_id))
+        eligible = []
+        cutoff = datetime.combine(end_day, datetime.max.time(), tzinfo=WIB) - timedelta(days=7)
+        if guild:
+            for member in guild.members:
+                if member.bot or not member.joined_at:
+                    continue
+                joined = member.joined_at
+                if joined.tzinfo is None:
+                    joined = joined.replace(tzinfo=WIB)
+                if joined <= cutoff:
+                    eligible.append(member)
+
+        inactive = sorted(
+            eligible,
+            key=lambda member: (
+                users.get(str(member.id), 0),
+                member.joined_at or datetime.max.replace(tzinfo=WIB),
+                member.id,
+            ),
+        )[:5]
+
+        embed = discord.Embed(
+            title="VREEOBOT | WEEKLY SERVER DIGEST",
+            description=f"Periode {start_day.strftime('%d %b')} – {end_day.strftime('%d %b %Y')} (Senin–Sabtu, WIB)",
+            color=discord.Color.gold(),
         )
-        rows = rows if isinstance(rows, list) else []
-        total, users, channels = 0, Counter(), Counter()
-        for r in rows:
-            total += int(r.get("message_count") or 0)
-            users.update({str(k): int(v) for k, v in (r.get("user_counts") or {}).items()})
-            channels.update({str(k): int(v) for k, v in (r.get("channel_counts") or {}).items()})
-        embed = discord.Embed(title="Server Activity — 7 Hari", color=discord.Color.green())
-        embed.add_field(name="Messages", value=f"**{total:,}**", inline=True)
+        embed.add_field(name="Total Messages", value=f"**{total:,}**", inline=True)
         embed.add_field(name="Active Members", value=f"**{len(users):,}**", inline=True)
-        embed.add_field(name="Member Teraktif", value="\n".join(f"{i}. <@{u}> — {n:,}" for i,(u,n) in enumerate(users.most_common(5),1)) or "Belum ada data", inline=False)
-        embed.add_field(name="Channel Teraktif", value="\n".join(f"{i}. <#{c}> — {n:,}" for i,(c,n) in enumerate(channels.most_common(5),1)) or "Belum ada data", inline=False)
+        new_members = sum(
+            1 for member in (guild.members if guild else [])
+            if member.joined_at and start_day <= member.joined_at.astimezone(WIB).date() <= end_day
+        )
+        embed.add_field(name="New Members", value=f"**{new_members:,}**", inline=True)
+        embed.add_field(
+            name="Top 5 Most Active Members",
+            value="\n".join(f"{i}. <@{uid}> — {count:,} pesan" for i, (uid, count) in enumerate(users.most_common(5), 1)) or "Belum ada data",
+            inline=False,
+        )
+        embed.add_field(
+            name="Top 5 Inactive Members",
+            value="\n".join(f"{i}. {member.mention} — {users.get(str(member.id), 0):,} pesan" for i, member in enumerate(inactive, 1)) or "Tidak ada anggota yang memenuhi syarat",
+            inline=False,
+        )
+        embed.add_field(
+            name="Community Highlights",
+            value=(
+                f"**Hari tersibuk:** {max(daily, key=daily.get) if daily else 'Belum ada data'} "
+                f"({max(daily.values()):,} pesan)\n"
+                f"**Channel teraktif:** <#{channels.most_common(1)[0][0]}> "
+                f"({channels.most_common(1)[0][1]:,} pesan)" if channels else "Belum ada aktivitas tercatat"
+            ),
+            inline=False,
+        )
+        delta = total - previous_total
+        if previous_total:
+            percent = (delta / previous_total) * 100
+            comparison = f"{'+' if delta >= 0 else ''}{delta:,} pesan ({percent:+.1f}%) dibanding minggu sebelumnya"
+        else:
+            comparison = "Belum ada data pembanding minggu sebelumnya"
+        embed.add_field(name="Weekly Comparison", value=comparison, inline=False)
+        embed.set_footer(text="Inactive dihitung dari pesan teks; syarat bergabung minimal 7 hari pada akhir periode.")
         return embed
 
     async def _digest_loop_body(self):
@@ -323,6 +393,62 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         await interaction.response.send_message("Activity digest dimatikan." if ok else "Gagal mematikan activity digest.", ephemeral=True)
 
 
+class DigestGroup(commands.GroupCog, name="digest"):
+    def __init__(self, bot: commands.Bot, activity: ActivityGroup):
+        self.bot = bot
+        self.activity = activity
+        super().__init__()
+
+    @app_commands.command(name="setup", description="Atur channel Weekly Server Digest")
+    @require_admin(manage_guild=True)
+    async def setup_digest(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert,
+            "community_settings",
+            [{
+                "guild_id": _gid(interaction),
+                "activity_channel_id": str(channel.id),
+                "activity_enabled": True,
+                "activity_weekday": 6,
+                "activity_hour": 6,
+                "last_digest_key": None,
+            }],
+            "guild_id",
+        )
+        message = (
+            f"Weekly Digest aktif di {channel.mention}. Publikasi otomatis setiap Minggu pukul 06.00 WIB; "
+            "data dihitung dari Senin sampai Sabtu."
+            if ok else "Gagal menyimpan konfigurasi Weekly Digest."
+        )
+        await interaction.response.send_message(message, ephemeral=True)
+
+    @app_commands.command(name="preview", description="Lihat preview Weekly Server Digest")
+    @require_admin(manage_guild=True)
+    async def preview_digest(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        await self.activity._flush_pending()
+        await interaction.followup.send(embed=await self.activity._build_digest(_gid(interaction)), ephemeral=True)
+
+    @app_commands.command(name="status", description="Lihat konfigurasi Weekly Server Digest")
+    @require_admin(manage_guild=True)
+    async def status_digest(self, interaction: discord.Interaction):
+        rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "community_settings",
+            f"?guild_id=eq.{_gid(interaction)}&limit=1",
+        )
+        cfg = rows[0] if isinstance(rows, list) and rows else {}
+        channel_id = cfg.get("activity_channel_id")
+        channel = interaction.guild.get_channel(int(channel_id)) if channel_id and interaction.guild else None
+        enabled = bool(cfg.get("activity_enabled"))
+        embed = discord.Embed(title="Weekly Digest Status", color=discord.Color.green() if enabled else discord.Color.red())
+        embed.add_field(name="Status", value="Aktif" if enabled else "Nonaktif", inline=True)
+        embed.add_field(name="Channel", value=channel.mention if channel else "Belum diatur / tidak ditemukan", inline=True)
+        embed.add_field(name="Jadwal", value="Minggu, 06.00 WIB", inline=True)
+        embed.add_field(name="Periode", value="Senin–Sabtu", inline=True)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
 class DashboardView(discord.ui.View):
     def __init__(self, activity: ActivityGroup):
         super().__init__(timeout=300)
@@ -365,4 +491,5 @@ async def setup(bot: commands.Bot):
     await bot.add_cog(WikiGroup(bot))
     activity = ActivityGroup(bot)
     await bot.add_cog(activity)
+    await bot.add_cog(DigestGroup(bot, activity))
     await bot.add_cog(CommunityDashboard(bot, activity))
