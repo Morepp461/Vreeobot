@@ -241,17 +241,23 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await self._award(guild, member, "comeback", "Comeback Award", week, total, previous * 2,
                               {"previous_week": previous})
         if total >= 50 and total > previous:
-            # Rising Star is granted only to the member with the largest positive delta.
-            rows = await self._select(
+            current_rows = await self._select(
                 "community_member_activity_daily",
-                f"?guild_id=eq.{guild.id}&day=gte.{week_start.isoformat()}&day=lte.{day.isoformat()}")
-            totals = Counter()
-            for row in rows:
-                totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
-            best_uid, best_total = totals.most_common(1)[0] if totals else (None, 0)
-            if best_uid == str(member.id):
-                await self._award(guild, member, "rising_star", "Rising Star", week, total, 50,
-                                  {"previous_week": previous})
+                f"?guild_id=eq.{guild.id}&day=gte.{week_start.isoformat()}&day=lte.{min(day, week_end).isoformat()}")
+            previous_rows = await self._select(
+                "community_member_activity_daily",
+                f"?guild_id=eq.{guild.id}&day=gte.{prev_start.isoformat()}&day=lte.{prev_end.isoformat()}")
+            current_totals, previous_totals = Counter(), Counter()
+            for row in current_rows:
+                current_totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
+            for row in previous_rows:
+                previous_totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
+            deltas = {uid: count - previous_totals.get(uid, 0)
+                      for uid, count in current_totals.items() if count >= 50}
+            best_delta = max(deltas.values()) if deltas else 0
+            if best_delta >= 50 and deltas.get(str(member.id)) == best_delta:
+                await self._award(guild, member, "rising_star", "Rising Star", week,
+                                  total, best_delta, {"previous_week": previous})
 
     async def _update_record(self, guild_id: str, key: str, value: int,
                              holder_id: str | None, period_key: str, metadata: dict | None = None):
