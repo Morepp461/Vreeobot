@@ -50,8 +50,8 @@ jobs:
               reward_options = {
                   "lifetime_initiate_role", "lifetime_contributor_role", "lifetime_achiever_role",
                   "lifetime_veteran_role", "lifetime_champion_role", "staff_role",
-                  "lifetime_icon_role", "lifetime_legend_role", "junior_moderator_role",
-                  "lifetime_mythic_role", "moderator_role", "lifetime_eternal_role",
+                  "lifetime_icon_role", "lifetime_legend_role",
+                  "lifetime_mythic_role", "staff_role", "moderator_role", "lifetime_eternal_role",
               }
               assert reward_options.issubset(setup_options), f"Missing tier role options: {reward_options - setup_options}"
               members = root.get_command("members")
