@@ -592,9 +592,22 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "Your dedication has helped build a community others are proud to join.",
                 "You have earned the respect reserved for our most valued contributors.",
             ],
+            7: [
+                "You are no longer just part of this community. You have become part of its legacy.",
+                "Your dedication has reached a level few could ever imagine. Your presence speaks louder than words.",
+                "Beyond loyalty, beyond contribution. You have become one of the pillars of this community.",
+                "Time has turned your commitment into something extraordinary. Your legacy will not be easily forgotten.",
+                "Not everyone can reach this height. You earned your place through unwavering dedication.",
+            ],
+            8: [
+                "Some members leave memories. Others build legacies. You have become a part of this community's history.",
+                "Your dedication has stood the test of time. Your contribution will remain long after the moments have passed.",
+                "You gave more than your time. You gave a part of your life to building this community.",
+                "An achievement beyond recognition. A legacy beyond measurement. You are truly one of a kind.",
+                "A million moments, countless contributions, and an unwavering commitment. Your legacy is eternal.",
+            ],
         }
-        # Each tier combines ten distinct openings with ten distinct continuations,
-        # producing 100 curated, non-statistical recognition messages per tier.
+        # Older tiers retain their existing 100 curated combinations.
         recognition_extensions = {
             0: [
                 "Keep your curiosity alive and see where it leads.",
@@ -681,11 +694,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "We are proud to recognise the example you have set.",
             ],
         }
-        personal_line = random.choice([
-            f"{opening} {ending}" + (" Thank you." if tier == 6 else "")
-            for opening in recognition[tier]
-            for ending in recognition_extensions[tier]
-        ])
+        if tier >= 7:
+            personal_line = random.choice(recognition[tier])
+        else:
+            personal_line = random.choice([
+                f"{opening} {ending}" + (" Thank you." if tier == 6 else "")
+                for opening in recognition[tier]
+                for ending in recognition_extensions[tier]
+            ])
 
 
         # Brand and tier emblem.
@@ -1099,6 +1115,82 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await interaction.followup.send(
                 "Preview kartu gagal dibuat. Cek log bot untuk detailnya.", ephemeral=True)
 
+    @app_commands.command(name="check", description="Lihat progress Weekly dan Lifetime milestone kamu")
+    async def check(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        today = datetime.now(WIB).date()
+        week_start = today - timedelta(days=today.weekday())
+        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc")
+        weekly_history = Counter()
+        lifetime_total = 0
+        for row in rows:
+            count = int(row.get("message_count") or 0)
+            if count > 0:
+                activity_day = date.fromisoformat(str(row.get("day")))
+                weekly_history[_week_key(activity_day)] += count
+                lifetime_total += count
+        current_week = weekly_history.get(week_start.isoformat(), 0)
+        def progress_line(tiers, value):
+            achieved = [name for threshold, name in tiers if value >= threshold]
+            next_tier = next(((threshold, name) for threshold, name in tiers if value < threshold), None)
+            highest = achieved[-1] if achieved else "Belum mencapai tier"
+            if next_tier:
+                return f"**Tier:** {highest}\n**Progress:** {value:,} pesan\n**Berikutnya:** {next_tier[1]} — kurang **{next_tier[0]-value:,} pesan**"
+            return f"**Tier:** {highest}\n**Progress:** {value:,} pesan\n**Berikutnya:** Tier maksimum tercapai"
+        embed = discord.Embed(title="Milestone Progress", color=discord.Color.gold())
+        embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+        embed.add_field(name="Weekly", value=progress_line(WEEKLY_STAR, current_week), inline=False)
+        embed.add_field(name="Lifetime", value=progress_line(LIFETIME_STAR, lifetime_total), inline=False)
+        history_lines = []
+        for week, count in sorted(weekly_history.items(), reverse=True)[:8]:
+            start = date.fromisoformat(week)
+            history_lines.append(f"• {start.strftime('%d %b %Y')} – {(start+timedelta(days=6)).strftime('%d %b')}: **{count:,} pesan**")
+        embed.add_field(name="Riwayat Weekly (8 minggu terakhir)", value="\n".join(history_lines) or "Belum ada data aktivitas.", inline=False)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    members = app_commands.Group(name="members", description="Daftar member berdasarkan tier milestone")
+
+    @members.command(name="list", description="Daftar member yang mencapai setiap tier milestone")
+    async def members_list(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await interaction.response.send_message("Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
+            return
+        await interaction.response.defer(thinking=True)
+        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc")
+        today = datetime.now(WIB).date()
+        week_start = today - timedelta(days=today.weekday())
+        weekly_totals, lifetime_totals = Counter(), Counter()
+        for row in rows:
+            uid = str(row.get("user_id")); count = int(row.get("message_count") or 0)
+            lifetime_totals[uid] += count
+            if _week_key(date.fromisoformat(str(row.get("day")))) == week_start.isoformat():
+                weekly_totals[uid] += count
+        cfg = await self._settings(str(interaction.guild.id))
+        configured = cfg.get("thresholds") or {}
+        blocks = []
+        for label, tiers, totals, prefix in (("WEEKLY — MINGGU INI", WEEKLY_STAR, weekly_totals, "weekly"), ("LIFETIME — TOTAL", LIFETIME_STAR, lifetime_totals, "lifetime")):
+            blocks.append(f"**{label}**")
+            for threshold, name in tiers:
+                target = int(configured.get(f"{prefix}_{threshold}", threshold))
+                names = []
+                for uid, total in totals.items():
+                    member = interaction.guild.get_member(int(uid))
+                    if member and not member.bot and target > 0 and total >= target:
+                        names.append(discord.utils.escape_markdown(member.display_name))
+                names.sort(key=str.casefold)
+                blocks.append(f"**{name} ({target:,})**\n" + (", ".join(names) if names else "Belum ada member"))
+        pages, current = [], ""
+        for block in blocks:
+            if current and len(current)+len(block)+2 > 1800:
+                pages.append(current); current = block
+            else:
+                current = (current+"\n\n"+block).strip()
+        if current: pages.append(current)
+        for index, page in enumerate(pages, 1):
+            await interaction.followup.send(f"**Milestone Members — {index}/{len(pages)}**\n{page}", allowed_mentions=discord.AllowedMentions.none())
     @app_commands.command(name="history", description="Lihat riwayat milestone member")
     async def history(self, interaction: discord.Interaction, member: discord.Member | None = None):
         if not interaction.guild:
