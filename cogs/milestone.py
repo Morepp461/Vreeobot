@@ -1938,7 +1938,6 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     staff_role: discord.Role | None = None,
                     lifetime_icon_role: discord.Role | None = None,
                     lifetime_legend_role: discord.Role | None = None,
-                    junior_moderator_role: discord.Role | None = None,
                     lifetime_mythic_role: discord.Role | None = None,
                     moderator_role: discord.Role | None = None,
                     lifetime_eternal_role: discord.Role | None = None,
@@ -1959,7 +1958,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "lifetime_5000": [lifetime_veteran_role],
             "lifetime_10000": [lifetime_champion_role],
             "lifetime_25000": [lifetime_icon_role],
-            "lifetime_50000": [lifetime_legend_role, junior_moderator_role],
+            "lifetime_50000": [lifetime_legend_role],
             "lifetime_500000": [lifetime_mythic_role],
             "lifetime_1000000": [lifetime_eternal_role],
         }
@@ -2110,7 +2109,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "lifetime_500": "Initiate", "lifetime_1000": "Contributor",
             "lifetime_2500": "Achiever", "lifetime_5000": "Veteran",
             "lifetime_10000": "Champion", "lifetime_25000": "Icon",
-            "lifetime_50000": "Legend + Junior Moderator",
+            "lifetime_50000": "Legend",
             "lifetime_500000": "Mythic", "lifetime_1000000": "Eternal",
         }
         role_lines = []
