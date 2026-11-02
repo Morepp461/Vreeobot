@@ -156,18 +156,26 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         reward_role_id = cfg.get("reward_role_id")
         minimum = int(cfg.get("reward_minimum") or 500)
         reward = False
-        if member and reward_role_id and progress >= minimum:
+        role_failure = None
+        if key.startswith("lifetime_") and member and reward_role_id and progress >= minimum:
             role = guild.get_role(int(reward_role_id))
             me = guild.me
-            if role and me and me.guild_permissions.manage_roles and role < me.top_role:
-                if role not in member.roles:
-                    try:
-                        await member.add_roles(role, reason=f"Milestone: {name}")
-                        reward = True
-                    except discord.HTTPException:
-                        pass
-                else:
-                    reward = True
+            if role is None:
+                role_failure = f"Reward role ID {reward_role_id} tidak ditemukan."
+            elif role in member.roles:
+                reward = False
+            elif not me or not me.guild_permissions.manage_roles:
+                role_failure = "Bot tidak memiliki permission Manage Roles."
+            elif role >= me.top_role:
+                role_failure = "Posisi reward role sama/lebih tinggi dari role tertinggi bot."
+            else:
+                try:
+                    await member.add_roles(role, reason=f"Lifetime milestone: {name}")
+                    reward = role in member.roles
+                except discord.HTTPException as exc:
+                    role_failure = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
+            if role_failure:
+                await self._notify_admin_role_failure(guild, member, name, str(reward_role_id), role_failure)
         row = {
             "guild_id": guild_id, "user_id": user_id, "milestone_key": key,
             "milestone_name": name, "period_key": period_key,
