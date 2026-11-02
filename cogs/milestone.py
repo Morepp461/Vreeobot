@@ -1160,9 +1160,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         voice = [
             ([(12,25,45),(26,72,112),(50,136,178),(151,215,223)], "wave", "Five hours shared in voice. The conversation has begun."),
             ([(20,24,55),(43,67,135),(83,124,190),(183,194,231)], "hex", "Twenty-five hours together. You are part of the atmosphere."),
-            ([(34,20,52),(94,42,119),(164,78,162),(231,166,194)], "rings", "One hundred hours of conversation and company."),
-            ([(39,24,28),(132,49,66),(199,105,89),(242,192,142)], "diagonal", "Two hundred and fifty hours present. A familiar voice."),
-            ([(19,34,31),(37,104,77),(123,165,91),(226,213,144)], "contour", "Five hundred hours. Your presence has become part of our story."),
+            ([(34,20,52),(94,42,119),(164,78,162),(231,166,194)], "pulse", "One hundred hours of conversation and company."),
+            ([(39,24,28),(132,49,66),(199,105,89),(242,192,142)], "equalizer", "Two hundred and fifty hours present. A familiar voice."),
+            ([(19,34,31),(37,104,77),(123,165,91),(226,213,144)], "radial", "Five hundred hours. Your presence has become part of our story."),
         ]
         special = ([(31,18,48),(82,38,102),(160,81,126),(232,177,137)], "special",
                    reason or "A recognition awarded by the community administrators.")
@@ -1181,7 +1181,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             base = special[0]
             stops = [tuple(max(0,min(255,c + ((seed >> (i*3)) & 15)-7)) for c in color)
                      for i,color in enumerate(base)]
-            pattern = ("rings", "diagonal", "orbit", "contour", "grid", "wave", "hex")[seed % 7]
+            pattern = ("diamond", "spiral", "starfield", "chevrons", "ribbons", "sunburst", "crosshatch")[seed % 7]
             copy = reason or special[2]
             label = "SPECIAL RECOGNITION"
             metric = "ADMINISTRATOR AWARDED"
@@ -1229,12 +1229,63 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     cx=65+col*90+(row%2)*45; cy=90+row*82
                     pts=[(cx+int(25*math.cos(math.pi*k/3)),cy+int(25*math.sin(math.pi*k/3))) for k in range(6)]
                     draw.polygon(pts,outline=(*accent,60))
-        else:
-            for r in range(100,570,45):
-                draw.rounded_rectangle((600-r,330-r*.55,600+r,330+r*.55),radius=30,
-                                       outline=(*accent,65),width=3)
-            for x in range(100,1150,130):
-                draw.ellipse((x,105,x+12,117),fill=(*accent,170))
+        elif pattern == "pulse":
+            import math
+            for r in range(90,540,55):
+                pts=[(600+int(r*math.cos(t/10)),330+int(r*.42*math.sin(t/10)+12*math.sin(t/2))) for t in range(0,630)]
+                draw.line(pts,fill=(*accent,70),width=3)
+        elif pattern == "equalizer":
+            import math
+            for x in range(90,1150,34):
+                h=45+int(125*abs(math.sin(x/70))*abs(math.cos(x/43)))
+                draw.rounded_rectangle((x,330-h,x+15,330+h),radius=7,outline=(*accent,95),width=3)
+        elif pattern == "radial":
+            import math
+            for angle in range(0,360,8):
+                rad=math.radians(angle)
+                draw.line((600+int(95*math.cos(rad)),330+int(95*math.sin(rad)),
+                           600+int(520*math.cos(rad)),330+int(260*math.sin(rad))),
+                          fill=(*accent,58),width=2)
+            for r in (80,150,220): draw.ellipse((600-r,330-r*.5,600+r,330+r*.5),outline=(*muted,65),width=2)
+        elif pattern == "diamond":
+            for inset in range(0,460,38):
+                draw.polygon([(600,65+inset),(1135-inset,330),(600,610-inset),(65+inset,330)],
+                             outline=(*accent,70))
+        elif pattern == "spiral":
+            import math
+            pts=[]
+            for step in range(0,2200):
+                angle=step/45
+                radius=8+step*.22
+                pts.append((600+int(radius*math.cos(angle)),330+int(radius*.55*math.sin(angle))))
+            draw.line(pts,fill=(*accent,85),width=4)
+        elif pattern == "starfield":
+            for x in range(75,1150,90):
+                for y in range(75,620,78):
+                    size=2+((x*7+y*3)%7)
+                    draw.ellipse((x-size,y-size,x+size,y+size),outline=(*accent,100),width=2)
+        elif pattern == "chevrons":
+            for y in range(100,610,58):
+                pts=[]
+                for x in range(40,1200,45):
+                    pts.append((x,y+(24 if (x//45)%2 else 0)))
+                draw.line(pts,fill=(*accent,70),width=4)
+        elif pattern == "ribbons":
+            import math
+            for offset in range(-180,700,48):
+                pts=[(x,offset+int(75*math.sin(x/95+offset/80))) for x in range(0,1200,8)]
+                draw.line(pts,fill=(*accent,72),width=3)
+        elif pattern == "sunburst":
+            import math
+            for angle in range(0,360,12):
+                rad=math.radians(angle)
+                draw.line((600,330,600+int(620*math.cos(rad)),330+int(310*math.sin(rad))),
+                          fill=(*accent,65),width=3)
+            draw.ellipse((500,230,700,430),outline=(*muted,90),width=4)
+        elif pattern == "crosshatch":
+            for offset in range(-900,1500,52):
+                draw.line((offset,80,offset+520,600),fill=(*accent,62),width=2)
+                draw.line((offset,600,offset+520,80),fill=(*muted,48),width=2)
         draw.rounded_rectangle((24,24,1176,651),radius=24,outline=(*accent,210),width=3)
         try:
             small=ImageFont.truetype("DejaVuSans.ttf",22)
