@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import discord
+from discord import app_commands
+from discord.ext import commands, tasks
+
+import sheets
+
+WIB = ZoneInfo("Asia/Jakarta")
+DEFAULT_THRESHOLDS = {"100": 100, "250": 250, "500": 500, "1000": 1000,
+                      "2500": 2500, "5000": 5000, "10000": 10000}
+WEEKLY_THRESHOLDS = (1000, 2500, 5000, 10000, 25000, 50000)
+CHOICES = [app_commands.Choice(name=f"{n:,} pesan/member/minggu", value=str(n))
+           for n in DEFAULT_THRESHOLDS]
+CHOICES += [app_commands.Choice(name=f"Server {n:,} pesan/minggu", value=f"weekly_{n}")
+            for n in WEEKLY_THRESHOLDS]
+
+
+def _week_key(day: date) -> str:
+    monday = day - timedelta(days=day.weekday())
+    return monday.isoformat()
+
+
+def _period(day: date) -> tuple[date, date]:
+    start = day - timedelta(days=day.weekday())
+    return start, start + timedelta(days=5)
+
+
+def _render_message(template: str, member: discord.Member, name: str,
+                    target: int, progress: int, week: str) -> str:
+    values = {
+        "{member}": member.mention, "{member_name}": discord.utils.escape_markdown(member.display_name),
+        "{milestone}": name, "{target}": f"{target:,}", "{progress}": f"{progress:,}",
+        "{week}": week,
+    }
+    for key, value in values.items():
+        template = template.replace(key, value)
+    return template[:2000]
+
+
+class MilestoneGroup(commands.GroupCog, name="milestone"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self._pending = defaultdict(Counter)
+        self._lock = asyncio.Lock()
+        super().__init__()
+        self._worker.start()
+
+    def cog_unload(self):
+        self._worker.cancel()
+
+    async def _select(self, table: str, query: str):
+        rows = await asyncio.to_thread(sheets.supabase_select, table, query)
+        return rows if isinstance(rows, list) else []
+
+    async def _upsert(self, table: str, rows: list[dict], conflict: str):
+        return await asyncio.to_thread(sheets.supabase_upsert, table, rows, conflict)
+
+    async def _settings(self, guild_id: str) -> dict:
+        rows = await self._select("community_milestone_settings",
+                                  f"?guild_id=eq.{guild_id}&limit=1")
+        if rows:
+            return rows[0]
+        cfg = {"guild_id": guild_id, "reward_minimum": 500,
+               "thresholds": DEFAULT_THRESHOLDS, "milestone_messages": {}}
+        await self._upsert("community_milestone_settings", [cfg], "guild_id")
+        return cfg
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if not message.guild or message.author.bot or message.webhook_id:
+            return
+        if not isinstance(message.author, discord.Member):
+            return
+        now = datetime.now(WIB)
+        key = (str(message.guild.id), now.date().isoformat(), str(message.author.id))
+        self._pending[key][str(message.channel.id)] += 1
+        if sum(sum(v.values()) for v in self._pending.values()) >= 30:
+            asyncio.create_task(self._flush())
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        await self._member_event(member.guild.id, member.id, "join")
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member):
+        await self._member_event(member.guild.id, member.id, "leave")
+
+    async def _member_event(self, guild_id: int, user_id: int, event: str):
+        await self._upsert("community_member_events", [{
+            "guild_id": str(guild_id), "user_id": str(user_id), "event_type": event,
+            "occurred_at": datetime.now(WIB).isoformat(),
+        }], "guild_id,user_id,event_type,occurred_at")
+
+    async def _flush(self):
+        async with self._lock:
+            if not self._pending:
+                return
+            pending, self._pending = self._pending, defaultdict(Counter)
+            for (guild_id, day, user_id), channel_counts in pending.items():
+                rows = await self._select(
+                    "community_member_activity_daily",
+                    f"?guild_id=eq.{guild_id}&day=eq.{day}&user_id=eq.{user_id}&limit=1")
+                row = rows[0] if rows else {}
+                channels = Counter({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
+                channels.update(channel_counts)
+                hours = Counter({str(k): int(v) for k, v in (row.get("hour_counts") or {}).items()})
+                hour = str(datetime.now(WIB).hour)
+                hours[hour] += sum(channel_counts.values())
+                await self._upsert("community_member_activity_daily", [{
+                    "guild_id": guild_id, "day": day, "user_id": user_id,
+                    "message_count": int(row.get("message_count") or 0) + sum(channel_counts.values()),
+                    "hour_counts": dict(hours), "channel_counts": dict(channels),
+                }], "guild_id,day,user_id")
+
+    async def _history_exists(self, guild_id: str, user_id: str | None,
+                              key: str, period_key: str) -> bool:
+        uid = "null" if user_id is None else f"eq.{user_id}"
+        rows = await self._select(
+            "community_milestone_history",
+            f"?guild_id=eq.{guild_id}&user_id=is.{uid}&milestone_key=eq.{key}&period_key=eq.{period_key}&limit=1")
+        return bool(rows)
+
+    async def _award(self, guild: discord.Guild, member: discord.Member | None,
+                     key: str, name: str, period_key: str, progress: int,
+                     target: int, metadata: dict | None = None):
+        guild_id = str(guild.id)
+        user_id = str(member.id) if member else None
+        if await self._history_exists(guild_id, user_id, key, period_key):
+            return
+        cfg = await self._settings(guild_id)
+        reward_role_id = cfg.get("reward_role_id")
+        minimum = int(cfg.get("reward_minimum") or 500)
+        reward = False
+        if member and reward_role_id and progress >= minimum:
+            role = guild.get_role(int(reward_role_id))
+            me = guild.me
+            if role and me and me.guild_permissions.manage_roles and role < me.top_role:
+                if role not in member.roles:
+                    try:
+                        await member.add_roles(role, reason=f"Milestone: {name}")
+                        reward = True
+                    except discord.HTTPException:
+                        pass
+                else:
+                    reward = True
+        row = {
+            "guild_id": guild_id, "user_id": user_id, "milestone_key": key,
+            "milestone_name": name, "period_key": period_key,
+            "progress": progress, "target": target,
+            "reward_role_granted": reward, "metadata": metadata or {},
+        }
+        await self._upsert("community_milestone_history", [row],
+                           "guild_id,user_id,milestone_key,period_key")
+        channel_id = cfg.get("announcement_channel_id")
+        channel = guild.get_channel(int(channel_id)) if channel_id else None
+        if isinstance(channel, (discord.TextChannel, discord.Thread)):
+            template = (cfg.get("milestone_messages") or {}).get(key) or cfg.get("custom_message")
+            if not template:
+                template = "🏆 **{milestone} tercapai!**\nSelamat {member}! Progress: **{progress}** dari **{target}**.\nPeriode: {week}"
+            text = _render_message(template, member, name, target, progress, period_key) if member else template.replace("{milestone}", name).replace("{progress}", f"{progress:,}").replace("{target}", f"{target:,}").replace("{week}", period_key)
+            try:
+                await channel.send(text, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                await self._upsert("community_milestone_history", [{
+                    **row, "announcement_sent": True
+                }], "guild_id,user_id,milestone_key,period_key")
+            except discord.HTTPException:
+                pass
+
+    async def _member_metrics(self, guild_id: str, user_id: str, start: date, end: date):
+        rows = await self._select(
+            "community_member_activity_daily",
+            f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}&day=gte.{start.isoformat()}&day=lte.{end.isoformat()}&order=day.asc")
+        total = sum(int(r.get("message_count") or 0) for r in rows)
+        days = {str(r.get("day")) for r in rows if int(r.get("message_count") or 0) > 0}
+        hours, channels = Counter(), Counter()
+        for r in rows:
+            hours.update({str(k): int(v) for k, v in (r.get("hour_counts") or {}).items()})
+            channels.update({str(k): int(v) for k, v in (r.get("channel_counts") or {}).items()})
+        return total, days, hours, channels
+
+    async def _evaluate_member(self, guild: discord.Guild, member: discord.Member,
+                               day: date, week_start: date, week_end: date):
+        total, active_days, hours, channels = await self._member_metrics(
+            str(guild.id), str(member.id), week_start, day)
+        cfg = await self._settings(str(guild.id))
+        thresholds = cfg.get("thresholds") or DEFAULT_THRESHOLDS
+        week = _week_key(day)
+        for raw, default in DEFAULT_THRESHOLDS.items():
+            target = int(thresholds.get(raw, default))
+            if target > 0 and total >= target:
+                await self._award(guild, member, f"messages_{raw}", f"Community Star ({target:,} pesan)", week, total, target)
+        if all((week_start + timedelta(days=i)).isoformat() in active_days for i in range(6)):
+            await self._award(guild, member, "consistency", "Consistency Award", week, len(active_days), 6)
+        night = sum(v for h, v in hours.items() if 0 <= int(h) < 5)
+        early = sum(v for h, v in hours.items() if 5 <= int(h) < 8)
+        if night >= 25:
+            await self._award(guild, member, "night_owl", "Night Owl", week, night, 25)
+        if early >= 25:
+            await self._award(guild, member, "early_bird", "Early Bird", week, early, 25)
+        if len(channels) >= 5:
+            await self._award(guild, member, "social_butterfly", "Social Butterfly", week, len(channels), 5)
+        prev_start, prev_end = week_start - timedelta(days=7), week_start - timedelta(days=1)
+        previous, _, _, _ = await self._member_metrics(str(guild.id), str(member.id), prev_start, prev_end)
+        if previous >= 20 and total >= previous * 2 and total - previous >= 50:
+            await self._award(guild, member, "comeback", "Comeback Award", week, total, previous * 2,
+                              {"previous_week": previous})
+        if total >= 50 and total > previous:
+            # Rising Star is granted only to the member with the largest positive delta.
+            rows = await self._select(
+                "community_member_activity_daily",
+                f"?guild_id=eq.{guild.id}&day=gte.{week_start.isoformat()}&day=lte.{day.isoformat()}")
+            totals = Counter()
+            for row in rows:
+                totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
+            best_uid, best_total = totals.most_common(1)[0] if totals else (None, 0)
+            if best_uid == str(member.id):
+                await self._award(guild, member, "rising_star", "Rising Star", week, total, 50,
+                                  {"previous_week": previous})
+
+    async def _evaluate_server(self, guild: discord.Guild, day: date, start: date, end: date):
+        guild_id = str(guild.id)
+        rows = await self._select("community_activity_daily",
+                                  f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{day.isoformat()}")
+        total = sum(int(r.get("message_count") or 0) for r in rows)
+        weekly_key = _week_key(day)
+        cfg = await self._settings(guild_id)
+        for target in WEEKLY_THRESHOLDS:
+            if total >= target:
+                await self._award(guild, None, f"server_weekly_{target}", f"Server Weekly Milestone {target:,}", weekly_key, total, target)
+        if int(rows[-1].get("message_count") or 0) >= 1000 if rows else False:
+            await self._award(guild, None, "daily_surge_1000", "Daily Surge: 1,000 pesan", day.isoformat(), int(rows[-1]["message_count"]), 1000)
+        # Membership growth is based on recorded join events, not cache guesses.
+        joins = await self._select("community_member_events",
+                                   f"?guild_id=eq.{guild_id}&event_type=eq.join&occurred_at=gte.{start.isoformat()}T00:00:00%2B07:00&occurred_at=lte.{day.isoformat()}T23:59:59%2B07:00")
+        if len(joins) >= 10:
+            await self._award(guild, None, "community_growth_10", "Community Growth (+10 members)", weekly_key, len(joins), 10)
+
+    async def _snapshot_members(self, guild: discord.Guild, today: date):
+        await self._upsert("community_member_snapshots", [{
+            "guild_id": str(guild.id), "snapshot_day": today.isoformat(),
+            "member_count": guild.member_count or len(guild.members),
+        }], "guild_id,snapshot_day")
+
+    @tasks.loop(minutes=1)
+    async def _worker(self):
+        try:
+            await self._flush()
+            today = datetime.now(WIB).date()
+            start, end = _period(today)
+            for guild in self.bot.guilds:
+                await self._snapshot_members(guild, today)
+                try:
+                    await guild.chunk(cache=True)
+                except (discord.HTTPException, discord.Forbidden):
+                    pass
+                for member in guild.members:
+                    if member.bot:
+                        continue
+                    await self._evaluate_member(guild, member, today, start, end)
+                await self._evaluate_server(guild, today, start, end)
+        except Exception as exc:
+            print(f"Milestone worker error: {type(exc).__name__}: {exc}")
+
+    @_worker.before_loop
+    async def _before_worker(self):
+        await self.bot.wait_until_ready()
+
+    @app_commands.command(name="setup", description="Atur channel, reward role, target dan pesan milestone")
+    @app_commands.default_permissions(administrator=True)
+    async def setup(self, interaction: discord.Interaction,
+                    announcement_channel: discord.TextChannel | None = None,
+                    reward_role: discord.Role | None = None,
+                    reward_minimum: app_commands.Range[int, 1, 1000000] | None = None,
+                    threshold: str | None = None,
+                    threshold_value: app_commands.Range[int, 1, 10000000] | None = None,
+                    custom_message: str | None = None):
+        if not interaction.guild or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Khusus administrator server.", ephemeral=True)
+            return
+        cfg = await self._settings(str(interaction.guild.id))
+        payload = dict(cfg)
+        if announcement_channel is not None:
+            payload["announcement_channel_id"] = str(announcement_channel.id)
+        if reward_role is not None:
+            if interaction.guild.me and reward_role >= interaction.guild.me.top_role:
+                await interaction.response.send_message("Role reward harus berada di bawah role tertinggi bot.", ephemeral=True)
+                return
+            payload["reward_role_id"] = str(reward_role.id)
+        if reward_minimum is not None:
+            payload["reward_minimum"] = int(reward_minimum)
+        if threshold is not None and threshold_value is not None:
+            if threshold.startswith("weekly_"):
+                await interaction.response.send_message("Target server mingguan belum dapat diubah dari opsi ini; gunakan konfigurasi default.", ephemeral=True)
+                return
+            values = dict(payload.get("thresholds") or DEFAULT_THRESHOLDS)
+            values[threshold] = int(threshold_value)
+            payload["thresholds"] = values
+        elif threshold is not None or threshold_value is not None:
+            await interaction.response.send_message("Isi threshold dan threshold_value bersamaan.", ephemeral=True)
+            return
+        if custom_message is not None:
+            if len(custom_message) > 1800:
+                await interaction.response.send_message("Custom message maksimal 1.800 karakter.", ephemeral=True)
+                return
+            payload["custom_message"] = custom_message
+        await self._upsert("community_milestone_settings", [payload], "guild_id")
+        await interaction.response.send_message("Konfigurasi milestone berhasil disimpan.", ephemeral=True)
+
+    @setup.autocomplete("threshold")
+    async def threshold_autocomplete(self, interaction: discord.Interaction, current: str):
+        return [c for c in CHOICES if current.casefold() in c.name.casefold() or current in c.value][:25]
+
+    @app_commands.command(name="status", description="Lihat konfigurasi milestone")
+    async def status(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            return
+        cfg = await self._settings(str(interaction.guild.id))
+        channel = f"<#{cfg['announcement_channel_id']}>" if cfg.get("announcement_channel_id") else "Belum diatur"
+        role = f"<@&{cfg['reward_role_id']}>" if cfg.get("reward_role_id") else "Belum diatur"
+        thresholds = cfg.get("thresholds") or DEFAULT_THRESHOLDS
+        text = "\n".join(f"• {k}: {int(v):,} pesan/member/minggu" for k, v in thresholds.items())
+        embed = discord.Embed(title="Milestone Settings", color=discord.Color.gold())
+        embed.add_field(name="Announcement Channel", value=channel, inline=False)
+        embed.add_field(name="Reward Role", value=role, inline=True)
+        embed.add_field(name="Minimum Reward", value=f"{int(cfg.get('reward_minimum') or 500):,} pesan", inline=True)
+        embed.add_field(name="Member Milestones", value=text or "Default", inline=False)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="preview", description="Preview pesan milestone")
+    async def preview(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            return
+        cfg = await self._settings(str(interaction.guild.id))
+        template = cfg.get("custom_message") or "🏆 **{milestone} tercapai!**\nSelamat {member}! Progress: **{progress}** dari **{target}**.\nPeriode: {week}"
+        await interaction.response.send_message(
+            _render_message(template, interaction.user, "Community Star", 500, 500, _week_key(datetime.now(WIB).date())),
+            ephemeral=True, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+
+    @app_commands.command(name="history", description="Lihat riwayat milestone member")
+    async def history(self, interaction: discord.Interaction, member: discord.Member | None = None):
+        if not interaction.guild:
+            return
+        target = member or interaction.user
+        rows = await self._select("community_milestone_history",
+            f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{target.id}&order=achieved_at.desc&limit=10")
+        lines = [f"• **{r.get('milestone_name')}** — {r.get('period_key')}" for r in rows]
+        await interaction.response.send_message("\n".join(lines) or "Belum ada riwayat.", ephemeral=True)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(MilestoneGroup(bot))
