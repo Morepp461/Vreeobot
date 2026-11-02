@@ -51,6 +51,13 @@ def _render_message(template: str, member: discord.Member, name: str,
     return template[:2000]
 
 
+def _safe_custom_emojis(guild: discord.Guild, template: str) -> str:
+    def replace(match: re.Match) -> str:
+        emoji_id = int(match.group(2))
+        return match.group(0) if guild.get_emoji(emoji_id) else "🏆"
+    return re.sub(r"<(a?):([A-Za-z0-9_]+):(\\d+)>", replace, template)
+
+
 class MilestoneGroup(commands.GroupCog, name="milestone"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -343,6 +350,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             template = (cfg.get("milestone_messages") or {}).get(str(row.get("milestone_key"))) or cfg.get("custom_message")
             if not template:
                 template = "🏆 **{milestone} tercapai!**\\nSelamat {member}! Progress: **{progress}** dari **{target}**.\\nPeriode: {week}"
+            template = _safe_custom_emojis(guild, template)
             if member:
                 content = _render_message(template, member, str(row.get("milestone_name")),
                     int(row.get("target") or 0), int(row.get("progress") or 0), str(row.get("period_key")))
