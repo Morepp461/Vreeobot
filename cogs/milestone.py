@@ -1175,7 +1175,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         history_lines = []
         for week, count in sorted(weekly_history.items(), reverse=True)[:8]:
             start = date.fromisoformat(week)
-            history_lines.append(f"• {start.strftime('%d %b %Y')} – {(start+timedelta(days=6)).strftime('%d %b')}: **{count:,} pesan**")
+            history_lines.append(f"• {start.strftime('%d %b %Y')} – {(start+timedelta(days=5)).strftime('%d %b')}: **{count:,} pesan**")
         embed.add_field(name="Riwayat Weekly (8 minggu terakhir)", value="\n".join(history_lines) or "Belum ada data aktivitas.", inline=False)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
