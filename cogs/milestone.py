@@ -640,20 +640,20 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "Your place here is defined by the difference you make.",
             ],
             6: [
-                "Your example will continue to guide the community we build. Thank you.",
-                "Your influence has helped make this place what it is today. Thank you.",
-                "You have given this community something worth carrying forward. Thank you.",
-                "Your dedication has set a standard for everyone who follows. Thank you.",
-                "The legacy you help create belongs to all of us. Thank you.",
-                "Your contribution has made a difference that reaches far beyond yourself. Thank you.",
-                "You have helped turn a group of members into a community. Thank you.",
-                "Your commitment deserves lasting recognition from us all. Thank you.",
-                "You are part of the reason this community continues to thrive. Thank you.",
-                "We are proud to recognise the example you have set. Thank you.",
+                "Your example will continue to guide the community we build.",
+                "Your influence has helped make this place what it is today.",
+                "You have given this community something worth carrying forward.",
+                "Your dedication has set a standard for everyone who follows.",
+                "The legacy you help create belongs to all of us.",
+                "Your contribution has made a difference that reaches far beyond yourself.",
+                "You have helped turn a group of members into a community.",
+                "Your commitment deserves lasting recognition from us all.",
+                "You are part of the reason this community continues to thrive.",
+                "We are proud to recognise the example you have set.",
             ],
         }
         personal_line = random.choice([
-            f"{opening} {ending}"
+            f"{opening} {ending}" + (" Thank you." if tier == 6 else "")
             for opening in recognition[tier]
             for ending in recognition_extensions[tier]
         ])
