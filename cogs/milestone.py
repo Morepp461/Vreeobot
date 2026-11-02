@@ -218,9 +218,11 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             text = _render_message(template, member, name, target, progress, period_key) if member else template.replace("{member}", "server").replace("{member_name}", "server").replace("{milestone}", name).replace("{progress}", f"{progress:,}").replace("{target}", f"{target:,}").replace("{week}", period_key)
             try:
                 if member and key.startswith("lifetime_"):
-                    granted_role = guild.get_role(int(reward_role_id)) if reward and reward_role_id else None
-                    card = await self._build_lifetime_card(member, name, progress, target,
-                                                           granted_role.name if granted_role else None)
+                    granted_role_names = [role.name for role in roles] if reward else []
+                    granted_role_label = ", ".join(granted_role_names)[:34] or None
+                    card = await self._build_lifetime_card(
+                        member, name, progress, target, granted_role_label
+                    )
                     await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 else:
