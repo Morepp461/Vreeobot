@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
 import io
 import re
 from uuid import uuid4
@@ -16,6 +17,8 @@ import sheets
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 WIB = ZoneInfo("Asia/Jakarta")
+OG_TENURE_TIERS = ((3, "OG Member I"), (4, "OG Member II"), (5, "OG Member III"), (6, "OG Member IV"), (7, "OG Member V"), (8, "OG Member VI"), (9, "OG Member VII"), (10, "OG Member VIII"), (11, "OG Member IX"), (12, "OG Member X"), (24, "OG Member XI"), (36, "OG Member XII"), (37, "OG Member XIII"))
+FOUNDING_CUTOFF = date(2026, 7, 1)
 WEEKLY_STAR = ((20, "Rising Spark"), (50, "Active Star"), (100, "Shining Star"), (250, "Elite Star"), (500, "Legendary Star"), (750, "Supernova"))
 LIFETIME_STAR = ((500, "Lifetime Initiate"), (1000, "Lifetime Contributor"), (2500, "Lifetime Achiever"), (5000, "Lifetime Veteran"), (10000, "Lifetime Champion"), (25000, "Lifetime Icon"), (50000, "Lifetime Legend"), (500000, "Lifetime Mythic"), (1000000, "Lifetime Eternal"))
 DEFAULT_THRESHOLDS = {str(n): n for n, _ in WEEKLY_STAR}
@@ -83,6 +86,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         self._last_evaluated: dict[tuple[str, str, str], int] = {}
         self._voice_reconcile_lock = asyncio.Lock()
         self._last_voice_eval: dict[int, datetime] = {}
+        self._role_sync_done: set[int] = set()
         super().__init__()
         self._worker.start()
 
@@ -98,6 +102,55 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     async def _delete(self, table: str, query: str):
         return await asyncio.to_thread(sheets.supabase_delete, table, query)
+
+    @staticmethod
+    def _add_months(value: date, months: int) -> date:
+        idx = value.month - 1 + months
+        year, month = value.year + idx // 12, idx % 12 + 1
+        return date(year, month, min(value.day, calendar.monthrange(year, month)[1]))
+
+    async def _ensure_milestone_roles(self, guild: discord.Guild):
+        me = guild.me
+        if not me or not me.guild_permissions.manage_roles:
+            print(f"Milestone role bootstrap skipped guild={guild.id}: Manage Roles unavailable")
+            return
+        cfg = await self._settings(str(guild.id))
+        lifetime = dict(cfg.get("lifetime_role_ids") or {})
+        general = dict(cfg.get("milestone_role_ids") or {})
+        definitions = [(f"lifetime_{n}", name, lifetime) for n, name in LIFETIME_STAR]
+        definitions += [(f"activity_days_{n}", name, general) for n, name in ((7,"Activity: First Week"),(30,"Activity: One Month"),(90,"Activity: Three Months"),(180,"Activity: Half Year"),(365,"Activity: One Year"))]
+        definitions += [(f"voice_hours_{n}", name, general) for n, name in ((5,"Voice Presence I"),(25,"Voice Presence II"),(100,"Voice Presence III"),(250,"Voice Presence IV"),(500,"Voice Presence V"))]
+        definitions += [(f"og_months_{n}", name, general) for n, name in OG_TENURE_TIERS]
+        definitions.append(("founding_member", "Founding Member", general))
+        existing = {r.name.casefold(): r for r in guild.roles}
+        changed_lifetime = changed_general = False
+        for key, name, target in definitions:
+            ids = target.get(key) or []
+            if isinstance(ids, (str, int)): ids = [ids]
+            valid_ids = [str(rid) for rid in ids if guild.get_role(int(rid))]
+            canonical = next((guild.get_role(int(rid)) for rid in valid_ids
+                              if guild.get_role(int(rid)).name.casefold() == name.casefold()), None)
+            if canonical:
+                if valid_ids != [str(rid) for rid in ids]:
+                    target[key] = valid_ids
+                    if target is lifetime: changed_lifetime = True
+                    else: changed_general = True
+                continue
+            role = existing.get(name.casefold())
+            if role is None:
+                try:
+                    role = await guild.create_role(name=name, mentionable=False, hoist=False, reason="Bootstrap milestone reward roles")
+                    existing[name.casefold()] = role
+                except discord.HTTPException as exc:
+                    print(f"Milestone role creation failed guild={guild.id} role={name}: {type(exc).__name__}: {exc}")
+                    continue
+            target[key] = list(dict.fromkeys(valid_ids + [str(role.id)]))
+            if target is lifetime: changed_lifetime = True
+            else: changed_general = True
+        if changed_lifetime: cfg["lifetime_role_ids"] = lifetime
+        if changed_general: cfg["milestone_role_ids"] = general
+        if changed_lifetime or changed_general:
+            await self._upsert("community_milestone_settings", [cfg], "guild_id")
 
     async def _settings(self, guild_id: str) -> dict:
         rows = await self._select("community_milestone_settings",
@@ -266,6 +319,47 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             totals[uid] += max(0, int((end_at - started).total_seconds()))
         return totals
 
+    async def _sync_existing_member_rewards(self, guild: discord.Guild):
+        if guild.id in self._role_sync_done:
+            return
+        offset = 0
+        while True:
+            rows = await self._select("community_milestone_history",
+                f"?guild_id=eq.{guild.id}&order=achieved_at.asc&limit=1000&offset={offset}")
+            for row in rows:
+                key = str(row.get("milestone_key") or "")
+                if not (key.startswith("lifetime_") or key.startswith("activity_days_")
+                        or key.startswith("voice_hours_") or key.startswith("og_months_")
+                        or key == "founding_member"):
+                    continue
+                uid = str(row.get("user_id") or "0")
+                member = guild.get_member(int(uid)) if uid.isdigit() and uid != "0" else None
+                if member and not member.bot:
+                    await self._award(guild, member, key, str(row.get("milestone_name") or key),
+                        str(row.get("period_key") or "lifetime"), int(row.get("progress") or 0),
+                        int(row.get("target") or 0), row.get("metadata") or {})
+            if len(rows) < 1000:
+                break
+            offset += 1000
+        self._role_sync_done.add(guild.id)
+
+    async def _evaluate_tenure_milestones(self, guild: discord.Guild):
+        today = datetime.now(WIB).date()
+        for member in guild.members:
+            if member.bot or not member.joined_at: continue
+            joined = member.joined_at.astimezone(WIB).date() if member.joined_at.tzinfo else member.joined_at.date()
+            if joined < FOUNDING_CUTOFF:
+                await self._award(guild, member, "founding_member", "Founding Member", "founding", 1, 1,
+                                  {"joined_at": joined.isoformat()})
+            achieved = None
+            for months, name in OG_TENURE_TIERS:
+                eligible = today > self._add_months(joined, 36) if months == 37 else today >= self._add_months(joined, months)
+                if eligible: achieved = (months, name)
+            if achieved:
+                months, name = achieved
+                await self._award(guild, member, f"og_months_{months}", name, "tenure", months, months,
+                                  {"joined_at": joined.isoformat()})
+
     async def _evaluate_voice_milestones(self, guild: discord.Guild):
         totals = await self._voice_totals(guild)
         for uid, seconds in totals.items():
@@ -332,35 +426,32 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         cfg = None
         reward = False
         role_failure = None
-        if key.startswith("lifetime_") and member:
+        reward_keys = (key.startswith("lifetime_") or key in
+            {*(f"activity_days_{n}" for n in (7,30,90,180,365)),
+             *(f"voice_hours_{n}" for n in (5,25,100,250,500)),
+             *(f"og_months_{n}" for n,_ in OG_TENURE_TIERS), "founding_member"})
+        if member and reward_keys:
             cfg = await self._settings(guild_id)
-            role_map = cfg.get("lifetime_role_ids") or {}
+            role_map = (cfg.get("lifetime_role_ids") or {}) if key.startswith("lifetime_") else (cfg.get("milestone_role_ids") or {})
             configured_ids = role_map.get(key) or []
-            if isinstance(configured_ids, (str, int)):
-                configured_ids = [configured_ids]
-            roles = []
-            for role_id in configured_ids:
-                role = guild.get_role(int(role_id))
-                if role is None:
-                    role_failure = f"Role ID {role_id} tidak ditemukan."
-                    await self._notify_admin_role_failure(guild, member, name, str(role_id), role_failure)
-                    continue
-                if role not in member.roles:
-                    roles.append(role)
+            if isinstance(configured_ids, (str, int)): configured_ids = [configured_ids]
+            roles = [guild.get_role(int(rid)) for rid in configured_ids]
+            missing = [rid for rid, role in zip(configured_ids, roles) if role is None]
+            roles = [role for role in roles if role and role not in member.roles]
             me = guild.me
+            if missing: role_failure = "Role ID tidak ditemukan: " + ", ".join(map(str, missing))
             if roles and (not me or not me.guild_permissions.manage_roles):
                 role_failure = "Bot tidak memiliki permission Manage Roles."
             elif roles and any(role >= me.top_role for role in roles):
                 role_failure = "Salah satu role reward sama/lebih tinggi dari role tertinggi bot."
             elif roles:
                 try:
-                    await member.add_roles(*roles, reason=f"Lifetime milestone: {name}")
+                    await member.add_roles(*roles, reason=f"Milestone reward: {name}")
                     reward = True
                 except discord.HTTPException as exc:
                     role_failure = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
             if role_failure:
-                await self._notify_admin_role_failure(guild, member, name,
-                    ", ".join(str(r.id) for r in roles) or "configured tier roles", role_failure)
+                await self._notify_admin_role_failure(guild, member, name, ", ".join(map(str, configured_ids)), role_failure)
         if await self._history_exists(guild_id, user_id, key, period_key):
             return
         if cfg is None:
@@ -389,6 +480,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     )
                     await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                elif member and key.startswith("og_months_"):
+                    card = await self._build_og_tenure_card(member, name, int(key.rsplit("_",1)[1]))
+                    await channel.send(text, file=discord.File(card, filename="og-member-milestone.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                elif member and key == "founding_member":
+                    card = await self._build_legacy_special_card(member, "Founding Member")
+                    await channel.send(text, file=discord.File(card, filename="founding-member.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 elif member and key.startswith("activity_days_"):
                     card = await self._build_new_milestone_card(member, "activity", name, progress, target)
                     await channel.send(text, file=discord.File(card, filename="activity-milestone.png"),
@@ -414,7 +513,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                                           milestone: str, role_id: str, reason: str):
         admin_ids = {guild.owner_id} if guild.owner_id else set()
         admin_ids.update(m.id for m in guild.members if m.guild_permissions.administrator)
-        notice = (f"⚠️ Vreeobot: Lifetime reward role gagal diberikan\n"
+        notice = (f"⚠️ Vreeobot: Milestone reward role gagal diberikan\n"
                   f"Server: {guild.name} ({guild.id})\n"
                   f"Member: {member} ({member.id})\nMilestone: {milestone}\n"
                   f"Reward role: {role_id}\nPenyebab: {reason}\n"
@@ -1291,6 +1390,68 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         output.seek(0)
         return output
 
+    async def _build_og_tenure_card(self, member: discord.Member, milestone: str, months: int):
+        import math
+        tier = next((i for i,(m,_) in enumerate(OG_TENURE_TIERS) if m == months), 0)
+        width,height=1200,675
+        palettes=[((18,28,42),(126,166,190),(66,104,132)),((15,37,55),(142,190,207),(62,128,151)),((24,31,58),(161,174,224),(85,99,164)),((35,25,58),(190,157,224),(119,82,161)),((42,25,45),(220,157,183),(151,76,117)),((46,29,34),(230,177,127),(157,94,58)),((38,37,23),(226,202,126),(151,123,55)),((25,43,32),(164,211,145),(76,137,87)),((17,44,48),(135,210,198),(49,135,132)),((17,32,58),(155,197,242),(70,120,181)),((28,24,58),(190,177,255),(112,83,183)),((37,20,45),(235,190,145),(166,105,68)),((9,10,17),(255,226,166),(194,142,65))]
+        bg,accent,shadow=palettes[tier]
+        image=Image.new("RGB",(width,height),bg); draw=ImageDraw.Draw(image,"RGBA")
+        # Pattern family and density escalate independently at each level.
+        for layer in range(tier+1):
+            alpha=max(18,82-layer*4)
+            if tier<3:
+                for x in range(-675,1200,95-tier*8):
+                    draw.line((x,0,x+675,675),fill=(*accent,alpha),width=1+tier//2)
+            elif tier<6:
+                for r in range(70+layer*9,560,max(28,58-tier*4)):
+                    draw.ellipse((600-r,337-r*.55,600+r,337+r*.55),outline=(*accent,alpha),width=1+tier//3)
+                for a in range(0,360,max(3,18-tier*2)):
+                    q=math.radians(a); draw.line((600+150*math.cos(q),337+85*math.sin(q),600+560*math.cos(q),337+310*math.sin(q)),fill=(*shadow,alpha//2),width=1)
+            elif tier<9:
+                for x in range(60,1140,max(24,72-tier*5)): draw.line((x,70,x,605),fill=(*accent,alpha),width=1)
+                for y in range(70,610,max(24,62-tier*4)): draw.line((60,y,1140,y),fill=(*shadow,alpha),width=1)
+                for inset in range(layer*4,280,32):
+                    draw.polygon([(600,75+inset),(1100-inset,337),(600,600-inset),(100+inset,337)],outline=(*accent,alpha),width=2)
+            else:
+                for r in range(90+layer*8,600,max(16,44-tier)):
+                    draw.ellipse((600-r,337-r*.62,600+r,337+r*.62),outline=(*accent,alpha),width=2)
+                for a in range(0,360,max(2,12-tier//2)):
+                    q=math.radians(a); draw.line((600+70*math.cos(q),337+42*math.sin(q),600+620*math.cos(q),337+340*math.sin(q)),fill=(*accent,alpha),width=1+tier//10)
+                for x in range(70,1140,28): draw.line((x,90,x+(x%3)*15,585),fill=(*shadow,alpha//2),width=1)
+        cx,cy=600,205
+        for ring in range(1,tier+3):
+            r=34+ring*9; draw.ellipse((cx-r,cy-r,cx+r,cy+r),outline=(*accent,max(35,225-ring*9)),width=2+tier//9)
+        pts=[]
+        for i in range(2*(tier+5)):
+            a=-math.pi/2+i*math.pi/(tier+5); r=48 if i%2==0 else 23
+            pts.append((cx+math.cos(a)*r,cy+math.sin(a)*r))
+        draw.polygon(pts,outline=(*accent,245),width=3)
+        for i in range(tier*2+3):
+            a=2*math.pi*i/(tier*2+3); x=cx+math.cos(a)*(85+tier*2); y=cy+math.sin(a)*(85+tier*2); r=2+tier//4
+            draw.ellipse((x-r,y-r,x+r,y+r),fill=(*accent,230))
+        draw.rounded_rectangle((22,22,1178,653),radius=22,outline=(*accent,235),width=3+tier//4)
+        draw.rounded_rectangle((38,38,1162,637),radius=18,outline=(*shadow,180),width=1+tier//5)
+        try:
+            micro=ImageFont.truetype("DejaVuSans-Bold.ttf",16); title=ImageFont.truetype("DejaVuSerif-Bold.ttf",52 if tier<9 else 60)
+            namefont=ImageFont.truetype("DejaVuSans-Bold.ttf",34); small=ImageFont.truetype("DejaVuSans.ttf",19)
+        except OSError: micro=title=namefont=small=ImageFont.load_default()
+        def centered(text,y,font,fill):
+            b=draw.textbbox((0,0),text,font=font); draw.text(((width-(b[2]-b[0]))/2,y),text,font=font,fill=fill)
+        centered("VREEO.ID  /  ORIGINAL GENERATION",54,micro,accent)
+        centered(f"OG MEMBER  •  LEVEL {tier+1:02d}",294,micro,accent); centered(milestone.upper(),326,title,accent)
+        try:
+            raw=await member.display_avatar.replace(size=256,static_format="png").read()
+            avatar=ImageOps.fit(Image.open(io.BytesIO(raw)).convert("RGBA"),(112,112))
+            mask=Image.new("L",(112,112),0); ImageDraw.Draw(mask).ellipse((0,0,111,111),fill=255)
+            image.paste(avatar,(544,426),mask); draw=ImageDraw.Draw(image,"RGBA")
+        except Exception as exc: print(f"OG milestone avatar failed user={member.id}: {type(exc).__name__}: {exc}")
+        draw.ellipse((536,418,664,546),outline=(*accent,240),width=3+tier//4)
+        centered(f"@{member.name}"[:30],555,namefont,(248,247,242))
+        tenure="MORE THAN THREE YEARS" if months==37 else (f"{months} MONTHS" if months<12 else f"{months//12} YEAR{'S' if months>=24 else ''}")
+        centered(tenure,604,small,accent)
+        out=io.BytesIO(); image.save(out,format="PNG",optimize=True); out.seek(0); return out
+
     async def _build_new_milestone_card(self, member: discord.Member, category: str,
                                         milestone: str, progress: int, target: int,
                                         reason: str | None = None):
@@ -1500,7 +1661,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 target = int(row.get("target") or 0)
                 progress = int(row.get("progress") or 0)
                 file = None
-                if member and key.startswith("activity_days_"):
+                if member and key.startswith("og_months_"):
+                    card = await self._build_og_tenure_card(member, str(row.get("milestone_name")), int(key.rsplit("_",1)[1]))
+                    file = discord.File(card, filename="og-member-milestone.png")
+                elif member and key == "founding_member":
+                    card = await self._build_legacy_special_card(member, "Founding Member")
+                    file = discord.File(card, filename="founding-member.png")
+                elif member and key.startswith("activity_days_"):
                     card = await self._build_new_milestone_card(member, "activity",
                         str(row.get("milestone_name")), progress, target)
                     file = discord.File(card, filename="activity-milestone.png")
@@ -1537,6 +1704,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             else:
                 start, end = _period(today)
             for guild in self.bot.guilds:
+                await self._ensure_milestone_roles(guild)
+                await self._sync_existing_member_rewards(guild)
+                await self._evaluate_tenure_milestones(guild)
                 await self._heartbeat_voice_sessions(guild)
                 await self._snapshot_members(guild, today)
                 await self._retry_announcements(guild)
@@ -1725,7 +1895,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     @special_award.autocomplete("milestone_name")
     async def special_award_name_autocomplete(self, interaction: discord.Interaction, current: str):
-        names = ("OG Member", "Founding Member")
+        names = ("Founding Member",)
         query = current.casefold().strip()
         return [app_commands.Choice(name=name, value=name)
                 for name in names if not query or query in name.casefold()]
