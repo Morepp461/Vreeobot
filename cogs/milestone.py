@@ -198,7 +198,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         total, active_days, hours, channels = await self._member_metrics(
             str(guild.id), str(member.id), week_start, min(day, week_end))
         await self._update_record(str(guild.id), "most_active_member_weekly",
-                                  total, str(member.id), _week_key(day),
+                                  total, str(member.id), week_start.isoformat(),
                                   {"member_name": member.display_name})
         all_rows = await self._select("community_member_activity_daily",
             f"?guild_id=eq.{guild.id}&user_id=eq.{member.id}&order=day.asc")
@@ -220,7 +220,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         pending = cfg.get("pending_thresholds")
         if effective and pending and week_start >= date.fromisoformat(str(effective)):
             thresholds = pending
-        week = _week_key(day)
+        week = week_start.isoformat()
         for raw, default in DEFAULT_THRESHOLDS.items():
             target = int(thresholds.get(raw, default))
             if target > 0 and total >= target:
@@ -270,7 +270,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         rows = await self._select("community_activity_daily",
             f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{min(day, end).isoformat()}&order=day.asc")
         total = sum(int(r.get("message_count") or 0) for r in rows)
-        week = _week_key(day)
+        week = start.isoformat()
         cfg = await self._settings(guild_id)
         thresholds = {**DEFAULT_SERVER_THRESHOLDS, **(cfg.get("thresholds") or {})}
         effective = cfg.get("thresholds_effective_week")
