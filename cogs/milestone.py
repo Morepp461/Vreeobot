@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
@@ -11,6 +12,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import sheets
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 WIB = ZoneInfo("Asia/Jakarta")
 WEEKLY_STAR = ((20, "Rising Spark"), (50, "Active Star"), (100, "Shining Star"), (250, "Elite Star"), (500, "Legendary Star"), (750, "Supernova"))
@@ -198,6 +200,75 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 }], "guild_id,user_id,milestone_key,period_key")
             except discord.HTTPException:
                 pass
+
+    async def _notify_admin_role_failure(self, guild: discord.Guild, member: discord.Member,
+                                          milestone: str, role_id: str, reason: str):
+        admin_ids = {guild.owner_id} if guild.owner_id else set()
+        admin_ids.update(m.id for m in guild.members if m.guild_permissions.administrator)
+        notice = (f"⚠️ Vreeobot: Lifetime reward role gagal diberikan\n"
+                  f"Server: {guild.name} ({guild.id})\n"
+                  f"Member: {member} ({member.id})\nMilestone: {milestone}\n"
+                  f"Reward role: {role_id}\nPenyebab: {reason}\n"
+                  f"Waktu: {datetime.now(WIB).strftime('%d-%m-%Y %H:%M:%S WIB')}")
+        for admin_id in admin_ids:
+            admin = self.bot.get_user(admin_id)
+            if admin is None:
+                try:
+                    admin = await self.bot.fetch_user(admin_id)
+                except discord.HTTPException:
+                    continue
+            try:
+                await admin.send(notice)
+            except discord.HTTPException as exc:
+                print(f"Milestone admin DM failed guild={guild.id} admin={admin_id}: {exc}")
+
+    async def _build_lifetime_card(self, member: discord.Member, milestone: str,
+                                   progress: int, target: int, reward_granted: bool):
+        width, height = 1200, 675
+        image = Image.new("RGB", (width, height), (8, 10, 15))
+        draw = ImageDraw.Draw(image)
+        for y in range(height):
+            shade = int(9 + 13 * y / height)
+            draw.line((0, y, width, y), fill=(shade, shade, shade + 5))
+        gold = (218, 178, 86)
+        draw.polygon([(0, 0), (360, 0), (0, 230)], fill=(35, 29, 18))
+        draw.polygon([(1200, 675), (850, 675), (1200, 430)], fill=(35, 29, 18))
+        draw.rectangle((22, 22, 1178, 653), outline=gold, width=3)
+        draw.rectangle((34, 34, 1166, 641), outline=(100, 82, 48), width=1)
+        try:
+            regular = ImageFont.truetype("DejaVuSans.ttf", 29)
+            bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 42)
+            hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 54)
+            small = ImageFont.truetype("DejaVuSans.ttf", 22)
+        except OSError:
+            regular = bold = hero = small = ImageFont.load_default()
+        def centered(label, y, font, fill):
+            bounds = draw.textbbox((0, 0), label, font=font)
+            draw.text(((width - (bounds[2] - bounds[0])) / 2, y), label, font=font, fill=fill)
+        centered("VREEOBOT  /  LIFETIME ACHIEVEMENT", 62, bold, gold)
+        centered("A PERMANENT COMMUNITY MILESTONE", 113, small, (175, 169, 151))
+        try:
+            raw = await member.display_avatar.replace(size=256, static_format="png").read()
+            avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
+            avatar = ImageOps.fit(avatar, (208, 208))
+            mask = Image.new("L", (208, 208), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 207, 207), fill=255)
+            image.paste(avatar, (496, 165), mask)
+        except Exception as exc:
+            print(f"Milestone avatar render failed user={member.id}: {exc}")
+        draw.ellipse((486, 155, 714, 383), outline=gold, width=8)
+        draw.ellipse((477, 146, 723, 392), outline=(100, 82, 48), width=2)
+        centered(member.display_name[:28], 405, hero, (245, 239, 222))
+        centered(milestone.upper(), 482, bold, gold)
+        centered(f"{progress:,} / {target:,} MESSAGES", 540, regular, (224, 220, 209))
+        if reward_granted:
+            centered("REWARD ROLE GRANTED", 594, small, (185, 220, 170))
+        else:
+            centered("RECOGNIZED FOR YOUR CONTRIBUTION", 594, small, (165, 165, 165))
+        output = io.BytesIO()
+        image.save(output, format="PNG", optimize=True)
+        output.seek(0)
+        return output
 
     async def _member_metrics(self, guild_id: str, user_id: str, start: date, end: date):
         rows = await self._select(
