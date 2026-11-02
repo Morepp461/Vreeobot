@@ -329,6 +329,33 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await self._award(guild, None, "community_growth_10",
                 f"Community Growth (+{growth_target} members)", week, len(joins), growth_target)
 
+    async def _retry_announcements(self, guild: discord.Guild):
+        rows = await self._select("community_milestone_history",
+            f"?guild_id=eq.{guild.id}&announcement_sent=eq.false&order=achieved_at.asc&limit=25")
+        cfg = await self._settings(str(guild.id))
+        channel_id = cfg.get("announcement_channel_id")
+        channel = guild.get_channel(int(channel_id)) if channel_id else None
+        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+            return
+        for row in rows:
+            user_id = str(row.get("user_id") or "0")
+            member = guild.get_member(int(user_id)) if user_id != "0" else None
+            template = (cfg.get("milestone_messages") or {}).get(str(row.get("milestone_key"))) or cfg.get("custom_message")
+            if not template:
+                template = "🏆 **{milestone} tercapai!**\\nSelamat {member}! Progress: **{progress}** dari **{target}**.\\nPeriode: {week}"
+            if member:
+                content = _render_message(template, member, str(row.get("milestone_name")),
+                    int(row.get("target") or 0), int(row.get("progress") or 0), str(row.get("period_key")))
+            else:
+                content = template.replace("{member}", "server").replace("{member_name}", "server").replace("{milestone}", str(row.get("milestone_name"))).replace("{progress}", f"{int(row.get('progress') or 0):,}").replace("{target}", f"{int(row.get('target') or 0):,}").replace("{week}", str(row.get("period_key")))
+            try:
+                await channel.send(content, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                row["announcement_sent"] = True
+                await self._upsert("community_milestone_history", [row],
+                    "guild_id,user_id,milestone_key,period_key")
+            except discord.HTTPException:
+                break
+
     async def _snapshot_members(self, guild: discord.Guild, today: date):
         await self._upsert("community_member_snapshots", [{
             "guild_id": str(guild.id), "snapshot_day": today.isoformat(),
@@ -346,6 +373,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 start, end = _period(today)
             for guild in self.bot.guilds:
                 await self._snapshot_members(guild, today)
+                await self._retry_announcements(guild)
                 activity_rows = await self._select(
                     "community_member_activity_daily",
                     f"?guild_id=eq.{guild.id}&day=gte.{start.isoformat()}&day=lte.{min(today, end).isoformat()}")
