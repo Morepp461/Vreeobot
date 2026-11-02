@@ -301,12 +301,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             channel_id, count = channel_totals.most_common(1)[0]
             await self._update_record(guild_id, "most_active_channel", count, channel_id, week)
         previous_start = start - timedelta(days=7)
-            previous_end = start - timedelta(days=2)
-            previous_rows = await self._select("community_activity_daily",
-                f"?guild_id=eq.{guild_id}&day=gte.{previous_start.isoformat()}&day=lte.{previous_end.isoformat()}")
-            previous_channels = Counter()
-            for row in previous_rows:
-                previous_channels.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
+        previous_end = start - timedelta(days=2)
+        previous_rows = await self._select("community_activity_daily",
+            f"?guild_id=eq.{guild_id}&day=gte.{previous_start.isoformat()}&day=lte.{previous_end.isoformat()}")
+        previous_channels = Counter()
+        for row in previous_rows:
+            previous_channels.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
         for channel_id, count in channel_totals.items():
             channel_target = int(thresholds.get("channel_100", 100))
             if count >= channel_target and previous_channels.get(channel_id, 0) == 0:
