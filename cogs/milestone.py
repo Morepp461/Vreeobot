@@ -480,6 +480,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             return
         cfg = await self._settings(str(interaction.guild.id))
         template = cfg.get("custom_message") or "🏆 **{milestone} tercapai!**\nSelamat {member}! Progress: **{progress}** dari **{target}**.\nPeriode: {week}"
+        template = _safe_custom_emojis(interaction.guild, template)
         await interaction.response.send_message(
             _render_message(template, interaction.user, "Community Star", 500, 500, _week_key(datetime.now(WIB).date())),
             ephemeral=True, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
