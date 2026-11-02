@@ -231,7 +231,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     def _draw_lifetime_emblem(self, draw: ImageDraw.ImageDraw, tier: int,
                               cx: int, cy: int):
-        """Draw a restrained, tier-specific vector emblem; no external image assets."""
+        """Draw a restrained, tier-specific vector emblem."""
+        import math
         palettes = [
             ((190, 196, 204), (91, 101, 113)),
             ((166, 203, 226), (73, 117, 145)),
@@ -242,85 +243,90 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             ((239, 207, 132), (157, 117, 49)),
         ]
         accent, shadow = palettes[max(0, min(tier, 6))]
-        thin = 4
-        if tier == 0:  # Spark
-            draw.line((cx - 24, cy, cx + 24, cy), fill=accent, width=thin)
-            draw.line((cx, cy - 24, cx, cy + 24), fill=accent, width=thin)
+        if tier == 0:
+            draw.line((cx - 24, cy, cx + 24, cy), fill=accent, width=4)
+            draw.line((cx, cy - 24, cx, cy + 24), fill=accent, width=4)
             draw.line((cx - 16, cy - 16, cx + 16, cy + 16), fill=shadow, width=3)
             draw.line((cx - 16, cy + 16, cx + 16, cy - 16), fill=shadow, width=3)
             draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=accent)
-        elif tier == 1:  # Star
+        elif tier == 1:
             points = []
-            import math
             for i in range(10):
                 angle = -math.pi / 2 + i * math.pi / 5
                 radius = 31 if i % 2 == 0 else 14
                 points.append((cx + int(math.cos(angle) * radius),
                                cy + int(math.sin(angle) * radius)))
-            draw.line(points + [points[0]], fill=accent, width=thin, joint="curve")
+            draw.line(points + [points[0]], fill=accent, width=4, joint="curve")
             draw.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill=accent)
-        elif tier == 2:  # Shield
+        elif tier == 2:
             points = [(cx - 29, cy - 27), (cx + 29, cy - 27),
                       (cx + 25, cy + 10), (cx, cy + 34),
                       (cx - 25, cy + 10), (cx - 29, cy - 27)]
             draw.line(points, fill=accent, width=5, joint="curve")
             draw.line((cx - 13, cy, cx - 2, cy + 12, cx + 16, cy - 10),
                       fill=accent, width=4, joint="curve")
-        elif tier == 3:  # Laurel
-            import math
+        elif tier == 3:
             for side in (-1, 1):
                 for i in range(5):
                     y = cy - 24 + i * 12
                     x = cx + side * (18 + i * 2)
-                    draw.ellipse((x - 8, y - 5, x + 8, y + 5),
-                                 outline=accent, width=3)
+                    draw.ellipse((x - 8, y - 5, x + 8, y + 5), outline=accent, width=3)
                 draw.arc((cx - 38, cy - 34, cx + 38, cy + 42),
                          205 if side == -1 else 335,
                          315 if side == -1 else 65, fill=shadow, width=3)
             draw.line((cx, cy - 12, cx, cy + 25), fill=accent, width=3)
-        elif tier == 4:  # Trophy
-            draw.arc((cx - 23, cy - 25, cx + 23, cy + 17),
-                     0, 180, fill=accent, width=5)
+        elif tier == 4:  # Preserve the approved Champion trophy.
+            draw.arc((cx - 23, cy - 25, cx + 23, cy + 17), 0, 180, fill=accent, width=5)
             draw.line((cx - 23, cy - 4, cx - 23, cy + 9,
                        cx + 23, cy + 9, cx + 23, cy - 4),
                       fill=accent, width=5, joint="curve")
-            draw.arc((cx - 39, cy - 20, cx - 12, cy + 10),
-                     270, 90, fill=accent, width=4)
-            draw.arc((cx + 12, cy - 20, cx + 39, cy + 10),
-                     90, 270, fill=accent, width=4)
+            draw.arc((cx - 39, cy - 20, cx - 12, cy + 10), 270, 90, fill=accent, width=4)
+            draw.arc((cx + 12, cy - 20, cx + 39, cy + 10), 90, 270, fill=accent, width=4)
             draw.line((cx, cy + 10, cx, cy + 28), fill=accent, width=5)
             draw.line((cx - 18, cy + 30, cx + 18, cy + 30), fill=accent, width=5)
             draw.line((cx - 12, cy + 22, cx + 12, cy + 22), fill=shadow, width=3)
-        elif tier == 5:  # Celestial icon
-            import math
-            for radius in (15, 29, 40):
-                draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
-                             outline=shadow if radius != 29 else accent, width=2)
+        elif tier == 5:  # Icon: faceted compass rose with a central star.
+            for radius in (39, 31):
+                draw.regular_polygon((cx, cy, radius), 8, rotation=22.5,
+                                     outline=shadow if radius == 39 else accent, width=2)
             for i in range(8):
-                angle = i * math.pi / 4
-                x1, y1 = cx + int(math.cos(angle) * 17), cy + int(math.sin(angle) * 17)
-                x2, y2 = cx + int(math.cos(angle) * 38), cy + int(math.sin(angle) * 38)
-                draw.line((x1, y1, x2, y2), fill=accent, width=3)
-            draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=accent)
-        else:  # Crown — most elaborate, still restrained
-            crown = [(cx - 37, cy + 20), (cx - 31, cy - 20),
-                     (cx - 12, cy - 4), (cx, cy - 31),
-                     (cx + 12, cy - 4), (cx + 31, cy - 20),
-                     (cx + 37, cy + 20), (cx - 37, cy + 20)]
-            draw.line(crown, fill=accent, width=5, joint="curve")
-            draw.line((cx - 32, cy + 29, cx + 32, cy + 29), fill=accent, width=5)
-            for x in (cx - 31, cx, cx + 31):
-                draw.ellipse((x - 4, cy - 35 if x == cx else cy - 24,
-                              x + 4, cy - 27 if x == cx else cy - 16), fill=accent)
-            draw.rectangle((cx - 24, cy + 3, cx + 24, cy + 11),
-                           outline=shadow, width=2)
+                angle = -math.pi / 2 + i * math.pi / 4
+                outer = 35 if i % 2 == 0 else 25
+                inner = 7
+                draw.polygon([
+                    (cx + int(math.cos(angle) * outer), cy + int(math.sin(angle) * outer)),
+                    (cx + int(math.cos(angle + 0.22) * inner), cy + int(math.sin(angle + 0.22) * inner)),
+                    (cx + int(math.cos(angle - 0.22) * inner), cy + int(math.sin(angle - 0.22) * inner)),
+                ], fill=accent if i % 2 == 0 else shadow)
+            draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=accent)
+            for angle in (0, math.pi / 2, math.pi, 3 * math.pi / 2):
+                x, y = cx + int(math.cos(angle) * 46), cy + int(math.sin(angle) * 46)
+                draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=accent)
+        else:  # Legend: heraldic crest, laurel and crown — distinct from Icon.
+            shield = [(cx - 34, cy - 28), (cx + 34, cy - 28),
+                      (cx + 29, cy + 12), (cx, cy + 38),
+                      (cx - 29, cy + 12), (cx - 34, cy - 28)]
+            draw.line(shield, fill=accent, width=4, joint="curve")
+            crown = [(cx - 20, cy - 9), (cx - 17, cy - 25), (cx - 6, cy - 15),
+                     (cx, cy - 31), (cx + 6, cy - 15), (cx + 17, cy - 25),
+                     (cx + 20, cy - 9), (cx - 20, cy - 9)]
+            draw.line(crown, fill=accent, width=3, joint="curve")
+            draw.line((cx - 17, cy - 5, cx + 17, cy - 5), fill=shadow, width=3)
+            draw.polygon([(cx, cy + 2), (cx + 10, cy + 12),
+                          (cx, cy + 25), (cx - 10, cy + 12)], outline=accent)
+            for side in (-1, 1):
+                for i in range(4):
+                    x = cx + side * (37 + i * 5)
+                    y = cy + 19 - i * 13
+                    draw.ellipse((x - 4, y - 7, x + 4, y + 7),
+                                 outline=shadow, width=2)
 
     def _draw_lifetime_texture(self, draw: ImageDraw.ImageDraw, tier: int,
                                 width: int, height: int, accent: tuple[int, int, int],
                                 shadow: tuple[int, int, int]):
         """Give every lifetime tier a distinct engraved background language."""
         muted = tuple(max(0, int(channel * 0.22)) for channel in accent)
-        if tier == 0:  # Initiate — brushed graphite
+        if tier == 0:
             for y in range(8, height, 9):
                 draw.line((0, y, width, y), fill=muted, width=1)
             for x in range(0, width, 83):
@@ -328,20 +334,18 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for y in range(110, 570, 90):
                 draw.line((70, y, 250, y), fill=shadow, width=2)
                 draw.line((950, y, 1130, y), fill=shadow, width=2)
-        elif tier == 1:  # Contributor — technical circuit traces
+        elif tier == 1:
             for side in (0, 1):
                 ox = 65 if side == 0 else width - 65
                 direction = 1 if side == 0 else -1
                 for index in range(7):
                     y = 125 + index * 65
-                    x1 = ox
                     x2 = ox + direction * (95 + (index % 3) * 35)
-                    draw.line((x1, y, x2, y), fill=muted, width=2)
-                    draw.line((x2, y, x2, y + 24), fill=muted, width=2)
+                    draw.line((ox, y, x2, y, x2, y + 24), fill=muted, width=2)
                     draw.ellipse((x2 - 4, y + 20, x2 + 4, y + 28), outline=accent, width=2)
             for x in range(100, width - 80, 180):
                 draw.line((x, 95, x + 34, 112, x + 68, 95), fill=shadow, width=2)
-        elif tier == 2:  # Achiever — layered shield geometry
+        elif tier == 2:
             for inset in (0, 18, 36, 54):
                 points = [(width // 2 - 410 + inset, 115 + inset),
                           (width // 2 + 410 - inset, 115 + inset),
@@ -355,20 +359,19 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     x = width // 2 + side * (390 - step * 48)
                     draw.line((x, 150 + step * 35, x - side * 28, 190 + step * 35),
                               fill=muted, width=2)
-        elif tier == 3:  # Veteran — engraved laurel branches
+        elif tier == 3:
             for side in (-1, 1):
                 points = []
                 for index in range(8):
                     x = width // 2 + side * (390 - index * 20)
                     y = 510 - index * 48
                     points.append((x, y))
-                    leaf_box = (x - 23, y - 10, x + 23, y + 10)
-                    draw.ellipse(leaf_box, outline=muted, width=2)
+                    draw.ellipse((x - 23, y - 10, x + 23, y + 10), outline=muted, width=2)
                 draw.line(points, fill=shadow, width=3)
             for y in (130, 170, 210):
                 draw.arc((65, y, 230, y + 150), 205, 330, fill=muted, width=2)
                 draw.arc((width - 230, y, width - 65, y + 150), 210, 335, fill=muted, width=2)
-        elif tier == 4:  # Champion — medal engraving and ribbon panels
+        elif tier == 4:  # Preserve approved Champion background.
             for radius in (190, 235, 280, 325, 370):
                 draw.ellipse((width // 2 - radius, height // 2 - radius,
                               width // 2 + radius, height // 2 + radius),
@@ -380,32 +383,45 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                              outline=shadow, fill=None)
                 draw.line((x, 95, x + side * 70, 155, x + side * 40, 310),
                           fill=muted, width=3)
-        elif tier == 5:  # Icon — orbital celestial map
-            for bbox, angle in [((120, 105, 1080, 570), 0),
-                                ((180, 75, 1020, 600), 0),
-                                ((250, 35, 950, 640), 0)]:
-                draw.arc(bbox, 8 + angle, 172 + angle, fill=muted, width=2)
-                draw.arc(bbox, 188 + angle, 352 + angle, fill=muted, width=2)
-            nodes = [(170, 190), (1030, 190), (250, 515), (950, 515),
-                     (340, 110), (860, 110), (340, 565), (860, 565)]
-            for x, y in nodes:
-                draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=accent)
-                draw.ellipse((x - 13, y - 13, x + 13, y + 13), outline=muted, width=1)
-        else:  # Legend — crown architecture and ceremonial rays
-            for x in range(90, width - 70, 42):
-                draw.line((x, 90, x, 170), fill=muted, width=2)
-            crown = [(160, 205), (245, 125), (340, 190), (430, 95),
-                     (520, 185), (610, 95), (700, 190), (795, 125),
-                     (880, 205)]
-            draw.line(crown, fill=shadow, width=5, joint="curve")
-            draw.line((160, 205, 880, 205), fill=accent, width=3)
-            for x in (160, 340, 520, 700, 880):
-                draw.ellipse((x - 5, 195, x + 5, 205), fill=accent)
+        elif tier == 5:  # Icon: precision cartography and constellation nodes.
+            for inset in (0, 28, 56):
+                draw.rounded_rectangle((95 + inset, 86 + inset,
+                                        width - 95 - inset, height - 86 - inset),
+                                       radius=90 - inset, outline=muted, width=2)
+            center = (width // 2, height // 2)
+            for angle in range(0, 360, 30):
+                import math
+                rad = math.radians(angle)
+                x1 = center[0] + int(math.cos(rad) * 250)
+                y1 = center[1] + int(math.sin(rad) * 190)
+                x2 = center[0] + int(math.cos(rad) * 470)
+                y2 = center[1] + int(math.sin(rad) * 290)
+                draw.line((x1, y1, x2, y2), fill=muted, width=2)
+                draw.ellipse((x2 - 5, y2 - 5, x2 + 5, y2 + 5), fill=accent)
+            draw.ellipse((width // 2 - 270, height // 2 - 210,
+                          width // 2 + 270, height // 2 + 210),
+                         outline=shadow, width=2)
+        else:  # Legend: monumental heraldic architecture and laurel relief.
+            draw.polygon([(width // 2, 55), (width // 2 + 455, 180),
+                          (width // 2 + 390, 535), (width // 2, 620),
+                          (width // 2 - 390, 535), (width // 2 - 455, 180)],
+                         outline=shadow)
+            for inset in (24, 48, 72):
+                draw.line((width // 2 - 455 + inset, 180 + inset,
+                           width // 2 + 455 - inset, 180 + inset,
+                           width // 2 + 390 - inset, 535 - inset,
+                           width // 2, 620 - inset,
+                           width // 2 - 390 + inset, 535 - inset,
+                           width // 2 - 455 + inset, 180 + inset),
+                          fill=muted, width=2, joint="curve")
             for side in (-1, 1):
-                for index in range(5):
-                    x = width // 2 + side * (390 + index * 28)
-                    draw.line((x, 285, x + side * 24, 370),
-                              fill=muted, width=2)
+                for index in range(7):
+                    x = width // 2 + side * (350 + index * 17)
+                    y = 500 - index * 48
+                    draw.ellipse((x - 20, y - 9, x + 20, y + 9),
+                                 outline=muted, width=2)
+            for x in range(180, width - 160, 70):
+                draw.line((x, 95, x, 125), fill=shadow, width=2)
 
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
                                    progress: int, target: int, reward_role_name: str | None):
@@ -460,76 +476,60 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             draw.text(((width - (bounds[2] - bounds[0])) / 2, y),
                       label, font=font, fill=fill)
 
-        # Pull only recorded activity. Tracking began at activation; no historical claims are made.
-        try:
-            activity_rows = await self._select(
-                "community_member_activity_daily",
-                f"?guild_id=eq.{member.guild.id}&user_id=eq.{member.id}&order=day.asc")
-        except Exception as exc:
-            print(f"Milestone card profile lookup failed user={member.id}: {type(exc).__name__}: {exc}")
-            activity_rows = []
-        total_messages = sum(int(row.get("message_count") or 0) for row in activity_rows)
-        active_dates = sorted({
-            str(row.get("day")) for row in activity_rows
-            if int(row.get("message_count") or 0) > 0 and row.get("day")
-        })
-        channel_ids = set()
-        for row in activity_rows:
-            channel_ids.update(
-                key for key, count in (row.get("channel_counts") or {}).items()
-                if int(count or 0) > 0
-            )
-        longest_streak = current_streak = 0
-        previous_date = None
-        for date_text in active_dates:
-            active_date = date.fromisoformat(date_text)
-            current_streak = (
-                current_streak + 1
-                if previous_date and active_date == previous_date + timedelta(days=1)
-                else 1
-            )
-            longest_streak = max(longest_streak, current_streak)
-            previous_date = active_date
-        active_days = len(active_dates)
-        channel_count = len(channel_ids)
-        total_messages = max(total_messages, int(progress or 0))
-
-        # The copy changes by tier and is grounded in this member's recorded activity.
-        if tier == 0:
-            personal_line = (
-                f"Your first {progress:,} messages sparked {active_days} active days."
-                if active_days else f"Your first {progress:,} messages mark the start of your story here."
-            )
-        elif tier == 1:
-            personal_line = (
-                f"You brought {total_messages:,} messages to {channel_count} channels."
-                if channel_count else f"You have contributed {total_messages:,} messages to this community."
-            )
-        elif tier == 2:
-            personal_line = (
-                f"{total_messages:,} messages across {active_days} active days — progress made visible."
-                if active_days else f"{total_messages:,} messages mark a growing place in this community."
-            )
-        elif tier == 3:
-            personal_line = (
-                f"A {longest_streak}-day active streak stands behind your {total_messages:,} messages."
-                if longest_streak else f"Your {total_messages:,} messages are part of this community's story."
-            )
-        elif tier == 4:
-            personal_line = (
-                f"Your presence reached {channel_count} channels over {active_days} active days."
-                if channel_count and active_days else f"You have contributed {total_messages:,} messages to the community."
-            )
-        elif tier == 5:
-            personal_line = (
-                f"Across {active_days} active days, you added {total_messages:,} messages to the conversation."
-                if active_days else f"Your {total_messages:,} messages helped shape this community."
-            )
-        else:
-            personal_line = (
-                f"A legacy of {total_messages:,} messages, {active_days} active days and {channel_count} channels."
-                if active_days and channel_count else f"Your {total_messages:,} messages are part of this community's legacy."
-            )
+        # Recognition copy is independent from activity metrics shown in the Discord announcement.
+        import random
+        recognition = {
+            0: [
+                "Every great legacy begins with the choice to keep showing up.",
+                "You have found your place here. Keep building toward what comes next.",
+                "A promising beginning. Stay curious, stay active, and keep growing.",
+                "Your journey is taking shape. There is always another summit ahead.",
+                "Small steps create momentum. Keep moving toward your next achievement.",
+            ],
+            1: [
+                "Your contribution is taking root. Keep raising the standard.",
+                "You are becoming part of what makes this community thrive.",
+                "Consistency builds momentum. Keep reaching for greater things.",
+                "Your effort is noticed. Let this be the start of something bigger.",
+                "Keep sharing your voice. Your next achievement is waiting.",
+            ],
+            2: [
+                "You are growing into a valued presence. Keep setting new goals.",
+                "Your commitment is becoming part of this community's foundation.",
+                "Progress looks good on you. Keep pushing beyond familiar limits.",
+                "You have built real momentum. There is more greatness ahead.",
+                "Your contribution matters. Keep turning dedication into distinction.",
+            ],
+            3: [
+                "Your dedication has earned respect. Keep inspiring those around you.",
+                "You have become a steady force. Keep shaping what comes next.",
+                "Your commitment stands out. Let your next chapter be even stronger.",
+                "A respected presence, with more opportunities still ahead.",
+                "You have made your mark. Keep leading through your example.",
+            ],
+            4: [
+                "An exceptional presence, recognised for the value you bring.",
+                "You have earned your place among this community's finest.",
+                "A distinguished contributor whose presence makes a lasting difference.",
+                "Your dedication reflects the very best of this community.",
+                "A remarkable achievement, backed by genuine commitment.",
+            ],
+            5: [
+                "Your influence reaches beyond participation and helps define our community.",
+                "A rare presence whose impact continues to elevate everyone around you.",
+                "You represent the spirit, strength, and ambition of this community.",
+                "Your contribution has become part of the culture we are proud to share.",
+                "An outstanding figure whose influence leaves a lasting impression.",
+            ],
+            6: [
+                "You stand among our finest contributors, shaping the legacy of this community. Thank you.",
+                "A true cornerstone of this community, whose dedication sets the standard. Thank you.",
+                "Your impact defines what exceptional contribution looks like. Thank you.",
+                "You are a top contributor whose presence helps make this community what it is. Thank you.",
+                "Your commitment has become part of our story and our identity. Thank you.",
+            ],
+        }
+        personal_line = random.choice(recognition[tier])
 
         # Brand and tier emblem.
         centered("Vreeo.Id  /  COMMUNITY ACHIEVEMENT", 48, small, accent)
@@ -554,12 +554,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         centered(milestone.upper(), 445, bold, accent)
         centered(f"{progress:,} / {target:,} MESSAGES", 495, regular, (220, 222, 229))
 
-        # Two-line personalized recognition replaces the old universal template.
-        words = personal_line.split()
+        # Fit recognition into a fixed two-line area without colliding with the footer.
+        max_width = 1020
+        font = small
+        while font.size > 14 and draw.textbbox((0, 0), personal_line, font=font)[2] > max_width * 2:
+            font = ImageFont.truetype("DejaVuSans.ttf", font.size - 1)
         lines, line = [], ""
-        for word in words:
+        for word in personal_line.split():
             candidate = f"{line} {word}".strip()
-            if draw.textbbox((0, 0), candidate, font=small)[2] <= 1040:
+            if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
                 line = candidate
             else:
                 if line:
@@ -567,8 +570,24 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 line = word
         if line:
             lines.append(line)
+        if len(lines) > 2:
+            # Prefer a slightly smaller font over dropping meaningful copy.
+            font = ImageFont.truetype("DejaVuSans.ttf", 15)
+            lines, line = [], ""
+            for word in personal_line.split():
+                candidate = f"{line} {word}".strip()
+                if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+                    line = candidate
+                else:
+                    if line:
+                        lines.append(line)
+                    line = word
+            if line:
+                lines.append(line)
         for index, line_text in enumerate(lines[:2]):
-            centered(line_text, 548 + index * 26, small, (226, 229, 236))
+            bounds = draw.textbbox((0, 0), line_text, font=font)
+            draw.text(((width - (bounds[2] - bounds[0])) / 2, 548 + index * 24),
+                      line_text, font=font, fill=(226, 229, 236))
 
         if reward_role_name:
             centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:34]}", 614, micro, accent)
