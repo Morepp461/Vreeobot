@@ -1031,8 +1031,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
     @app_commands.default_permissions(administrator=True)
     async def setup(self, interaction: discord.Interaction,
                     announcement_channel: discord.TextChannel | None = None,
-                    reward_role: discord.Role | None = None,
-                    reward_minimum: app_commands.Range[int, 1, 1000000] | None = None,
+                    lifetime_initiate_role: discord.Role | None = None,
                     lifetime_initiate_role: discord.Role | None = None,
                     lifetime_contributor_role: discord.Role | None = None,
                     lifetime_achiever_role: discord.Role | None = None,
@@ -1055,11 +1054,6 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         payload = dict(cfg)
         if announcement_channel is not None:
             payload["announcement_channel_id"] = str(announcement_channel.id)
-        if reward_role is not None:
-            if interaction.guild.me and reward_role >= interaction.guild.me.top_role:
-                await interaction.response.send_message("Role reward harus berada di bawah role tertinggi bot.", ephemeral=True)
-                return
-            payload["reward_role_id"] = str(reward_role.id)
         tier_roles = {
             "lifetime_500": [lifetime_initiate_role],
             "lifetime_1000": [lifetime_contributor_role],
@@ -1089,8 +1083,6 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 if supplied:
                     role_map[milestone_key] = supplied
             payload["lifetime_role_ids"] = role_map
-        if reward_minimum is not None:
-            payload["reward_minimum"] = int(reward_minimum)
         if threshold is not None and threshold_value is not None:
             values = {**DEFAULT_SERVER_THRESHOLDS, **DEFAULT_THRESHOLDS,
                       **(payload.get("pending_thresholds") or payload.get("thresholds") or {})}
@@ -1148,7 +1140,6 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         embed = discord.Embed(title="Milestone Settings", color=discord.Color.gold())
         embed.add_field(name="Announcement Channel", value=channel, inline=False)
         embed.add_field(name="Lifetime Role Rewards", value=text[:4000] or "Belum diatur", inline=False)
-        embed.add_field(name="Legacy Reward Setting", value="Tidak digunakan jika tier roles sudah dikonfigurasi.", inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="preview", description="Preview pesan milestone")
