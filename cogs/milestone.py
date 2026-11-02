@@ -229,49 +229,165 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             except discord.HTTPException as exc:
                 print(f"Milestone admin DM failed guild={guild.id} admin={admin_id}: {exc}")
 
+    def _draw_lifetime_emblem(self, draw: ImageDraw.ImageDraw, tier: int,
+                              cx: int, cy: int):
+        """Draw a restrained, tier-specific vector emblem; no external image assets."""
+        palettes = [
+            ((190, 196, 204), (91, 101, 113)),
+            ((166, 203, 226), (73, 117, 145)),
+            ((135, 190, 174), (63, 112, 96)),
+            ((201, 157, 104), (126, 83, 48)),
+            ((226, 190, 105), (145, 105, 43)),
+            ((190, 174, 226), (105, 87, 151)),
+            ((239, 207, 132), (157, 117, 49)),
+        ]
+        accent, shadow = palettes[max(0, min(tier, 6))]
+        thin = 4
+        if tier == 0:  # Spark
+            draw.line((cx - 24, cy, cx + 24, cy), fill=accent, width=thin)
+            draw.line((cx, cy - 24, cx, cy + 24), fill=accent, width=thin)
+            draw.line((cx - 16, cy - 16, cx + 16, cy + 16), fill=shadow, width=3)
+            draw.line((cx - 16, cy + 16, cx + 16, cy - 16), fill=shadow, width=3)
+            draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=accent)
+        elif tier == 1:  # Star
+            points = []
+            import math
+            for i in range(10):
+                angle = -math.pi / 2 + i * math.pi / 5
+                radius = 31 if i % 2 == 0 else 14
+                points.append((cx + int(math.cos(angle) * radius),
+                               cy + int(math.sin(angle) * radius)))
+            draw.line(points + [points[0]], fill=accent, width=thin, joint="curve")
+            draw.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill=accent)
+        elif tier == 2:  # Shield
+            points = [(cx - 29, cy - 27), (cx + 29, cy - 27),
+                      (cx + 25, cy + 10), (cx, cy + 34),
+                      (cx - 25, cy + 10), (cx - 29, cy - 27)]
+            draw.line(points, fill=accent, width=5, joint="curve")
+            draw.line((cx - 13, cy, cx - 2, cy + 12, cx + 16, cy - 10),
+                      fill=accent, width=4, joint="curve")
+        elif tier == 3:  # Laurel
+            import math
+            for side in (-1, 1):
+                for i in range(5):
+                    y = cy - 24 + i * 12
+                    x = cx + side * (18 + i * 2)
+                    draw.ellipse((x - 8, y - 5, x + 8, y + 5),
+                                 outline=accent, width=3)
+                draw.arc((cx - 38, cy - 34, cx + 38, cy + 42),
+                         205 if side == -1 else 335,
+                         315 if side == -1 else 65, fill=shadow, width=3)
+            draw.line((cx, cy - 12, cx, cy + 25), fill=accent, width=3)
+        elif tier == 4:  # Trophy
+            draw.arc((cx - 23, cy - 25, cx + 23, cy + 17),
+                     0, 180, fill=accent, width=5)
+            draw.line((cx - 23, cy - 4, cx - 23, cy + 9,
+                       cx + 23, cy + 9, cx + 23, cy - 4),
+                      fill=accent, width=5, joint="curve")
+            draw.arc((cx - 39, cy - 20, cx - 12, cy + 10),
+                     270, 90, fill=accent, width=4)
+            draw.arc((cx + 12, cy - 20, cx + 39, cy + 10),
+                     90, 270, fill=accent, width=4)
+            draw.line((cx, cy + 10, cx, cy + 28), fill=accent, width=5)
+            draw.line((cx - 18, cy + 30, cx + 18, cy + 30), fill=accent, width=5)
+            draw.line((cx - 12, cy + 22, cx + 12, cy + 22), fill=shadow, width=3)
+        elif tier == 5:  # Celestial icon
+            import math
+            for radius in (15, 29, 40):
+                draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius),
+                             outline=shadow if radius != 29 else accent, width=2)
+            for i in range(8):
+                angle = i * math.pi / 4
+                x1, y1 = cx + int(math.cos(angle) * 17), cy + int(math.sin(angle) * 17)
+                x2, y2 = cx + int(math.cos(angle) * 38), cy + int(math.sin(angle) * 38)
+                draw.line((x1, y1, x2, y2), fill=accent, width=3)
+            draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=accent)
+        else:  # Crown — most elaborate, still restrained
+            crown = [(cx - 37, cy + 20), (cx - 31, cy - 20),
+                     (cx - 12, cy - 4), (cx, cy - 31),
+                     (cx + 12, cy - 4), (cx + 31, cy - 20),
+                     (cx + 37, cy + 20), (cx - 37, cy + 20)]
+            draw.line(crown, fill=accent, width=5, joint="curve")
+            draw.line((cx - 32, cy + 29, cx + 32, cy + 29), fill=accent, width=5)
+            for x in (cx - 31, cx, cx + 31):
+                draw.ellipse((x - 4, cy - 35 if x == cx else cy - 24,
+                              x + 4, cy - 27 if x == cx else cy - 16), fill=accent)
+            draw.rectangle((cx - 24, cy + 3, cx + 24, cy + 11),
+                           outline=shadow, width=2)
+
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
                                    progress: int, target: int, reward_role_name: str | None):
         width, height = 1200, 675
-        image = Image.new("RGB", (width, height), (8, 10, 15))
+        tier_by_name = {
+            "Lifetime Initiate": 0,
+            "Lifetime Contributor": 1,
+            "Lifetime Achiever": 2,
+            "Lifetime Veteran": 3,
+            "Lifetime Champion": 4,
+            "Lifetime Icon": 5,
+            "Lifetime Legend": 6,
+        }
+        tier = tier_by_name.get(milestone, 0)
+        palettes = [
+            ((190, 196, 204), (91, 101, 113)),
+            ((166, 203, 226), (73, 117, 145)),
+            ((135, 190, 174), (63, 112, 96)),
+            ((201, 157, 104), (126, 83, 48)),
+            ((226, 190, 105), (145, 105, 43)),
+            ((190, 174, 226), (105, 87, 151)),
+            ((239, 207, 132), (157, 117, 49)),
+        ]
+        accent, shadow = palettes[tier]
+        image = Image.new("RGB", (width, height), (12, 14, 19))
         draw = ImageDraw.Draw(image)
+        # Matte charcoal base with restrained tier-colored edge details.
         for y in range(height):
-            shade = int(9 + 13 * y / height)
-            draw.line((0, y, width, y), fill=(shade, shade, shade + 5))
-        gold = (218, 178, 86)
-        draw.polygon([(0, 0), (360, 0), (0, 230)], fill=(35, 29, 18))
-        draw.polygon([(1200, 675), (850, 675), (1200, 430)], fill=(35, 29, 18))
-        draw.rectangle((22, 22, 1178, 653), outline=gold, width=3)
-        draw.rectangle((34, 34, 1166, 641), outline=(100, 82, 48), width=1)
+            shade = int(13 + 8 * y / height)
+            draw.line((0, y, width, y), fill=(shade, shade + 1, shade + 4))
+        draw.rectangle((22, 22, 1178, 653), outline=shadow, width=2)
+        draw.rectangle((32, 32, 1168, 643), outline=(54, 57, 64), width=1)
+        draw.line((90, 90, 1110, 90), fill=(54, 57, 64), width=2)
+        draw.line((90, 585, 1110, 585), fill=(54, 57, 64), width=2)
+        # Small corner marks grow in detail with tier, without filling the canvas.
+        for inset in range(min(tier + 1, 4)):
+            offset = 46 + inset * 9
+            draw.line((48, offset, 48 + 26, offset), fill=accent, width=2)
+            draw.line((width - 48 - 26, height - offset, width - 48, height - offset),
+                      fill=accent, width=2)
         try:
-            regular = ImageFont.truetype("DejaVuSans.ttf", 29)
-            bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 42)
-            hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 54)
-            small = ImageFont.truetype("DejaVuSans.ttf", 22)
+            regular = ImageFont.truetype("DejaVuSans.ttf", 27)
+            bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 39)
+            hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 49)
+            small = ImageFont.truetype("DejaVuSans.ttf", 20)
         except OSError:
             regular = bold = hero = small = ImageFont.load_default()
+
         def centered(label, y, font, fill):
             bounds = draw.textbbox((0, 0), label, font=font)
-            draw.text(((width - (bounds[2] - bounds[0])) / 2, y), label, font=font, fill=fill)
-        centered("VREEOBOT  /  LIFETIME ACHIEVEMENT", 62, bold, gold)
-        centered("A PERMANENT COMMUNITY MILESTONE", 113, small, (175, 169, 151))
+            draw.text(((width - (bounds[2] - bounds[0])) / 2, y),
+                      label, font=font, fill=fill)
+
+        centered("VREEOBOT  /  COMMUNITY ACHIEVEMENT", 52, small, (174, 178, 187))
+        self._draw_lifetime_emblem(draw, tier, width // 2, 153)
+        # Avatar stays the visual focus; the tier emblem sits above it.
         try:
             raw = await member.display_avatar.replace(size=256, static_format="png").read()
             avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
-            avatar = ImageOps.fit(avatar, (208, 208))
-            mask = Image.new("L", (208, 208), 0)
-            ImageDraw.Draw(mask).ellipse((0, 0, 207, 207), fill=255)
-            image.paste(avatar, (496, 165), mask)
+            avatar = ImageOps.fit(avatar, (176, 176))
+            mask = Image.new("L", (176, 176), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 175, 175), fill=255)
+            image.paste(avatar, (512, 205), mask)
         except Exception as exc:
             print(f"Milestone avatar render failed user={member.id}: {exc}")
-        draw.ellipse((486, 155, 714, 383), outline=gold, width=8)
-        draw.ellipse((477, 146, 723, 392), outline=(100, 82, 48), width=2)
-        centered(member.display_name[:28], 405, hero, (245, 239, 222))
-        centered(milestone.upper(), 482, bold, gold)
-        centered(f"{progress:,} / {target:,} MESSAGES", 540, regular, (224, 220, 209))
+        draw.ellipse((502, 195, 698, 391), outline=accent, width=5)
+        draw.ellipse((494, 187, 706, 399), outline=shadow, width=2)
+        centered(member.display_name[:28], 410, hero, (244, 242, 235))
+        centered(milestone.upper(), 474, bold, accent)
+        centered(f"{progress:,} / {target:,} MESSAGES", 530, regular, (215, 216, 220))
         if reward_role_name:
-            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:32]}", 594, small, (185, 220, 170))
+            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:32]}", 596, small, (183, 211, 174))
         else:
-            centered("RECOGNIZED FOR YOUR CONTRIBUTION", 594, small, (165, 165, 165))
+            centered("RECOGNIZED FOR YOUR CONTRIBUTION", 596, small, (151, 155, 164))
         output = io.BytesIO()
         image.save(output, format="PNG", optimize=True)
         output.seek(0)
