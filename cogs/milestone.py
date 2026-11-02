@@ -127,7 +127,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         for key, name, target in definitions:
             ids = target.get(key) or []
             if isinstance(ids, (str, int)): ids = [ids]
-            if any(guild.get_role(int(rid)) for rid in ids): continue
+            valid_ids = [str(rid) for rid in ids if guild.get_role(int(rid))]
+            canonical = next((guild.get_role(int(rid)) for rid in valid_ids
+                              if guild.get_role(int(rid)).name.casefold() == name.casefold()), None)
+            if canonical:
+                if valid_ids != [str(rid) for rid in ids]:
+                    target[key] = valid_ids
+                    if target is lifetime: changed_lifetime = True
+                    else: changed_general = True
+                continue
             role = existing.get(name.casefold())
             if role is None:
                 try:
@@ -136,7 +144,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 except discord.HTTPException as exc:
                     print(f"Milestone role creation failed guild={guild.id} role={name}: {type(exc).__name__}: {exc}")
                     continue
-            target[key] = [str(role.id)]
+            target[key] = list(dict.fromkeys(valid_ids + [str(role.id)]))
             if target is lifetime: changed_lifetime = True
             else: changed_general = True
         if changed_lifetime: cfg["lifetime_role_ids"] = lifetime
