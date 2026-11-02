@@ -694,6 +694,41 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             _render_message(template, interaction.user, "Community Star", 500, 500, _week_key(datetime.now(WIB).date())),
             ephemeral=True, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
 
+    @app_commands.command(name="preview-card", description="Preview desain kartu Lifetime Community Star")
+    @app_commands.describe(tier="Pilih tier kartu yang ingin dilihat")
+    @app_commands.choices(tier=[
+        app_commands.Choice(name="Lifetime Initiate", value="Lifetime Initiate"),
+        app_commands.Choice(name="Lifetime Contributor", value="Lifetime Contributor"),
+        app_commands.Choice(name="Lifetime Achiever", value="Lifetime Achiever"),
+        app_commands.Choice(name="Lifetime Veteran", value="Lifetime Veteran"),
+        app_commands.Choice(name="Lifetime Champion", value="Lifetime Champion"),
+        app_commands.Choice(name="Lifetime Icon", value="Lifetime Icon"),
+        app_commands.Choice(name="Lifetime Legend", value="Lifetime Legend"),
+    ])
+    async def preview_card(self, interaction: discord.Interaction, tier: str):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message(
+                "Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
+            return
+        targets = {name: count for count, name in LIFETIME_STAR}
+        target = targets.get(tier)
+        if target is None:
+            await interaction.response.send_message("Tier kartu tidak valid.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            card = await self._build_lifetime_card(
+                interaction.user, tier, target, target, None)
+            await interaction.followup.send(
+                content=f"**Preview desain — {tier}**\\nContoh ini memakai avatar dan username lu. Tidak ada reward role yang diberikan.",
+                file=discord.File(card, filename="community-star-preview.png"),
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none())
+        except Exception as exc:
+            print(f"Milestone card preview failed guild={interaction.guild.id}: {type(exc).__name__}: {exc}")
+            await interaction.followup.send(
+                "Preview kartu gagal dibuat. Cek log bot untuk detailnya.", ephemeral=True)
+
     @app_commands.command(name="history", description="Lihat riwayat milestone member")
     async def history(self, interaction: discord.Interaction, member: discord.Member | None = None):
         if not interaction.guild:
