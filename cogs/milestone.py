@@ -48,7 +48,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._pending = defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
-        self._lock = asyncio.Lock()
+        self._lock = asyncio.Lock()\n        self._last_evaluated: dict[tuple[str, str], int] = {}
         super().__init__()
         self._worker.start()
 
@@ -81,7 +81,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         now = datetime.now(WIB)
         key = (str(message.guild.id), now.date().isoformat(), str(message.author.id))
         self._pending[key]["channels"][str(message.channel.id)] += 1\n        self._pending[key]["hours"][str(now.hour)] += 1
-        if sum(sum(v.values()) for v in self._pending.values()) >= 30:
+        if sum(sum(counter.values()) for bucket in self._pending.values() for counter in bucket.values()) >= 30:
             asyncio.create_task(self._flush())
 
     @commands.Cog.listener()
