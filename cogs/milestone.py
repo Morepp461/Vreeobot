@@ -231,10 +231,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         if effective and pending and week_start >= date.fromisoformat(str(effective)):
             thresholds = pending
         week = week_start.isoformat()
-        for raw, default in DEFAULT_THRESHOLDS.items():
-            target = int(thresholds.get(raw, default))
-            if target > 0 and total >= target:
-                await self._award(guild, member, f"messages_{raw}", f"Community Star ({target:,} pesan)", week, total, target)
+        for target, name in WEEKLY_STAR:
+            if total >= target:
+                await self._award(guild, member, f"weekly_{target}", name, week, total, target)
+        lifetime_total = sum(int(item.get("message_count") or 0) for item in all_rows)
+        for target, name in LIFETIME_STAR:
+            if lifetime_total >= target:
+                await self._award(guild, member, f"lifetime_{target}", name,
+                                  "lifetime", lifetime_total, target)
         if all((week_start + timedelta(days=i)).isoformat() in active_days for i in range(6)):
             await self._award(guild, member, "consistency", "Consistency Award", week, len(active_days), 6)
         night = sum(v for h, v in hours.items() if 0 <= int(h) < 5)
