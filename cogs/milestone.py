@@ -19,8 +19,8 @@ DEFAULT_THRESHOLDS = {str(n): n for n, _ in WEEKLY_STAR}
 WEEKLY_THRESHOLDS = (1000, 2500, 5000, 10000, 25000, 50000)
 DEFAULT_SERVER_THRESHOLDS = {f"weekly_{n}": n for n in WEEKLY_THRESHOLDS}
 DEFAULT_SERVER_THRESHOLDS.update({"daily_1000": 1000, "growth_10": 10, "channel_100": 100})
-CHOICES = [app_commands.Choice(name=f"{int(n):,} pesan/member/minggu", value=str(n))
-           for n in DEFAULT_THRESHOLDS]
+CHOICES = [app_commands.Choice(name=f"Weekly {name} ({n:,} pesan/minggu)", value=f"weekly_{n}") for n, name in WEEKLY_STAR]
+CHOICES += [app_commands.Choice(name=f"Lifetime {name} ({n:,} pesan total)", value=f"lifetime_{n}") for n, name in LIFETIME_STAR]
 CHOICES += [app_commands.Choice(name=f"Server {n:,} pesan/minggu", value=f"weekly_{n}")
             for n in WEEKLY_THRESHOLDS]
 CHOICES += [
