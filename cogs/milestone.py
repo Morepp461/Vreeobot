@@ -492,6 +492,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}")
         await self._delete("community_milestone_history",
             f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}")
+        await self._delete("community_records",
+            f"?guild_id=eq.{guild_id}&holder_id=eq.{user_id}&record_key=in.(most_active_member_weekly,longest_active_streak)")
         await self._delete("community_member_events",
             f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)")
         self._last_evaluated = {
@@ -2118,8 +2120,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         moderator_ids = combined_roles.get("moderator_role") or []
         if isinstance(staff_ids, (str, int)): staff_ids = [staff_ids]
         if isinstance(moderator_ids, (str, int)): moderator_ids = [moderator_ids]
-        text += "\\nCombined rewards:\\n• Staff: " + (", ".join(f"<@&{rid}>" for rid in staff_ids) or "Belum diatur")
-        text += "\\n• Moderator: " + (", ".join(f"<@&{rid}>" for rid in moderator_ids) or "Belum diatur")
+        text += "\nCombined rewards:\n• Staff: " + (", ".join(f"<@&{rid}>" for rid in staff_ids) or "Belum diatur")
+        text += "\n• Moderator: " + (", ".join(f"<@&{rid}>" for rid in moderator_ids) or "Belum diatur")
         embed.add_field(name="Lifetime & Combined Role Rewards", value=text[:4000] or "Belum diatur", inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
