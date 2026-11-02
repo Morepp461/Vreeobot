@@ -150,7 +150,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         while True:
             page = await self._select(
                 "community_member_events",
-                f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc&limit=10000&offset={offset}"
+                f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc,id.asc&limit=10000&offset={offset}"
             )
             collected.extend(page)
             if len(page) < 10000:
