@@ -164,7 +164,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             template = (cfg.get("milestone_messages") or {}).get(key) or cfg.get("custom_message")
             if not template:
                 template = "🏆 **{milestone} tercapai!**\nSelamat {member}! Progress: **{progress}** dari **{target}**.\nPeriode: {week}"
-            text = _render_message(template, member, name, target, progress, period_key) if member else template.replace("{milestone}", name).replace("{progress}", f"{progress:,}").replace("{target}", f"{target:,}").replace("{week}", period_key)
+            text = _render_message(template, member, name, target, progress, period_key) if member else template.replace("{member}", "server").replace("{member_name}", "server").replace("{milestone}", name).replace("{progress}", f"{progress:,}").replace("{target}", f"{target:,}").replace("{week}", period_key)
             try:
                 await channel.send(text, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 await self._upsert("community_milestone_history", [{
@@ -208,6 +208,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                                   {"member_name": member.display_name})
         cfg = await self._settings(str(guild.id))
         thresholds = cfg.get("thresholds") or DEFAULT_THRESHOLDS
+        effective = cfg.get("thresholds_effective_week")
+        pending = cfg.get("pending_thresholds")
+        if effective and pending and week_start >= date.fromisoformat(str(effective)):
+            thresholds = pending
         week = _week_key(day)
         for raw, default in DEFAULT_THRESHOLDS.items():
             target = int(thresholds.get(raw, default))
@@ -223,7 +227,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await self._award(guild, member, "early_bird", "Early Bird", week, early, 25)
         if len(channels) >= 5:
             await self._award(guild, member, "social_butterfly", "Social Butterfly", week, len(channels), 5)
-        prev_start, prev_end = week_start - timedelta(days=7), week_start - timedelta(days=1)
+        prev_start, prev_end = week_start - timedelta(days=7), week_start - timedelta(days=2)
         previous, _, _, _ = await self._member_metrics(str(guild.id), str(member.id), prev_start, prev_end)
         if previous >= 20 and total >= previous * 2 and total - previous >= 50:
             await self._award(guild, member, "comeback", "Comeback Award", week, total, previous * 2,
@@ -280,7 +284,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await self._update_record(guild_id, "most_active_channel", count, channel_id, week)
         if daily_row:
             previous_start = start - timedelta(days=7)
-            previous_end = start - timedelta(days=1)
+            previous_end = start - timedelta(days=2)
             previous_rows = await self._select("community_activity_daily",
                 f"?guild_id=eq.{guild_id}&day=gte.{previous_start.isoformat()}&day=lte.{previous_end.isoformat()}")
             previous_channels = Counter()
@@ -354,9 +358,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             if threshold.startswith("weekly_"):
                 await interaction.response.send_message("Target server mingguan belum dapat diubah dari opsi ini; gunakan konfigurasi default.", ephemeral=True)
                 return
-            values = dict(payload.get("thresholds") or DEFAULT_THRESHOLDS)
+            values = dict(payload.get("pending_thresholds") or payload.get("thresholds") or DEFAULT_THRESHOLDS)
             values[threshold] = int(threshold_value)
-            payload["thresholds"] = values
+            next_monday = datetime.now(WIB).date()
+            next_monday = next_monday + timedelta(days=(7 - next_monday.weekday()))
+            payload["pending_thresholds"] = values
+            payload["thresholds_effective_week"] = next_monday.isoformat()
         elif threshold is not None or threshold_value is not None:
             await interaction.response.send_message("Isi threshold dan threshold_value bersamaan.", ephemeral=True)
             return
