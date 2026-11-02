@@ -1181,7 +1181,21 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     if member and not member.bot and target > 0 and total >= target:
                         names.append(discord.utils.escape_markdown(member.display_name))
                 names.sort(key=str.casefold)
-                blocks.append(f"**{name} ({target:,})**\n" + (", ".join(names) if names else "Belum ada member"))
+                header = f"**{name} ({target:,})**"
+                if not names:
+                    blocks.append(header + "\nBelum ada member")
+                else:
+                    segment = ""
+                    for member_name in names:
+                        candidate = (segment + ", " + member_name).strip(", ")
+                        if len(candidate) > 1500 and segment:
+                            blocks.append(header + "\n" + segment)
+                            header = f"**{name} ({target:,}) — lanjut**"
+                            segment = member_name
+                        else:
+                            segment = candidate
+                    if segment:
+                        blocks.append(header + "\n" + segment)
         pages, current = [], ""
         for block in blocks:
             if current and len(current)+len(block)+2 > 1800:
