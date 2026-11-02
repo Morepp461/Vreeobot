@@ -1110,6 +1110,59 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
     async def threshold_autocomplete(self, interaction: discord.Interaction, current: str):
         return [c for c in CHOICES if current.casefold() in c.name.casefold() or current in c.value][:25]
 
+    @app_commands.command(name="create-roles", description="Buat otomatis semua role Lifetime yang belum ada")
+    @app_commands.default_permissions(administrator=True)
+    async def create_roles(self, interaction: discord.Interaction):
+        if not interaction.guild or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Khusus administrator server.", ephemeral=True)
+            return
+        guild = interaction.guild
+        me = guild.me
+        if not me or not me.guild_permissions.manage_roles:
+            await interaction.response.send_message("Vreeobot membutuhkan permission Manage Roles.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        cfg = await self._settings(str(guild.id))
+        role_map = dict(cfg.get("lifetime_role_ids") or {})
+        existing_by_name = {role.name.casefold(): role for role in guild.roles}
+        created, reused, failed = [], [], []
+        for count, tier_name in LIFETIME_STAR:
+            key = f"lifetime_{count}"
+            current_ids = role_map.get(key) or []
+            if isinstance(current_ids, (str, int)):
+                current_ids = [current_ids]
+            valid_roles = [guild.get_role(int(role_id)) for role_id in current_ids]
+            valid_roles = [role for role in valid_roles if role is not None]
+            if valid_roles:
+                continue
+            role = existing_by_name.get(tier_name.casefold())
+            if role is None:
+                try:
+                    role = await guild.create_role(
+                        name=tier_name, mentionable=False, hoist=False,
+                        reason="Create missing Vreeobot Lifetime milestone role")
+                    created.append(tier_name)
+                    existing_by_name[tier_name.casefold()] = role
+                except discord.HTTPException as exc:
+                    failed.append(f"{tier_name}: {type(exc).__name__}")
+                    continue
+            else:
+                reused.append(tier_name)
+            role_map[key] = [str(role.id)]
+        cfg["lifetime_role_ids"] = role_map
+        await self._upsert("community_milestone_settings", [cfg], "guild_id")
+        lines = []
+        if created:
+            lines.append("Dibuat: " + ", ".join(created))
+        if reused:
+            lines.append("Role yang sudah ada dan dipakai: " + ", ".join(reused))
+        if failed:
+            lines.append("Gagal: " + "; ".join(failed))
+        if not lines:
+            lines.append("Semua role Lifetime sudah terkonfigurasi.")
+        lines.append("Role Staff, Junior Moderator, dan Moderator tidak dibuat otomatis. Atur sendiri lewat /milestone setup.")
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
+
     @app_commands.command(name="status", description="Lihat konfigurasi milestone")
     async def status(self, interaction: discord.Interaction):
         if not interaction.guild:
