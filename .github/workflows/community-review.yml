@@ -42,7 +42,7 @@ jobs:
               root = next((item for item in bot.tree.get_commands() if item.name == "milestone"), None)
               assert root is not None, "Missing /milestone command group"
               names = {item.name for item in root.commands}
-              expected = {"setup", "status", "preview", "history", "check", "members"}
+              expected = {"setup", "create-roles", "status", "preview", "history", "check", "members"}
               assert expected.issubset(names), f"Missing milestone commands: {expected - names}"
               setup = root.get_command("setup")
               setup_options = {option.name for option in setup.parameters}
