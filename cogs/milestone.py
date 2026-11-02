@@ -173,7 +173,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             else:
                 try:
                     await member.add_roles(role, reason=f"Lifetime milestone: {name}")
-                    reward = role in member.roles
+                    reward = True
                 except discord.HTTPException as exc:
                     role_failure = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
             if role_failure:
