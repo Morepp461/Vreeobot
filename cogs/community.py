@@ -260,14 +260,29 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         eligible = []
         cutoff = datetime.combine(end_day, datetime.max.time(), tzinfo=WIB) - timedelta(days=7)
         if guild:
+            try:
+                await guild.chunk(cache=True)
+            except (discord.HTTPException, discord.Forbidden):
+                pass
             for member in guild.members:
                 if member.bot or not member.joined_at:
                     continue
                 joined = member.joined_at
                 if joined.tzinfo is None:
                     joined = joined.replace(tzinfo=WIB)
+                else:
+                    joined = joined.astimezone(WIB)
                 if joined <= cutoff:
                     eligible.append(member)
+
+        historical_rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "community_activity_daily",
+            f"?guild_id=eq.{guild_id}&order=message_count.desc&limit=1",
+        )
+        historical_peak = historical_rows[0] if isinstance(historical_rows, list) and historical_rows else {}
+        historical_peak_count = int(historical_peak.get("message_count") or 0)
+        historical_peak_day = str(historical_peak.get("day") or "")
 
         inactive = sorted(
             eligible,
@@ -297,17 +312,42 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         )
         embed.add_field(
             name="Top 5 Inactive Members",
-            value="\n".join(f"{i}. {member.mention} — {users.get(str(member.id), 0):,} pesan" for i, member in enumerate(inactive, 1)) or "Tidak ada anggota yang memenuhi syarat",
+            value="\n".join(f"{i}. ||{member.mention}|| — {users.get(str(member.id), 0):,} pesan" for i, member in enumerate(inactive, 1)) or "Tidak ada anggota yang memenuhi syarat",
             inline=False,
         )
+        highlights = []
+        if daily:
+            peak_day, peak_day_count = max(daily.items(), key=lambda item: item[1])
+            peak_date = datetime.fromisoformat(peak_day).date()
+            highlights.append(f"**Hari tersibuk:** {peak_date.strftime('%A, %d %b')} — {peak_day_count:,} pesan")
+        if channels:
+            channel_id, channel_count = channels.most_common(1)[0]
+            highlights.append(f"**Channel teraktif:** <#{channel_id}> — {channel_count:,} pesan")
+        if users:
+            top_uid, top_count = users.most_common(1)[0]
+            highlights.append(f"**Member paling berkontribusi:** <@{top_uid}> — {top_count:,} pesan")
+            achievers = sum(1 for count in users.values() if count >= 100)
+            if achievers:
+                highlights.append(f"**Pencapaian:** {achievers} member mencapai 100+ pesan minggu ini")
+        milestones = [n for n in (100, 250, 500, 1000, 2500, 5000, 10000) if total >= n]
+        if milestones:
+            highlights.append(f"**Milestone aktivitas:** {max(milestones):,} pesan dalam satu minggu")
+        if daily:
+            current_peak = max(daily.values())
+            if current_peak > historical_peak_count or (current_peak == historical_peak_count and historical_peak_day in daily):
+                highlights.append(f"**Rekor:** {current_peak:,} pesan dalam sehari (rekor tertinggi tercatat)")
+            previous_daily_avg = previous_total / 6
+            spikes = [(day, count) for day, count in daily.items()
+                      if count >= 20 and previous_daily_avg > 0 and count >= previous_daily_avg * 1.5]
+            if spikes:
+                spike_day, spike_count = max(spikes, key=lambda item: item[1])
+                highlights.append(
+                    f"**Lonjakan aktivitas:** {datetime.fromisoformat(spike_day).strftime('%A')} "
+                    f"mencapai {spike_count:,} pesan (≥50% di atas rata-rata minggu sebelumnya)"
+                )
         embed.add_field(
-            name="Community Highlights",
-            value=(
-                f"**Hari tersibuk:** {max(daily, key=daily.get) if daily else 'Belum ada data'} "
-                f"({max(daily.values()):,} pesan)\n"
-                f"**Channel teraktif:** <#{channels.most_common(1)[0][0]}> "
-                f"({channels.most_common(1)[0][1]:,} pesan)" if channels else "Belum ada aktivitas tercatat"
-            ),
+            name="Weekly Highlights",
+            value="\\n".join(highlights) if highlights else "Belum ada milestone atau highlight yang bisa diverifikasi dari data.",
             inline=False,
         )
         delta = total - previous_total
