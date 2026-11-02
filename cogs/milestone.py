@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 WIB = ZoneInfo("Asia/Jakarta")
 WEEKLY_STAR = ((20, "Rising Spark"), (50, "Active Star"), (100, "Shining Star"), (250, "Elite Star"), (500, "Legendary Star"), (750, "Supernova"))
-LIFETIME_STAR = ((500, "Lifetime Initiate"), (1000, "Lifetime Contributor"), (2500, "Lifetime Achiever"), (5000, "Lifetime Veteran"), (10000, "Lifetime Champion"), (25000, "Lifetime Icon"), (50000, "Lifetime Legend"))
+LIFETIME_STAR = ((500, "Lifetime Initiate"), (1000, "Lifetime Contributor"), (2500, "Lifetime Achiever"), (5000, "Lifetime Veteran"), (10000, "Lifetime Champion"), (25000, "Lifetime Icon"), (50000, "Lifetime Legend"), (500000, "Lifetime Mythic"), (1000000, "Lifetime Eternal"))
 DEFAULT_THRESHOLDS = {str(n): n for n, _ in WEEKLY_STAR}
 WEEKLY_THRESHOLDS = (1000, 2500, 5000, 10000, 25000, 50000)
 DEFAULT_SERVER_THRESHOLDS = {f"weekly_{n}": n for n in WEEKLY_THRESHOLDS}
@@ -302,7 +302,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for angle in (0, math.pi / 2, math.pi, 3 * math.pi / 2):
                 x, y = cx + int(math.cos(angle) * 46), cy + int(math.sin(angle) * 46)
                 draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=accent)
-        else:  # Legend: heraldic crest, laurel and crown — distinct from Icon.
+        elif tier == 6:  # Preserve the approved Legend emblem.
             shield = [(cx - 34, cy - 28), (cx + 34, cy - 28),
                       (cx + 29, cy + 12), (cx, cy + 38),
                       (cx - 29, cy + 12), (cx - 34, cy - 28)]
@@ -318,8 +318,17 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 for i in range(4):
                     x = cx + side * (37 + i * 5)
                     y = cy + 19 - i * 13
-                    draw.ellipse((x - 4, y - 7, x + 4, y + 7),
-                                 outline=shadow, width=2)
+                    draw.ellipse((x - 4, y - 7, x + 4, y + 7), outline=shadow, width=2)
+        elif tier == 7:
+            draw.regular_polygon((cx,cy,42),8,rotation=22.5,outline=accent,width=4)
+            draw.regular_polygon((cx,cy,28),8,rotation=0,outline=shadow,width=3)
+            for angle in range(0,360,45):
+                rad=math.radians(angle)
+                draw.line((cx+int(math.cos(rad)*12),cy+int(math.sin(rad)*12),cx+int(math.cos(rad)*37),cy+int(math.sin(rad)*37)),fill=accent,width=3)
+        else:
+            draw.arc((cx-42,cy-25,cx+5,cy+25),300,60,fill=accent,width=5)
+            draw.arc((cx-5,cy-25,cx+42,cy+25),120,240,fill=accent,width=5)
+            draw.line((cx-25,cy-16,cx+25,cy+16),fill=shadow,width=3)
 
     def _draw_lifetime_texture(self, draw: ImageDraw.ImageDraw, tier: int,
                                 width: int, height: int, accent: tuple[int, int, int],
@@ -401,7 +410,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             draw.ellipse((width // 2 - 270, height // 2 - 210,
                           width // 2 + 270, height // 2 + 210),
                          outline=shadow, width=2)
-        else:  # Legend: monumental heraldic architecture and laurel relief.
+        elif tier == 6:  # Preserve the approved Legend texture.
             draw.polygon([(width // 2, 55), (width // 2 + 455, 180),
                           (width // 2 + 390, 535), (width // 2, 620),
                           (width // 2 - 390, 535), (width // 2 - 455, 180)],
@@ -422,6 +431,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                                  outline=muted, width=2)
             for x in range(180, width - 160, 70):
                 draw.line((x, 95, x, 125), fill=shadow, width=2)
+        elif tier == 7:
+            for inset in (0,34,68,102):
+                draw.polygon([(width//2,72+inset),(width-72-inset,height//2),(width//2,height-72-inset),(72+inset,height//2)],outline=muted)
+            for x in range(170,width-150,95): draw.line((x,110,width-x,565),fill=shadow,width=2)
+        else:
+            for radius in (190,245,300,355,410):
+                draw.ellipse((width//2-radius,height//2-int(radius*.58),width//2+radius,height//2+int(radius*.58)),outline=muted,width=2)
+            for y in (112,145,530,563): draw.line((95,y,1105,y),fill=shadow,width=2)
 
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
                                    progress: int, target: int, reward_role_name: str | None):
@@ -434,6 +451,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "Lifetime Champion": 4,
             "Lifetime Icon": 5,
             "Lifetime Legend": 6,
+            "Lifetime Mythic": 7,
+            "Lifetime Eternal": 8,
         }
         tier = tier_by_name.get(milestone, 0)
         palettes = [
@@ -444,10 +463,19 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             ((43, 32, 19), (236, 198, 116), (151, 105, 43)),
             ((20, 22, 55), (190, 180, 255), (91, 83, 174)),
             ((30, 17, 24), (242, 190, 164), (161, 70, 83)),
+            ((8, 7, 17), (205, 181, 255), (111, 62, 190)),
+            ((12, 12, 16), (248, 229, 185), (181, 145, 78)),
         ]
         background, accent, shadow = palettes[tier]
         image = Image.new("RGB", (width, height), background)
         draw = ImageDraw.Draw(image)
+        if tier in (7, 8):
+            top=(5,5,12) if tier==7 else (8,9,13)
+            bottom=(38,15,66) if tier==7 else (236,226,204)
+            for y in range(height):
+                ratio=y/max(1,height-1)
+                color=tuple(int(top[i]*(1-ratio)+bottom[i]*ratio) for i in range(3))
+                draw.line((0,y,width,y),fill=color)
         self._draw_lifetime_texture(draw, tier, width, height, accent, shadow)
 
         # Tier-specific framing: higher tiers gain more precise, ceremonial detailing.
@@ -468,6 +496,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 45)
             small = ImageFont.truetype("DejaVuSans.ttf", 19)
             micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 15)
+            tier_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 44 if tier >= 7 else 36)
         except OSError:
             regular = bold = hero = small = micro = ImageFont.load_default()
 
@@ -663,7 +692,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         centered("Vreeo.Id  /  COMMUNITY ACHIEVEMENT", 48, small, accent)
         self._draw_lifetime_emblem(draw, tier, width // 2, 143)
 
-        # Avatar remains the primary focal point.
+        # New-tier halo is drawn behind the avatar, never over the face.
+        if tier in (7,8):
+            halo=(190,143,255) if tier==7 else (255,232,183)
+            for radius,factor in ((116,.30),(108,.48),(100,.72)):
+                color=tuple(int(ch*factor) for ch in halo)
+                draw.ellipse((600-radius,281-radius,600+radius,281+radius),outline=color,width=7)
         try:
             raw = await member.display_avatar.replace(size=256, static_format="png").read()
             avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
@@ -679,7 +713,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         # Discord account username, never the server nickname.
         username = f"@{member.name}"[:32]
         centered(username, 389, hero, (247, 246, 242))
-        centered(milestone.upper(), 445, bold, accent)
+        centered(milestone.upper(), 440 if tier >= 7 else 445, tier_title, accent)
         centered(f"{progress:,} / {target:,} MESSAGES", 495, regular, (220, 222, 229))
 
         # Fit recognition into a fixed two-line area without colliding with the footer.
@@ -1038,6 +1072,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         app_commands.Choice(name="Lifetime Champion", value="Lifetime Champion"),
         app_commands.Choice(name="Lifetime Icon", value="Lifetime Icon"),
         app_commands.Choice(name="Lifetime Legend", value="Lifetime Legend"),
+        app_commands.Choice(name="Lifetime Mythic", value="Lifetime Mythic"),
+        app_commands.Choice(name="Lifetime Eternal", value="Lifetime Eternal"),
     ])
     async def preview_card(self, interaction: discord.Interaction, tier: str):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
