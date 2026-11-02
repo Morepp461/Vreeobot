@@ -80,6 +80,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         self._pending = defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
         self._lock = asyncio.Lock()
         self._last_evaluated: dict[tuple[str, str, str], int] = {}
+        self._voice_reconcile_lock = asyncio.Lock()
         super().__init__()
         self._worker.start()
 
@@ -115,6 +116,146 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         self._pending[key]["hours"][str(now.hour)] += 1
         if sum(sum(counter.values()) for bucket in self._pending.values() for counter in bucket.values()) >= 30:
             asyncio.create_task(self._flush())
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self, member: discord.Member,
+                                    before: discord.VoiceState, after: discord.VoiceState):
+        if member.bot:
+            return
+        afk_id = member.guild.afk_channel.id if member.guild.afk_channel else None
+        before_active = bool(before.channel and before.channel.id != afk_id)
+        after_active = bool(after.channel and after.channel.id != afk_id)
+        if before_active == after_active:
+            return
+        event_type = "voice_start" if after_active else "voice_end"
+        await self._upsert("community_member_events", [{
+            "guild_id": str(member.guild.id), "user_id": str(member.id),
+            "event_type": event_type, "occurred_at": datetime.now(WIB).isoformat(),
+        }], "guild_id,user_id,event_type,occurred_at")
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        await self._reconcile_voice_sessions()
+
+    async def _voice_events(self, guild_id: int):
+        return await self._select(
+            "community_member_events",
+            f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc&limit=10000"
+        )
+
+    @staticmethod
+    def _parse_voice_time(value: str | None) -> datetime | None:
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return parsed.astimezone(WIB) if parsed.tzinfo else parsed.replace(tzinfo=WIB)
+        except (TypeError, ValueError):
+            return None
+
+    async def _reconcile_voice_sessions(self):
+        async with self._voice_reconcile_lock:
+            now = datetime.now(WIB)
+            for guild in self.bot.guilds:
+                events = await self._voice_events(guild.id)
+                active = {}
+                for event in events:
+                    uid = str(event.get("user_id") or "")
+                    stamp = self._parse_voice_time(event.get("occurred_at"))
+                    if not uid or not stamp:
+                        continue
+                    kind = event.get("event_type")
+                    if kind == "voice_start":
+                        active[uid] = {"started": stamp, "last_seen": stamp}
+                    elif kind == "voice_heartbeat" and uid in active:
+                        active[uid]["last_seen"] = stamp
+                    elif kind == "voice_end":
+                        active.pop(uid, None)
+                for uid, session in list(active.items()):
+                    member = guild.get_member(int(uid))
+                    afk_id = guild.afk_channel.id if guild.afk_channel else None
+                    connected = bool(member and not member.bot and member.voice
+                                     and member.voice.channel
+                                     and member.voice.channel.id != afk_id)
+                    if connected:
+                        continue
+                    end_at = session["last_seen"]
+                    if end_at < session["started"]:
+                        end_at = session["started"]
+                    await self._upsert("community_member_events", [{
+                        "guild_id": str(guild.id), "user_id": uid,
+                        "event_type": "voice_end", "occurred_at": end_at.isoformat(),
+                    }], "guild_id,user_id,event_type,occurred_at")
+                for member in guild.members:
+                    afk_id = guild.afk_channel.id if guild.afk_channel else None
+                    if member.bot or not member.voice or not member.voice.channel:
+                        continue
+                    if member.voice.channel.id == afk_id:
+                        continue
+                    if str(member.id) not in active:
+                        await self._upsert("community_member_events", [{
+                            "guild_id": str(guild.id), "user_id": str(member.id),
+                            "event_type": "voice_start", "occurred_at": now.isoformat(),
+                        }], "guild_id,user_id,event_type,occurred_at")
+
+    async def _heartbeat_voice_sessions(self, guild: discord.Guild):
+        now = datetime.now(WIB).isoformat()
+        afk_id = guild.afk_channel.id if guild.afk_channel else None
+        rows = []
+        for member in guild.members:
+            if member.bot or not member.voice or not member.voice.channel:
+                continue
+            if member.voice.channel.id == afk_id:
+                continue
+            rows.append({
+                "guild_id": str(guild.id), "user_id": str(member.id),
+                "event_type": "voice_heartbeat", "occurred_at": now,
+            })
+        if rows:
+            await self._upsert("community_member_events", rows,
+                               "guild_id,user_id,event_type,occurred_at")
+
+    async def _voice_totals(self, guild: discord.Guild):
+        events = await self._voice_events(guild.id)
+        now = datetime.now(WIB)
+        sessions = {}
+        totals = Counter()
+        for event in events:
+            uid = str(event.get("user_id") or "")
+            stamp = self._parse_voice_time(event.get("occurred_at"))
+            if not uid or not stamp:
+                continue
+            kind = event.get("event_type")
+            if kind == "voice_start":
+                sessions[uid] = [stamp, stamp]
+            elif kind == "voice_heartbeat" and uid in sessions:
+                sessions[uid][1] = stamp
+            elif kind == "voice_end" and uid in sessions:
+                started, _last_seen = sessions.pop(uid)
+                totals[uid] += max(0, int((stamp - started).total_seconds()))
+        afk_id = guild.afk_channel.id if guild.afk_channel else None
+        for uid, (started, last_seen) in sessions.items():
+            member = guild.get_member(int(uid))
+            connected = bool(member and not member.bot and member.voice
+                             and member.voice.channel
+                             and member.voice.channel.id != afk_id)
+            end_at = now if connected else last_seen
+            totals[uid] += max(0, int((end_at - started).total_seconds()))
+        return totals
+
+    async def _evaluate_voice_milestones(self, guild: discord.Guild):
+        totals = await self._voice_totals(guild)
+        for uid, seconds in totals.items():
+            member = guild.get_member(int(uid))
+            if not member or member.bot:
+                continue
+            hours = seconds // 3600
+            for target, name in ((5, "Voice Presence I"), (25, "Voice Presence II"),
+                                 (100, "Voice Presence III"), (250, "Voice Presence IV"),
+                                 (500, "Voice Presence V")):
+                if hours >= target:
+                    await self._award(guild, member, f"voice_hours_{target}", name,
+                                      "lifetime", hours, target)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
@@ -224,6 +365,19 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                         member, name, progress, target, granted_role_label
                     )
                     await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                elif member and key.startswith("activity_days_"):
+                    card = await self._build_new_milestone_card(member, "activity", name, progress, target)
+                    await channel.send(text, file=discord.File(card, filename="activity-milestone.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                elif member and key.startswith("voice_hours_"):
+                    card = await self._build_new_milestone_card(member, "voice", name, progress, target)
+                    await channel.send(text, file=discord.File(card, filename="voice-milestone.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                elif member and key.startswith("special_"):
+                    reason = (metadata or {}).get("reason")
+                    card = await self._build_new_milestone_card(member, "special", name, progress, target, reason)
+                    await channel.send(text, file=discord.File(card, filename="special-milestone.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 else:
                     await channel.send(text, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
@@ -853,6 +1007,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             target = int(thresholds.get(f"weekly_{base_target}", base_target))
             if target > 0 and total >= target:
                 await self._award(guild, member, f"weekly_{base_target}", name, week, total, target)
+        active_day_total = len({str(item.get("day")) for item in all_rows
+                                if int(item.get("message_count") or 0) > 0})
+        for target, name in ((7, "Activity: First Week"), (30, "Activity: One Month"),
+                             (90, "Activity: Three Months"), (180, "Activity: Half Year"),
+                             (365, "Activity: One Year")):
+            if active_day_total >= target:
+                await self._award(guild, member, f"activity_days_{target}", name,
+                                  "lifetime", active_day_total, target)
         lifetime_total = sum(int(item.get("message_count") or 0) for item in all_rows)
         for base_target, name in LIFETIME_STAR:
             target = int(thresholds.get(f"lifetime_{base_target}", base_target))
@@ -961,6 +1123,124 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await self._award(guild, None, "community_growth_10",
                 f"Community Growth (+{growth_target} members)", week, len(joins), growth_target)
 
+    async def _build_new_milestone_card(self, member: discord.Member, category: str,
+                                        milestone: str, progress: int, target: int,
+                                        reason: str | None = None):
+        width, height = 1200, 675
+        activity = [
+            ([(9,24,43),(12,76,102),(32,143,150),(173,222,194)], "rings", "A first week of showing up, one day at a time."),
+            ([(12,31,58),(24,92,132),(55,166,174),(205,225,190)], "diagonal", "Thirty active days. Your presence is becoming a habit."),
+            ([(22,19,56),(58,49,132),(119,93,190),(225,190,151)], "orbit", "Ninety days of consistency have left a mark."),
+            ([(39,18,50),(111,39,112),(191,74,128),(247,183,130)], "contour", "Half a year of activity. You help give this place its rhythm."),
+            ([(12,35,39),(29,102,78),(105,164,91),(224,207,130)], "grid", "A full year of active days. This is lasting commitment."),
+        ]
+        voice = [
+            ([(12,25,45),(26,72,112),(50,136,178),(151,215,223)], "wave", "Five hours shared in voice. The conversation has begun."),
+            ([(20,24,55),(43,67,135),(83,124,190),(183,194,231)], "hex", "Twenty-five hours together. You are part of the atmosphere."),
+            ([(34,20,52),(94,42,119),(164,78,162),(231,166,194)], "rings", "One hundred hours of conversation and company."),
+            ([(39,24,28),(132,49,66),(199,105,89),(242,192,142)], "diagonal", "Two hundred and fifty hours present. A familiar voice."),
+            ([(19,34,31),(37,104,77),(123,165,91),(226,213,144)], "contour", "Five hundred hours. Your presence has become part of our story."),
+        ]
+        special = ([(31,18,48),(82,38,102),(160,81,126),(232,177,137)], "special",
+                   reason or "A recognition awarded by the community administrators.")
+        if category == "activity":
+            index = [7,30,90,180,365].index(target)
+            stops, pattern, copy = activity[index]
+            label = "ACTIVITY MILESTONE"
+            metric = f"{progress:,} ACTIVE DAYS / {target:,}"
+        elif category == "voice":
+            index = [5,25,100,250,500].index(target)
+            stops, pattern, copy = voice[index]
+            label = "VOICE MILESTONE"
+            metric = f"{progress:,} HOURS / {target:,}"
+        else:
+            seed = sum(ord(ch) for ch in milestone)
+            base = special[0]
+            stops = [tuple(max(0,min(255,c + ((seed >> (i*3)) & 15)-7)) for c in color)
+                     for i,color in enumerate(base)]
+            pattern = "special"
+            copy = reason or special[2]
+            label = "SPECIAL RECOGNITION"
+            metric = "ADMINISTRATOR AWARDED"
+        image = Image.new("RGB", (width, height))
+        pixels = image.load()
+        for y in range(height):
+            t = y / (height - 1)
+            scaled = t * (len(stops) - 1)
+            idx = min(int(scaled), len(stops) - 2)
+            local = scaled - idx
+            color = tuple(int(stops[idx][ch] * (1-local) + stops[idx+1][ch] * local)
+                          for ch in range(3))
+            for x in range(width):
+                shade = int(7 * (1 - abs(x / (width-1) - .5) * 1.6))
+                pixels[x,y] = tuple(min(255, channel + shade) for channel in color)
+        draw = ImageDraw.Draw(image, "RGBA")
+        accent = tuple(min(255, c + 50) for c in stops[-1])
+        muted = tuple(min(255, c + 22) for c in stops[1])
+        if pattern == "rings":
+            for r in range(80, 560, 48):
+                draw.ellipse((600-r,330-r,600+r,330+r), outline=(*accent,75), width=3)
+        elif pattern == "diagonal":
+            for offset in range(-900,1500,65):
+                draw.line((offset,0,offset+675,675), fill=(*accent,58), width=3)
+        elif pattern == "orbit":
+            for r in range(100,560,55):
+                draw.ellipse((600-r,330-r*.58,600+r,330+r*.58), outline=(*accent,72), width=3)
+            draw.ellipse((105,105,1095,565), outline=(*muted,70), width=2)
+        elif pattern == "contour":
+            for r in range(30,650,34):
+                draw.arc((600-r,330-r*.62,600+r,330+r*.62), 195,345, fill=(*accent,65), width=3)
+                draw.arc((600-r,330-r*.62,600+r,330+r*.62), 15,165, fill=(*muted,55), width=3)
+        elif pattern == "grid":
+            for x in range(60,1200,70): draw.line((x,90,x,585),fill=(*accent,40),width=2)
+            for y in range(90,600,55): draw.line((60,y,1140,y),fill=(*accent,40),width=2)
+        elif pattern == "wave":
+            import math
+            for offset in range(0,675,36):
+                points=[(x,330+offset+int(25*math.sin(x/55+offset/30))) for x in range(0,1200,8)]
+                draw.line(points,fill=(*accent,62),width=3)
+        elif pattern == "hex":
+            import math
+            for row in range(7):
+                for col in range(13):
+                    cx=65+col*90+(row%2)*45; cy=90+row*82
+                    pts=[(cx+int(25*math.cos(math.pi*k/3)),cy+int(25*math.sin(math.pi*k/3))) for k in range(6)]
+                    draw.polygon(pts,outline=(*accent,60))
+        else:
+            for r in range(100,570,45):
+                draw.rounded_rectangle((600-r,330-r*.55,600+r,330+r*.55),radius=30,
+                                       outline=(*accent,65),width=3)
+            for x in range(100,1150,130):
+                draw.ellipse((x,105,x+12,117),fill=(*accent,170))
+        draw.rounded_rectangle((24,24,1176,651),radius=24,outline=(*accent,210),width=3)
+        try:
+            small=ImageFont.truetype("DejaVuSans.ttf",22)
+            title=ImageFont.truetype("DejaVuSans-Bold.ttf",46)
+            name_font=ImageFont.truetype("DejaVuSans-Bold.ttf",36)
+            micro=ImageFont.truetype("DejaVuSans-Bold.ttf",17)
+        except OSError:
+            small=title=name_font=micro=ImageFont.load_default()
+        def centered(text, y, font, fill):
+            box=draw.textbbox((0,0),text,font=font)
+            draw.text(((width-(box[2]-box[0]))/2,y),text,font=font,fill=fill)
+        centered("VREEO.ID  /  COMMUNITY RECOGNITION",62,micro,accent)
+        try:
+            raw=await member.display_avatar.replace(size=256,static_format="png").read()
+            avatar=ImageOps.fit(Image.open(io.BytesIO(raw)).convert("RGBA"),(150,150))
+            mask=Image.new("L",(150,150),0); ImageDraw.Draw(mask).ellipse((0,0,149,149),fill=255)
+            image.paste(avatar,(525,145),mask)
+            draw=ImageDraw.Draw(image,"RGBA")
+        except Exception as exc:
+            print(f"Milestone avatar render failed user={member.id}: {type(exc).__name__}: {exc}")
+        draw.ellipse((515,135,685,305),outline=(*accent,230),width=5)
+        centered(f"@{member.name}"[:30],326,name_font,(248,247,243))
+        centered(milestone.upper()[:38],385,title,accent)
+        centered(metric,455,small,(235,236,241))
+        centered(copy[:100],520,small,(232,232,238))
+        centered(label,610,micro,accent)
+        output=io.BytesIO(); image.save(output,format="PNG",optimize=True); output.seek(0)
+        return output
+
     async def _retry_announcements(self, guild: discord.Guild):
         rows = await self._select("community_milestone_history",
             f"?guild_id=eq.{guild.id}&announcement_sent=eq.false&order=achieved_at.asc&limit=25")
@@ -1005,8 +1285,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             else:
                 start, end = _period(today)
             for guild in self.bot.guilds:
+                await self._heartbeat_voice_sessions(guild)
                 await self._snapshot_members(guild, today)
                 await self._retry_announcements(guild)
+                await self._evaluate_voice_milestones(guild)
                 activity_rows = await self._select(
                     "community_member_activity_daily",
                     f"?guild_id=eq.{guild.id}&day=gte.{start.isoformat()}&day=lte.{min(today, end).isoformat()}")
@@ -1165,6 +1447,28 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         lines.append("Role Staff, Junior Moderator, dan Moderator tidak dibuat otomatis. Atur sendiri lewat /milestone setup.")
         await interaction.followup.send("\n".join(lines), ephemeral=True)
 
+    @app_commands.command(name="special-award", description="Berikan Special Milestone secara manual")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.describe(member="Member penerima", milestone_name="Nama penghargaan",
+                           reason="Alasan atau deskripsi penghargaan")
+    async def special_award(self, interaction: discord.Interaction,
+                            member: discord.Member,
+                            milestone_name: app_commands.Range[str, 3, 80],
+                            reason: app_commands.Range[str, 3, 300]):
+        if not interaction.guild or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Khusus administrator server.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        safe_name = discord.utils.escape_markdown(milestone_name.strip())
+        safe_reason = discord.utils.escape_markdown(reason.strip())
+        stamp = int(datetime.now(WIB).timestamp())
+        key = f"special_{member.id}_{stamp}"
+        await self._award(interaction.guild, member, key, safe_name, "manual", 1, 1,
+                          {"reason": safe_reason, "awarded_by": str(interaction.user.id)})
+        await interaction.followup.send(
+            f"Special Milestone **{safe_name}** diberikan kepada {member.mention}.",
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.command(name="status", description="Lihat konfigurasi milestone")
     async def status(self, interaction: discord.Interaction):
         if not interaction.guild:
@@ -1243,6 +1547,20 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             print(f"Milestone card preview failed guild={interaction.guild.id}: {type(exc).__name__}: {exc}")
             await interaction.followup.send(
                 "Preview kartu gagal dibuat. Cek log bot untuk detailnya.", ephemeral=True)
+
+    @app_commands.command(name="voice-check", description="Lihat total jam voice dan milestone berikutnya")
+    async def voice_check(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("Command ini hanya bisa digunakan di server.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        totals = await self._voice_totals(interaction.guild)
+        hours = totals.get(str(interaction.user.id), 0) // 3600
+        tiers = (5, 25, 100, 250, 500)
+        next_tier = next((target for target in tiers if hours < target), None)
+        detail = (f"**Total:** {hours:,} jam\n**Berikutnya:** {next_tier:,} jam — kurang {next_tier-hours:,} jam"
+                  if next_tier else f"**Total:** {hours:,} jam\n**Semua Voice Milestone tercapai**")
+        await interaction.followup.send(detail, ephemeral=True)
 
     @app_commands.command(name="check", description="Lihat progress Weekly dan Lifetime milestone kamu")
     async def check(self, interaction: discord.Interaction):
