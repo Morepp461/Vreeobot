@@ -165,32 +165,39 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                      target: int, metadata: dict | None = None):
         guild_id = str(guild.id)
         user_id = str(member.id) if member else "0"
-        if await self._history_exists(guild_id, user_id, key, period_key):
-            return
         cfg = await self._settings(guild_id)
-        reward_role_id = cfg.get("reward_role_id")
-        minimum = int(cfg.get("reward_minimum") or 500)
         reward = False
         role_failure = None
-        if key.startswith("lifetime_") and member and reward_role_id and progress >= minimum:
-            role = guild.get_role(int(reward_role_id))
+        if key.startswith("lifetime_") and member:
+            role_map = cfg.get("lifetime_role_ids") or {}
+            configured_ids = role_map.get(key) or []
+            if isinstance(configured_ids, (str, int)):
+                configured_ids = [configured_ids]
+            roles = []
+            for role_id in configured_ids:
+                role = guild.get_role(int(role_id))
+                if role is None:
+                    role_failure = f"Role ID {role_id} tidak ditemukan."
+                    await self._notify_admin_role_failure(guild, member, name, str(role_id), role_failure)
+                    continue
+                if role not in member.roles:
+                    roles.append(role)
             me = guild.me
-            if role is None:
-                role_failure = f"Reward role ID {reward_role_id} tidak ditemukan."
-            elif role in member.roles:
-                reward = False
-            elif not me or not me.guild_permissions.manage_roles:
+            if roles and (not me or not me.guild_permissions.manage_roles):
                 role_failure = "Bot tidak memiliki permission Manage Roles."
-            elif role >= me.top_role:
-                role_failure = "Posisi reward role sama/lebih tinggi dari role tertinggi bot."
-            else:
+            elif roles and any(role >= me.top_role for role in roles):
+                role_failure = "Salah satu role reward sama/lebih tinggi dari role tertinggi bot."
+            elif roles:
                 try:
-                    await member.add_roles(role, reason=f"Lifetime milestone: {name}")
+                    await member.add_roles(*roles, reason=f"Lifetime milestone: {name}")
                     reward = True
                 except discord.HTTPException as exc:
                     role_failure = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
             if role_failure:
-                await self._notify_admin_role_failure(guild, member, name, str(reward_role_id), role_failure)
+                await self._notify_admin_role_failure(guild, member, name,
+                    ", ".join(str(r.id) for r in roles) or "configured tier roles", role_failure)
+        if await self._history_exists(guild_id, user_id, key, period_key):
+            return
         row = {
             "guild_id": guild_id, "user_id": user_id, "milestone_key": key,
             "milestone_name": name, "period_key": period_key,
@@ -1023,6 +1030,18 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     announcement_channel: discord.TextChannel | None = None,
                     reward_role: discord.Role | None = None,
                     reward_minimum: app_commands.Range[int, 1, 1000000] | None = None,
+                    lifetime_initiate_role: discord.Role | None = None,
+                    lifetime_contributor_role: discord.Role | None = None,
+                    lifetime_achiever_role: discord.Role | None = None,
+                    lifetime_veteran_role: discord.Role | None = None,
+                    lifetime_champion_role: discord.Role | None = None,
+                    staff_role: discord.Role | None = None,
+                    lifetime_icon_role: discord.Role | None = None,
+                    lifetime_legend_role: discord.Role | None = None,
+                    junior_moderator_role: discord.Role | None = None,
+                    lifetime_mythic_role: discord.Role | None = None,
+                    moderator_role: discord.Role | None = None,
+                    lifetime_eternal_role: discord.Role | None = None,
                     threshold: str | None = None,
                     threshold_value: app_commands.Range[int, 1, 10000000] | None = None,
                     custom_message: str | None = None):
@@ -1038,6 +1057,35 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 await interaction.response.send_message("Role reward harus berada di bawah role tertinggi bot.", ephemeral=True)
                 return
             payload["reward_role_id"] = str(reward_role.id)
+        tier_roles = {
+            "lifetime_500": [lifetime_initiate_role],
+            "lifetime_1000": [lifetime_contributor_role],
+            "lifetime_2500": [lifetime_achiever_role],
+            "lifetime_5000": [lifetime_veteran_role],
+            "lifetime_10000": [lifetime_champion_role, staff_role],
+            "lifetime_25000": [lifetime_icon_role],
+            "lifetime_50000": [lifetime_legend_role, junior_moderator_role],
+            "lifetime_500000": [lifetime_mythic_role, moderator_role],
+            "lifetime_1000000": [lifetime_eternal_role],
+        }
+        if any(role is not None for roles in tier_roles.values() for role in roles):
+            me = interaction.guild.me
+            selected_roles = [role for roles in tier_roles.values() for role in roles if role is not None]
+            if not me or not me.guild_permissions.manage_roles:
+                await interaction.response.send_message("Vreeobot membutuhkan permission Manage Roles.", ephemeral=True)
+                return
+            invalid = [role.name for role in selected_roles if role >= me.top_role]
+            if invalid:
+                await interaction.response.send_message(
+                    "Semua role reward harus berada di bawah role tertinggi Vreeobot: " + ", ".join(invalid),
+                    ephemeral=True)
+                return
+            role_map = dict(payload.get("lifetime_role_ids") or {})
+            for milestone_key, roles in tier_roles.items():
+                supplied = [str(role.id) for role in roles if role is not None]
+                if supplied:
+                    role_map[milestone_key] = supplied
+            payload["lifetime_role_ids"] = role_map
         if reward_minimum is not None:
             payload["reward_minimum"] = int(reward_minimum)
         if threshold is not None and threshold_value is not None:
@@ -1074,17 +1122,30 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             return
         cfg = await self._settings(str(interaction.guild.id))
         channel = f"<#{cfg['announcement_channel_id']}>" if cfg.get("announcement_channel_id") else "Belum diatur"
-        role = f"<@&{cfg['reward_role_id']}>" if cfg.get("reward_role_id") else "Belum diatur"
+        role_map = cfg.get("lifetime_role_ids") or {}
+        role_labels = {
+            "lifetime_500": "Initiate", "lifetime_1000": "Contributor",
+            "lifetime_2500": "Achiever", "lifetime_5000": "Veteran",
+            "lifetime_10000": "Champion + Staff", "lifetime_25000": "Icon",
+            "lifetime_50000": "Legend + Junior Moderator",
+            "lifetime_500000": "Mythic + Moderator", "lifetime_1000000": "Eternal",
+        }
+        role_lines = []
+        for key, label in role_labels.items():
+            ids = role_map.get(key) or []
+            if isinstance(ids, (str, int)):
+                ids = [ids]
+            role_lines.append(f"• {label}: " + (", ".join(f"<@&{rid}>" for rid in ids) if ids else "Belum diatur"))
         thresholds = {**DEFAULT_SERVER_THRESHOLDS, **DEFAULT_THRESHOLDS,
                       **(cfg.get("thresholds") or {})}
-        text = "\n".join(f"• {k}: {int(v):,}" for k, v in thresholds.items())
+        text = "\n".join([f"Announcement: {channel}", "Lifetime roles:", *role_lines,
+                             "Thresholds:", *[f"• {k}: {int(v):,}" for k, v in thresholds.items()]])
         if cfg.get("pending_thresholds"):
             text += "\nPerubahan berikutnya aktif: " + str(cfg.get("thresholds_effective_week"))
         embed = discord.Embed(title="Milestone Settings", color=discord.Color.gold())
         embed.add_field(name="Announcement Channel", value=channel, inline=False)
-        embed.add_field(name="Reward Role", value=role, inline=True)
-        embed.add_field(name="Minimum Reward", value=f"{int(cfg.get('reward_minimum') or 500):,} pesan", inline=True)
-        embed.add_field(name="Member Milestones", value=text or "Default", inline=False)
+        embed.add_field(name="Lifetime Role Rewards", value=text[:4000] or "Belum diatur", inline=False)
+        embed.add_field(name="Legacy Reward Setting", value="Tidak digunakan jika tier roles sudah dikonfigurasi.", inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @app_commands.command(name="preview", description="Preview pesan milestone")
