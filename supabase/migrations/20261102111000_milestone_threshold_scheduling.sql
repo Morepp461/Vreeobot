@@ -1,0 +1,1 @@
+alter table public.community_milestone_settings add column if not exists pending_thresholds jsonb, add column if not exists thresholds_effective_week date;
