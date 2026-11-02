@@ -150,12 +150,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         while True:
             page = await self._select(
                 "community_member_events",
-                f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc,id.asc&limit=10000&offset={offset}"
+                f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc,id.asc&limit=1000&offset={offset}"
             )
             collected.extend(page)
-            if len(page) < 10000:
+            if len(page) < 1000:
                 break
-            offset += 10000
+            offset += 1000
         return collected
 
     @staticmethod
@@ -227,12 +227,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "guild_id": str(guild.id), "user_id": str(member.id),
                 "event_type": "voice_heartbeat", "occurred_at": now,
             })
-        # Keep one heartbeat snapshot per active member, not an unbounded event stream.
-        deleted = await self._delete("community_member_events",
-            f"?guild_id=eq.{guild.id}&event_type=eq.voice_heartbeat")
-        if rows and deleted:
-            await self._upsert("community_member_events", rows,
-                               "guild_id,user_id,event_type,occurred_at")
+        # Replace heartbeat snapshots only for members still connected. A missed
+        # disconnect event therefore retains its last_seen marker for safe recovery.
+        if rows:
+            active_ids = ",".join(row["user_id"] for row in rows)
+            deleted = await self._delete("community_member_events",
+                f"?guild_id=eq.{guild.id}&user_id=in.({active_ids})&event_type=eq.voice_heartbeat")
+            if deleted:
+                await self._upsert("community_member_events", rows,
+                                   "guild_id,user_id,event_type,occurred_at")
 
     async def _voice_totals(self, guild: discord.Guild):
         events = await self._voice_events(guild.id)
