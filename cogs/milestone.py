@@ -194,7 +194,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 template = "🏆 **{milestone} tercapai!**\nSelamat {member}! Progress: **{progress}** dari **{target}**.\nPeriode: {week}"
             text = _render_message(template, member, name, target, progress, period_key) if member else template.replace("{member}", "server").replace("{member_name}", "server").replace("{milestone}", name).replace("{progress}", f"{progress:,}").replace("{target}", f"{target:,}").replace("{week}", period_key)
             try:
-                await channel.send(text, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                if member and key.startswith("lifetime_"):
+                    card = await self._build_lifetime_card(member, name, progress, target, reward)
+                    await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                else:
+                    await channel.send(text, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 await self._upsert("community_milestone_history", [{
                     **row, "announcement_sent": True
                 }], "guild_id,user_id,milestone_key,period_key")
