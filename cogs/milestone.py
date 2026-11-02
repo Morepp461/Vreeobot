@@ -179,9 +179,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                                      and member.voice.channel.id != afk_id)
                     if connected:
                         continue
-                    end_at = session["last_seen"]
-                    if end_at < session["started"]:
-                        end_at = session["started"]
+                    end_at = max(session["last_seen"],
+                                  session["started"] + timedelta(microseconds=1))
                     await self._upsert("community_member_events", [{
                         "guild_id": str(guild.id), "user_id": uid,
                         "event_type": "voice_end", "occurred_at": end_at.isoformat(),
@@ -1262,7 +1261,25 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             else:
                 content = template.replace("{member}", "server").replace("{member_name}", "server").replace("{milestone}", str(row.get("milestone_name"))).replace("{progress}", f"{int(row.get('progress') or 0):,}").replace("{target}", f"{int(row.get('target') or 0):,}").replace("{week}", str(row.get("period_key")))
             try:
-                await channel.send(content, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                key = str(row.get("milestone_key") or "")
+                target = int(row.get("target") or 0)
+                progress = int(row.get("progress") or 0)
+                file = None
+                if member and key.startswith("activity_days_"):
+                    card = await self._build_new_milestone_card(member, "activity",
+                        str(row.get("milestone_name")), progress, target)
+                    file = discord.File(card, filename="activity-milestone.png")
+                elif member and key.startswith("voice_hours_"):
+                    card = await self._build_new_milestone_card(member, "voice",
+                        str(row.get("milestone_name")), progress, target)
+                    file = discord.File(card, filename="voice-milestone.png")
+                elif member and key.startswith("special_"):
+                    reason = (row.get("metadata") or {}).get("reason")
+                    card = await self._build_new_milestone_card(member, "special",
+                        str(row.get("milestone_name")), progress, target, reason)
+                    file = discord.File(card, filename="special-milestone.png")
+                await channel.send(content, file=file,
+                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 row["announcement_sent"] = True
                 await self._upsert("community_milestone_history", [row],
                     "guild_id,user_id,milestone_key,period_key")
@@ -1599,6 +1616,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
         embed.add_field(name="Weekly", value=progress_line(weekly_tiers, current_week), inline=False)
         embed.add_field(name="Lifetime", value=progress_line(lifetime_tiers, lifetime_total), inline=False)
+        active_days = sum(1 for row in rows if int(row.get("message_count") or 0) > 0)
+        activity_targets = (7, 30, 90, 180, 365)
+        next_activity = next((target for target in activity_targets if active_days < target), None)
+        activity_text = (f"**Total:** {active_days:,} hari aktif\n**Berikutnya:** {next_activity} hari — kurang {next_activity-active_days} hari"
+                         if next_activity else f"**Total:** {active_days:,} hari aktif\n**Semua Activity Milestone tercapai**")
+        embed.add_field(name="Activity", value=activity_text, inline=False)
         history_lines = []
         for week, count in sorted(weekly_history.items(), reverse=True)[:8]:
             start = date.fromisoformat(week)
