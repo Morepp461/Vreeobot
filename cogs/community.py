@@ -356,6 +356,49 @@ class ActivityGroup(commands.GroupCog, name="activity"):
             comparison = f"{'+' if delta >= 0 else ''}{delta:,} pesan ({percent:+.1f}%) dibanding minggu sebelumnya"
         else:
             comparison = "Belum ada data pembanding minggu sebelumnya"
+        milestone_rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "community_milestone_history",
+            f"?guild_id=eq.{guild_id}&period_key=eq.{start_day.isoformat()}&order=achieved_at.asc&limit=30",
+        )
+        milestone_rows = milestone_rows if isinstance(milestone_rows, list) else []
+        achievement_lines = []
+        for item in milestone_rows:
+            uid = str(item.get("user_id") or "0")
+            if uid == "0":
+                achievement_lines.append(f"🏆 **{item.get('milestone_name', 'Server milestone')}**")
+            else:
+                achievement_lines.append(f"• <@{uid}> — **{item.get('milestone_name', 'Achievement')}**")
+        if achievement_lines:
+            embed.add_field(name="Milestones & Member Achievements",
+                            value="\\n".join(achievement_lines[:15]), inline=False)
+
+        record_rows = await asyncio.to_thread(
+            sheets.supabase_select,
+            "community_records",
+            f"?guild_id=eq.{guild_id}&order=record_value.desc&limit=6",
+        )
+        record_rows = record_rows if isinstance(record_rows, list) else []
+        record_labels = {
+            "highest_daily_messages": "Pesan terbanyak dalam sehari",
+            "highest_weekly_messages": "Pesan terbanyak dalam seminggu",
+            "most_active_channel": "Channel paling aktif",
+            "most_active_member_weekly": "Member paling aktif dalam seminggu",
+            "longest_active_streak": "Streak aktif terpanjang",
+        }
+        record_lines = []
+        for item in record_rows:
+            key = str(item.get("record_key") or "")
+            label = record_labels.get(key)
+            if not label:
+                continue
+            value = int(item.get("record_value") or 0)
+            holder = str(item.get("holder_id") or "")
+            suffix = f" — <#{holder}>" if key == "most_active_channel" and holder else (f" — <@{holder}>" if holder else "")
+            record_lines.append(f"• **{label}:** {value:,}{suffix}")
+        if record_lines:
+            embed.add_field(name="All-Time Records", value="\\n".join(record_lines), inline=False)
+
         embed.add_field(name="Weekly Comparison", value=comparison, inline=False)
         embed.set_footer(text="Inactive dihitung dari pesan teks; syarat bergabung minimal 7 hari pada akhir periode.")
         return embed
