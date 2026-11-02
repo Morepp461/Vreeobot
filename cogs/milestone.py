@@ -1146,9 +1146,157 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await self._award(guild, None, "community_growth_10",
                 f"Community Growth (+{growth_target} members)", week, len(joins), growth_target)
 
+    async def _build_legacy_special_card(self, member: discord.Member, milestone: str,
+                                         reason: str | None = None):
+        """Render the two legacy honours as bespoke, high-prestige certificate cards."""
+        import math
+
+        width, height = 1200, 675
+        founding = milestone.casefold() == "founding member"
+        if founding:
+            stops = [(7, 18, 37), (13, 38, 65), (27, 67, 91), (104, 119, 127), (218, 190, 132)]
+            accent, secondary = (238, 211, 151), (126, 164, 184)
+            overline, title, subtitle = "THE FOUNDING CIRCLE", "FOUNDING MEMBER", "PRESENT AT THE BEGINNING"
+            motif = "architectural"
+        else:
+            stops = [(13, 13, 17), (35, 29, 27), (91, 54, 36), (161, 105, 57), (235, 203, 133)]
+            accent, secondary = (248, 218, 157), (191, 126, 72)
+            overline, title, subtitle = "THE ORIGINAL GENERATION", "OG MEMBER", "THERE FROM THE EARLY DAYS"
+            motif = "seal"
+
+        image = Image.new("RGB", (width, height))
+        pixels = image.load()
+        for y in range(height):
+            t = y / (height - 1)
+            scaled = t * (len(stops) - 1)
+            idx = min(int(scaled), len(stops) - 2)
+            local = scaled - idx
+            base = tuple(int(stops[idx][c] * (1-local) + stops[idx+1][c] * local) for c in range(3))
+            for x in range(width):
+                vignette = max(0, 1 - (((x-width/2)/(width*.72))**2 + ((y-height/2)/(height*.85))**2))
+                sheen = int(13 * vignette + 4 * math.sin((x+y)/190))
+                pixels[x, y] = tuple(max(0, min(255, channel + sheen)) for channel in base)
+
+        draw = ImageDraw.Draw(image, "RGBA")
+        # Fine-grain guilloche lines and a restrained metallic double frame.
+        for inset in range(34, 86, 8):
+            draw.rounded_rectangle((inset, inset*.72, width-inset, height-inset*.72),
+                                   radius=34, outline=(*accent, 30 if inset % 16 else 58), width=2)
+        draw.rounded_rectangle((27, 25, 1173, 650), radius=28, outline=(*accent, 225), width=3)
+        draw.rounded_rectangle((38, 36, 1162, 639), radius=23, outline=(*secondary, 105), width=1)
+
+        if motif == "seal":
+            # Interlocking radial seal, sunburst engraving and corner flourishes.
+            cx, cy = 600, 325
+            for radius in (230, 214, 198, 182, 165):
+                draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
+                             outline=(*accent, 25 if radius % 2 else 48), width=2)
+            for angle in range(0, 360, 5):
+                rad = math.radians(angle)
+                r1, r2 = (176, 226) if angle % 15 == 0 else (190, 214)
+                draw.line((cx+math.cos(rad)*r1, cy+math.sin(rad)*r1,
+                           cx+math.cos(rad)*r2, cy+math.sin(rad)*r2),
+                          fill=(*accent, 45 if angle % 15 == 0 else 22), width=2)
+            for side in (-1, 1):
+                ox = 92 if side < 0 else width-92
+                for offset in range(0, 5):
+                    draw.arc((ox-40-offset*5, 130-offset*5, ox+40+offset*5, 210+offset*5),
+                             205, 335, fill=(*secondary, 100), width=2)
+        else:
+            # Architectural blueprint: perspective lines, columns and measured geometry.
+            for x in range(90, 1111, 34):
+                draw.line((x, 72, x, 603), fill=(*secondary, 25), width=1)
+            for y in range(90, 600, 34):
+                draw.line((65, y, 1135, y), fill=(*secondary, 22), width=1)
+            for side in (-1, 1):
+                x = 245 if side < 0 else 955
+                draw.polygon([(x-44, 155), (x+44, 155), (x+30, 510), (x-30, 510)],
+                             outline=(*accent, 85))
+                for offset in (-22, 0, 22):
+                    draw.line((x+offset, 175, x+offset*.72, 490),
+                              fill=(*secondary, 70), width=2)
+                draw.line((x-58, 145, x+58, 145), fill=(*accent, 130), width=4)
+                draw.line((x-48, 520, x+48, 520), fill=(*accent, 130), width=4)
+            for inset in (0, 22, 44):
+                draw.polygon([(600, 92+inset), (790-inset, 325),
+                              (600, 558-inset), (410+inset, 325)],
+                             outline=(*accent, 48), width=2)
+
+        try:
+            small = ImageFont.truetype("DejaVuSans.ttf", 18)
+            micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 15)
+            title_font = ImageFont.truetype("DejaVuSerif-Bold.ttf", 57 if founding else 66)
+            name_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 31)
+            sub_font = ImageFont.truetype("DejaVuSerif.ttf", 20)
+        except OSError:
+            small = micro = title_font = name_font = sub_font = ImageFont.load_default()
+
+        def centered(text, y, font, fill):
+            box = draw.textbbox((0, 0), text, font=font)
+            draw.text(((width-(box[2]-box[0]))/2, y), text, font=font, fill=fill)
+
+        # A layered medallion with a distinct centre mark for each honour.
+        cx, cy = 600, 188
+        for radius, alpha, line_width in ((76, 55, 2), (67, 125, 3), (56, 225, 2)):
+            draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
+                         outline=(*accent, alpha), width=line_width)
+        if founding:
+            # Foundation stone / three pillars beneath a rising star.
+            draw.polygon([(600, 133), (612, 158), (640, 162), (620, 181),
+                          (625, 207), (600, 194), (575, 207), (580, 181),
+                          (560, 162), (588, 158)], outline=(*accent, 245), width=3)
+            for x in (580, 600, 620):
+                draw.rectangle((x-5, 211, x+5, 226), outline=(*accent, 210), width=2)
+            draw.line((566, 231, 634, 231), fill=(*accent, 235), width=3)
+        else:
+            # Roman numeral I / original seal.
+            draw.ellipse((cx-43, cy-43, cx+43, cy+43), outline=(*secondary, 220), width=2)
+            draw.line((600, 151, 600, 218), fill=(*accent, 250), width=8)
+            draw.line((584, 160, 616, 160), fill=(*accent, 250), width=5)
+            draw.line((585, 222, 615, 222), fill=(*accent, 250), width=5)
+
+        centered("VREEO.ID  •  HONOURS ARCHIVE", 57, micro, accent)
+        centered(overline, 278, small, secondary)
+        centered(title, 316, title_font, accent)
+        centered(subtitle, 394, sub_font, (239, 231, 211))
+        try:
+            raw = await member.display_avatar.replace(size=256, static_format="png").read()
+            avatar = ImageOps.fit(Image.open(io.BytesIO(raw)).convert("RGBA"), (92, 92))
+            mask = Image.new("L", (92, 92), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 91, 91), fill=255)
+            image.paste(avatar, (554, 438), mask)
+            draw = ImageDraw.Draw(image, "RGBA")
+        except Exception as exc:
+            print(f"Special honour avatar render failed user={member.id}: {type(exc).__name__}: {exc}")
+        draw.ellipse((548, 432, 652, 536), outline=(*accent, 235), width=3)
+        username = f"@{member.name}"[:30]
+        centered(username, 548, name_font, (250, 247, 238))
+        note = (reason or ("A founding presence whose place in our story is permanent."
+                           if founding else "One of the originals who helped shape our early days."))
+        words, line = [], ""
+        for word in note.split():
+            candidate = f"{line} {word}".strip()
+            if draw.textbbox((0, 0), candidate, font=small)[2] <= 920:
+                line = candidate
+            else:
+                if line:
+                    words.append(line)
+                line = word
+        if line:
+            words.append(line)
+        for i, line_text in enumerate(words[:2]):
+            centered(line_text, 594+i*23, small, (229, 224, 211))
+        output = io.BytesIO()
+        image.save(output, format="PNG", optimize=True)
+        output.seek(0)
+        return output
+
     async def _build_new_milestone_card(self, member: discord.Member, category: str,
                                         milestone: str, progress: int, target: int,
                                         reason: str | None = None):
+        if category == "special" and milestone.casefold() in {"og member", "founding member"}:
+            return await self._build_legacy_special_card(member, milestone, reason)
+
         width, height = 1200, 675
         activity = [
             ([(9,24,43),(12,76,102),(32,143,150),(173,222,194)], "rings", "A first week of showing up, one day at a time."),
@@ -1574,6 +1722,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await interaction.followup.send(
             f"Special Milestone **{safe_name}** diberikan kepada {member.mention}.",
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @special_award.autocomplete("milestone_name")
+    async def special_award_name_autocomplete(self, interaction: discord.Interaction, current: str):
+        names = ("OG Member", "Founding Member")
+        query = current.casefold().strip()
+        return [app_commands.Choice(name=name, value=name)
+                for name in names if not query or query in name.casefold()]
 
     @app_commands.command(name="status", description="Lihat konfigurasi milestone")
     async def status(self, interaction: discord.Interaction):
