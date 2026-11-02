@@ -195,7 +195,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             text = _render_message(template, member, name, target, progress, period_key) if member else template.replace("{member}", "server").replace("{member_name}", "server").replace("{milestone}", name).replace("{progress}", f"{progress:,}").replace("{target}", f"{target:,}").replace("{week}", period_key)
             try:
                 if member and key.startswith("lifetime_"):
-                    card = await self._build_lifetime_card(member, name, progress, target, reward)
+                    granted_role = guild.get_role(int(reward_role_id)) if reward and reward_role_id else None
+                    card = await self._build_lifetime_card(member, name, progress, target,
+                                                           granted_role.name if granted_role else None)
                     await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 else:
@@ -228,7 +230,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 print(f"Milestone admin DM failed guild={guild.id} admin={admin_id}: {exc}")
 
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
-                                   progress: int, target: int, reward_granted: bool):
+                                   progress: int, target: int, reward_role_name: str | None):
         width, height = 1200, 675
         image = Image.new("RGB", (width, height), (8, 10, 15))
         draw = ImageDraw.Draw(image)
@@ -266,8 +268,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         centered(member.display_name[:28], 405, hero, (245, 239, 222))
         centered(milestone.upper(), 482, bold, gold)
         centered(f"{progress:,} / {target:,} MESSAGES", 540, regular, (224, 220, 209))
-        if reward_granted:
-            centered("REWARD ROLE GRANTED", 594, small, (185, 220, 170))
+        if reward_role_name:
+            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:32]}", 594, small, (185, 220, 170))
         else:
             centered("RECOGNIZED FOR YOUR CONTRIBUTION", 594, small, (165, 165, 165))
         output = io.BytesIO()
@@ -315,13 +317,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         if effective and pending and week_start >= date.fromisoformat(str(effective)):
             thresholds = pending
         week = week_start.isoformat()
-        for target, name in WEEKLY_STAR:
-            if total >= target:
-                await self._award(guild, member, f"weekly_{target}", name, week, total, target)
+        for base_target, name in WEEKLY_STAR:
+            target = int(thresholds.get(f"weekly_{base_target}", base_target))
+            if target > 0 and total >= target:
+                await self._award(guild, member, f"weekly_{base_target}", name, week, total, target)
         lifetime_total = sum(int(item.get("message_count") or 0) for item in all_rows)
-        for target, name in LIFETIME_STAR:
-            if lifetime_total >= target:
-                await self._award(guild, member, f"lifetime_{target}", name,
+        for base_target, name in LIFETIME_STAR:
+            target = int(thresholds.get(f"lifetime_{base_target}", base_target))
+            if target > 0 and lifetime_total >= target:
+                await self._award(guild, member, f"lifetime_{base_target}", name,
                                   "lifetime", lifetime_total, target)
         if all((week_start + timedelta(days=i)).isoformat() in active_days for i in range(6)):
             await self._award(guild, member, "consistency", "Consistency Award", week, len(active_days), 6)
