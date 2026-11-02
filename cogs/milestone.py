@@ -145,10 +145,17 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await self._reconcile_voice_sessions()
 
     async def _voice_events(self, guild_id: int):
-        return await self._select(
-            "community_member_events",
-            f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc&limit=10000"
-        )
+        collected, offset = [], 0
+        while True:
+            page = await self._select(
+                "community_member_events",
+                f"?guild_id=eq.{guild_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)&order=occurred_at.asc&limit=10000&offset={offset}"
+            )
+            collected.extend(page)
+            if len(page) < 10000:
+                break
+            offset += 10000
+        return collected
 
     @staticmethod
     def _parse_voice_time(value: str | None) -> datetime | None:
@@ -219,7 +226,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "guild_id": str(guild.id), "user_id": str(member.id),
                 "event_type": "voice_heartbeat", "occurred_at": now,
             })
-        if rows:
+        # Keep one heartbeat snapshot per active member, not an unbounded event stream.
+        deleted = await self._delete("community_member_events",
+            f"?guild_id=eq.{guild.id}&event_type=eq.voice_heartbeat")
+        if rows and deleted:
             await self._upsert("community_member_events", rows,
                                "guild_id,user_id,event_type,occurred_at")
 
