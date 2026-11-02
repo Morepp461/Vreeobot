@@ -241,8 +241,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             ((226, 190, 105), (145, 105, 43)),
             ((190, 174, 226), (105, 87, 151)),
             ((239, 207, 132), (157, 117, 49)),
+            ((205, 181, 255), (111, 62, 190)),
+            ((248, 229, 185), (181, 145, 78)),
         ]
-        accent, shadow = palettes[max(0, min(tier, 6))]
+        accent, shadow = palettes[max(0, min(tier, 8))]
         if tier == 0:
             draw.line((cx - 24, cy, cx + 24, cy), fill=accent, width=4)
             draw.line((cx, cy - 24, cx, cy + 24), fill=accent, width=4)
@@ -471,10 +473,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         draw = ImageDraw.Draw(image)
         if tier in (7, 8):
             top=(5,5,12) if tier==7 else (8,9,13)
-            bottom=(38,15,66) if tier==7 else (236,226,204)
+            if tier == 7:
+                stops=((0.0,(5,5,12)),(0.58,(28,12,49)),(1.0,(67,25,105)))
+            else:
+                stops=((0.0,(8,9,13)),(0.52,(104,78,43)),(1.0,(236,232,222)))
             for y in range(height):
                 ratio=y/max(1,height-1)
-                color=tuple(int(top[i]*(1-ratio)+bottom[i]*ratio) for i in range(3))
+                left,right=(stops[0],stops[1]) if ratio<=stops[1][0] else (stops[1],stops[2])
+                local=(ratio-left[0])/(right[0]-left[0])
+                color=tuple(int(left[1][i]*(1-local)+right[1][i]*local) for i in range(3))
                 draw.line((0,y,width,y),fill=color)
         self._draw_lifetime_texture(draw, tier, width, height, accent, shadow)
 
@@ -602,7 +609,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             8: [
                 "Some members leave memories. Others build legacies. You have become a part of this community's history.",
                 "Your dedication has stood the test of time. Your contribution will remain long after the moments have passed.",
-                "You gave more than your time. You gave a part of your life to building this community.",
+                "You gave more than your time. You gave half a lifetime to building this community.",
                 "An achievement beyond recognition. A legacy beyond measurement. You are truly one of a kind.",
                 "A million moments, countless contributions, and an unwavering commitment. Your legacy is eternal.",
             ],
@@ -1123,7 +1130,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await interaction.response.defer(ephemeral=True, thinking=True)
         today = datetime.now(WIB).date()
         week_start = today - timedelta(days=today.weekday())
-        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc")
+        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc&limit=10000")
         weekly_history = Counter()
         lifetime_total = 0
         for row in rows:
@@ -1159,7 +1166,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await interaction.response.send_message("Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
             return
         await interaction.response.defer(thinking=True)
-        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc")
+        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc&limit=10000")
         today = datetime.now(WIB).date()
         week_start = today - timedelta(days=today.weekday())
         weekly_totals, lifetime_totals = Counter(), Counter()
