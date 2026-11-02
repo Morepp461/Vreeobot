@@ -669,7 +669,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     )
                     await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
-                elif member and key.startswith("weekly_"):
+                elif member and (key.startswith("weekly_") or key in {
+                    "consistency", "night_owl", "early_bird", "social_butterfly",
+                    "comeback", "rising_star"
+                }):
                     card = await self._build_weekly_card(member, name, progress, target)
                     await channel.send(text, file=discord.File(card, filename="weekly-milestone.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
@@ -947,6 +950,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "Elite Star": (3, (43, 17, 22), (255, 112, 74), "INFERNO RUN / LEVEL 04"),
             "Legendary Star": (4, (32, 24, 12), (255, 207, 91), "COSMIC RAID / LEVEL 05"),
             "Supernova": (5, (12, 10, 31), (255, 239, 170), "FINAL BOSS / LEVEL 06"),
+            "Consistency Award": (6, (13, 30, 42), (104, 226, 190), "DAILY LOGIN / STREAK QUEST"),
+            "Night Owl": (7, (8, 13, 39), (150, 177, 255), "MIDNIGHT WATCH / NOCTURNAL QUEST"),
+            "Early Bird": (8, (43, 24, 15), (255, 190, 92), "DAWN PATROL / SUNRISE QUEST"),
+            "Social Butterfly": (9, (35, 18, 48), (255, 143, 208), "SOCIAL GARDEN / EXPLORER QUEST"),
+            "Comeback Award": (10, (24, 24, 31), (255, 135, 92), "SECOND WIND / COMEBACK QUEST"),
+            "Rising Star": (11, (12, 22, 52), (255, 220, 130), "SHOOTING STAR / ELITE QUEST"),
         }
         tier, background, accent, stage = tiers.get(
             milestone, (0, (8, 18, 39), (69, 190, 255), "ARCADE / LEVEL 01"))
@@ -996,7 +1005,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for x,y in ((130,160),(1060,180),(170,510),(1030,500)):
                 draw.ellipse((x-12,y-12,x+12,y+12), fill=accent)
                 draw.ellipse((x-28,y-28,x+28,y+28), outline=accent, width=2)
-        else:  # Supernova final boss
+        elif tier == 5:  # Supernova final boss
             import math
             for angle in range(0, 360, 12):
                 radians = math.radians(angle)
@@ -1008,6 +1017,90 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for radius in (285, 300, 315):
                 draw.ellipse((600-radius,280-radius,600+radius,280+radius),
                              outline=accent, width=2)
+        elif tier == 6:  # Consistency: weekly calendar and connected check marks
+            for x in (190, 440, 690, 940):
+                draw.rounded_rectangle((x,165,x+145,365), radius=18,
+                                       outline=accent, width=5)
+                draw.line((x+18,215,x+127,215), fill=accent, width=4)
+                draw.line((x+35,255,x+60,280), fill=accent, width=7)
+                draw.line((x+60,280,x+112,235), fill=accent, width=7)
+            draw.line((160,430,1040,430), fill=(48,105,105), width=3)
+            for x in range(190, 1040, 110):
+                draw.ellipse((x-5,425,x+5,435), fill=accent)
+        elif tier == 7:  # Night Owl: moonlit sky, stars, owl silhouette and eyes
+            import math
+            for radius in (105, 145, 185):
+                draw.arc((600-radius,150-radius,600+radius,150+radius),
+                         205, 335, fill=(72,91,153), width=3)
+            draw.ellipse((900,105,1010,215), fill=(237,224,177))
+            draw.ellipse((930,85,1030,185), fill=background)
+            for x,y,r in ((130,125,5),(260,205,4),(420,115,6),(790,125,4),
+                          (1080,280,5),(180,420,4),(1010,470,4),(850,350,3)):
+                draw.ellipse((x-r,y-r,x+r,y+r), fill=(220,230,255))
+            # Owl body, feather tufts, wings, face discs, eyes and beak.
+            draw.polygon(((485,270),(510,205),(555,245),(600,220),(645,245),
+                          (690,205),(715,270),(700,420),(600,485),(500,420)),
+                         fill=(31,43,75), outline=accent)
+            draw.ellipse((475,255,610,390), fill=(53,68,105), outline=accent, width=4)
+            draw.ellipse((590,255,725,390), fill=(53,68,105), outline=accent, width=4)
+            for x in (545,655):
+                draw.ellipse((x-30,290,x+30,350), fill=(235,220,164))
+                draw.ellipse((x-12,302,x+12,338), fill=(12,17,32))
+                draw.ellipse((x-5,306,x+2,313), fill=(255,255,255))
+            draw.polygon(((600,345),(582,375),(618,375)), fill=(255,180,94))
+            draw.polygon(((545,430),(565,485),(585,440)), fill=accent)
+            draw.polygon(((615,440),(635,485),(655,430)), fill=accent)
+        elif tier == 8:  # Early Bird: sunrise over layered mountain landscape
+            draw.ellipse((465,145,735,415), fill=(255,190,92), outline=(255,225,160), width=7)
+            for layer, color in (((0,430,1200,675),(87,91,112)),
+                                 ((0,485,1200,675),(51,83,103)),
+                                 ((0,545,1200,675),(29,65,77))):
+                draw.rectangle(layer, fill=color)
+            draw.polygon(((0,485),(180,285),(340,470),(520,250),(760,485),
+                          (930,300),(1200,500),(1200,675),(0,675)), fill=(65,83,105))
+            draw.polygon(((0,530),(220,390),(400,535),(650,365),(900,535),
+                          (1060,410),(1200,520),(1200,675),(0,675)), fill=(39,76,88))
+            for y in (445,465,485):
+                draw.line((80,y,1120,y), fill=(255,190,92), width=3)
+            for x,y in ((180,160),(1020,190),(260,235),(920,270)):
+                draw.line((x-20,y,x+20,y), fill=accent, width=3)
+        elif tier == 9:  # Social Butterfly: garden blooms and paired butterflies
+            for x,y,r in ((180,180,54),(1010,170,64),(220,470,48),(980,475,55)):
+                draw.ellipse((x-r,y-r,x+r,y+r), outline=(126,73,142), width=3)
+                for angle in range(0,360,60):
+                    import math
+                    px=x+int(r*.72*math.cos(math.radians(angle)))
+                    py=y+int(r*.72*math.sin(math.radians(angle)))
+                    draw.ellipse((px-13,py-13,px+13,py+13), fill=(105,62,126))
+                draw.ellipse((x-9,y-9,x+9,y+9), fill=accent)
+            for x,y,scale in ((370,245,1.0),(820,420,.8),(880,245,.65)):
+                draw.ellipse((x-48*scale,y-35*scale,x-4*scale,y+12*scale),
+                             fill=accent, outline=(255,220,245), width=2)
+                draw.ellipse((x+4*scale,y-35*scale,x+48*scale,y+12*scale),
+                             fill=(177,120,255), outline=(255,220,245), width=2)
+                draw.ellipse((x-8*scale,y-25*scale,x+8*scale,y+25*scale),
+                             fill=(35,18,48))
+                draw.arc((x-40*scale,y-75*scale,x+5*scale,y-5*scale),
+                         180,300,fill=accent,width=2)
+                draw.arc((x-5*scale,y-75*scale,x+40*scale,y-5*scale),
+                         240,360,fill=accent,width=2)
+        elif tier == 10:  # Comeback: phoenix rising through broken chains
+            for x in range(120,1080,120):
+                draw.arc((x-55,175,x+55,285), 10, 170, fill=(112,73,62), width=5)
+                draw.arc((x-55,390,x+55,500), 190, 350, fill=(112,73,62), width=5)
+            draw.polygon(((600,150),(545,270),(455,225),(500,350),(405,420),
+                          (545,410),(600,545),(655,410),(795,420),(700,350),
+                          (745,225),(655,270)), fill=accent, outline=(255,215,175))
+            draw.ellipse((565,300,635,390), fill=(255,226,171))
+            draw.polygon(((590,385),(550,500),(600,465),(650,500),(610,385)), fill=(255,105,75))
+        elif tier == 11:  # Rising Star: shooting star over a constellation horizon
+            for x,y in ((180,150),(340,245),(510,120),(850,170),(1020,310),
+                        (260,470),(940,500)):
+                draw.ellipse((x-5,y-5,x+5,y+5), fill=(255,240,190))
+            draw.line((260,190,510,120,850,170,1020,310), fill=(100,135,200), width=2)
+            draw.polygon(((475,245),(570,260),(630,210),(615,300),(690,355),
+                          (590,350),(530,420),(535,330)), fill=accent)
+            draw.line((180,420,450,330,600,300), fill=(117,151,218), width=5)
 
         # HUD frame, corner brackets, and arcade-style status labels.
         draw.rounded_rectangle((22,22,1178,653), radius=24,
@@ -1057,7 +1150,16 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         username = f"@{member.name}"[:32]
         centered(username, 397, hero, (248,248,255))
         centered(milestone.upper(), 450, title, accent)
-        centered(f"{progress:,} / {target:,} MESSAGES THIS WEEK", 512, small,
+        metric_labels = {
+            "Consistency Award": "ACTIVE DAYS IN A ROW",
+            "Night Owl": "MESSAGES BETWEEN 00:00–04:59",
+            "Early Bird": "MESSAGES BETWEEN 05:00–07:59",
+            "Social Butterfly": "UNIQUE CHANNELS VISITED",
+            "Comeback Award": "CURRENT WEEK MESSAGE COUNT",
+            "Rising Star": "WEEKLY MESSAGE GROWTH",
+        }
+        metric_label = metric_labels.get(milestone, "MESSAGES THIS WEEK")
+        centered(f"{progress:,} / {target:,} {metric_label}", 512, small,
                  (225,230,245))
         centered(stage, 574, micro, accent)
         centered("WEEKLY COMMUNITY CHALLENGE  •  KEEP PLAYING, KEEP CONTRIBUTING",
@@ -1986,7 +2088,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 target = int(row.get("target") or 0)
                 progress = int(row.get("progress") or 0)
                 file = None
-                if member and key.startswith("og_months_"):
+                if member and (key.startswith("weekly_") or key in {
+                    "consistency", "night_owl", "early_bird", "social_butterfly",
+                    "comeback", "rising_star"
+                }):
+                    card = await self._build_weekly_card(
+                        member, str(row.get("milestone_name")), progress, target)
+                    file = discord.File(card, filename="weekly-milestone.png")
+                elif member and key.startswith("og_months_"):
                     card = await self._build_og_tenure_card(member, str(row.get("milestone_name")), int(key.rsplit("_",1)[1]))
                     file = discord.File(card, filename="og-member-milestone.png")
                 elif member and key == "founding_member":
@@ -2292,6 +2401,12 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         app_commands.Choice(name="Weekly — Elite Star", value="Elite Star"),
         app_commands.Choice(name="Weekly — Legendary Star", value="Legendary Star"),
         app_commands.Choice(name="Weekly — Supernova", value="Supernova"),
+        app_commands.Choice(name="Weekly — Consistency Award", value="Consistency Award"),
+        app_commands.Choice(name="Weekly — Night Owl", value="Night Owl"),
+        app_commands.Choice(name="Weekly — Early Bird", value="Early Bird"),
+        app_commands.Choice(name="Weekly — Social Butterfly", value="Social Butterfly"),
+        app_commands.Choice(name="Weekly — Comeback Award", value="Comeback Award"),
+        app_commands.Choice(name="Weekly — Rising Star", value="Rising Star"),
         app_commands.Choice(name="Lifetime Initiate", value="Lifetime Initiate"),
         app_commands.Choice(name="Lifetime Contributor", value="Lifetime Contributor"),
         app_commands.Choice(name="Lifetime Achiever", value="Lifetime Achiever"),
@@ -2308,13 +2423,20 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
             return
         targets = {name: count for count, name in (*WEEKLY_STAR, *LIFETIME_STAR)}
+        targets.update({
+            "Consistency Award": 6, "Night Owl": 25, "Early Bird": 25,
+            "Social Butterfly": 5, "Comeback Award": 50, "Rising Star": 50,
+        })
         target = targets.get(tier)
         if target is None:
             await interaction.response.send_message("Tier kartu tidak valid.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            if tier in {name for _, name in WEEKLY_STAR}:
+            if tier in {name for _, name in WEEKLY_STAR} or tier in {
+                "Consistency Award", "Night Owl", "Early Bird", "Social Butterfly",
+                "Comeback Award", "Rising Star"
+            }:
                 card = await self._build_weekly_card(interaction.user, tier, target, target)
                 filename = "weekly-milestone-preview.png"
             else:
