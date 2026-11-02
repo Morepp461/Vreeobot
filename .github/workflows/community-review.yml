@@ -1,5 +1,13 @@
 name: Community milestone review
 on:
+  pull_request:
+    paths:
+      - "cogs/milestone.py"
+      - "cogs/community.py"
+      - "main.py"
+      - "supabase/migrations/*community*"
+      - "supabase/migrations/*milestone*"
+      - ".github/workflows/community-review.yml"
   push:
     branches: [main]
     paths:
@@ -34,8 +42,10 @@ jobs:
               root = next((item for item in bot.tree.get_commands() if item.name == "milestone"), None)
               assert root is not None, "Missing /milestone command group"
               names = {item.name for item in root.commands}
-              expected = {"setup", "status", "preview", "history"}
+              expected = {"setup", "status", "preview", "history", "check", "members"}
               assert expected.issubset(names), f"Missing milestone commands: {expected - names}"
+              members = root.get_command("members")
+              assert members is not None and "list" in {item.name for item in members.commands}, "Missing /milestone members list"
               await bot.close()
 
           asyncio.run(main())

@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 WIB = ZoneInfo("Asia/Jakarta")
 WEEKLY_STAR = ((20, "Rising Spark"), (50, "Active Star"), (100, "Shining Star"), (250, "Elite Star"), (500, "Legendary Star"), (750, "Supernova"))
-LIFETIME_STAR = ((500, "Lifetime Initiate"), (1000, "Lifetime Contributor"), (2500, "Lifetime Achiever"), (5000, "Lifetime Veteran"), (10000, "Lifetime Champion"), (25000, "Lifetime Icon"), (50000, "Lifetime Legend"))
+LIFETIME_STAR = ((500, "Lifetime Initiate"), (1000, "Lifetime Contributor"), (2500, "Lifetime Achiever"), (5000, "Lifetime Veteran"), (10000, "Lifetime Champion"), (25000, "Lifetime Icon"), (50000, "Lifetime Legend"), (500000, "Lifetime Mythic"), (1000000, "Lifetime Eternal"))
 DEFAULT_THRESHOLDS = {str(n): n for n, _ in WEEKLY_STAR}
 WEEKLY_THRESHOLDS = (1000, 2500, 5000, 10000, 25000, 50000)
 DEFAULT_SERVER_THRESHOLDS = {f"weekly_{n}": n for n in WEEKLY_THRESHOLDS}
@@ -35,6 +35,19 @@ CHOICES += [
 def _week_key(day: date) -> str:
     monday = day - timedelta(days=day.weekday())
     return monday.isoformat()
+
+
+def _activity_week_key(day: date) -> str:
+    # The milestone worker closes a week on Saturday; Sunday is the boundary day.
+    if day.weekday() == 6:
+        day -= timedelta(days=1)
+    return _week_key(day)
+
+
+def _activity_week_start(day: date) -> date:
+    if day.weekday() == 6:
+        return day - timedelta(days=6)
+    return day - timedelta(days=day.weekday())
 
 
 def _period(day: date) -> tuple[date, date]:
@@ -241,8 +254,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             ((226, 190, 105), (145, 105, 43)),
             ((190, 174, 226), (105, 87, 151)),
             ((239, 207, 132), (157, 117, 49)),
+            ((205, 181, 255), (111, 62, 190)),
+            ((248, 229, 185), (181, 145, 78)),
         ]
-        accent, shadow = palettes[max(0, min(tier, 6))]
+        accent, shadow = palettes[max(0, min(tier, 8))]
         if tier == 0:
             draw.line((cx - 24, cy, cx + 24, cy), fill=accent, width=4)
             draw.line((cx, cy - 24, cx, cy + 24), fill=accent, width=4)
@@ -302,7 +317,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for angle in (0, math.pi / 2, math.pi, 3 * math.pi / 2):
                 x, y = cx + int(math.cos(angle) * 46), cy + int(math.sin(angle) * 46)
                 draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=accent)
-        else:  # Legend: heraldic crest, laurel and crown — distinct from Icon.
+        elif tier == 6:  # Preserve the approved Legend emblem.
             shield = [(cx - 34, cy - 28), (cx + 34, cy - 28),
                       (cx + 29, cy + 12), (cx, cy + 38),
                       (cx - 29, cy + 12), (cx - 34, cy - 28)]
@@ -318,8 +333,17 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 for i in range(4):
                     x = cx + side * (37 + i * 5)
                     y = cy + 19 - i * 13
-                    draw.ellipse((x - 4, y - 7, x + 4, y + 7),
-                                 outline=shadow, width=2)
+                    draw.ellipse((x - 4, y - 7, x + 4, y + 7), outline=shadow, width=2)
+        elif tier == 7:
+            draw.regular_polygon((cx,cy,42),8,rotation=22.5,outline=accent,width=4)
+            draw.regular_polygon((cx,cy,28),8,rotation=0,outline=shadow,width=3)
+            for angle in range(0,360,45):
+                rad=math.radians(angle)
+                draw.line((cx+int(math.cos(rad)*12),cy+int(math.sin(rad)*12),cx+int(math.cos(rad)*37),cy+int(math.sin(rad)*37)),fill=accent,width=3)
+        else:
+            draw.arc((cx-42,cy-25,cx+5,cy+25),300,60,fill=accent,width=5)
+            draw.arc((cx-5,cy-25,cx+42,cy+25),120,240,fill=accent,width=5)
+            draw.line((cx-25,cy-16,cx+25,cy+16),fill=shadow,width=3)
 
     def _draw_lifetime_texture(self, draw: ImageDraw.ImageDraw, tier: int,
                                 width: int, height: int, accent: tuple[int, int, int],
@@ -401,7 +425,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             draw.ellipse((width // 2 - 270, height // 2 - 210,
                           width // 2 + 270, height // 2 + 210),
                          outline=shadow, width=2)
-        else:  # Legend: monumental heraldic architecture and laurel relief.
+        elif tier == 6:  # Preserve the approved Legend texture.
             draw.polygon([(width // 2, 55), (width // 2 + 455, 180),
                           (width // 2 + 390, 535), (width // 2, 620),
                           (width // 2 - 390, 535), (width // 2 - 455, 180)],
@@ -422,6 +446,14 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                                  outline=muted, width=2)
             for x in range(180, width - 160, 70):
                 draw.line((x, 95, x, 125), fill=shadow, width=2)
+        elif tier == 7:
+            for inset in (0,34,68,102):
+                draw.polygon([(width//2,72+inset),(width-72-inset,height//2),(width//2,height-72-inset),(72+inset,height//2)],outline=muted)
+            for x in range(170,width-150,95): draw.line((x,110,width-x,565),fill=shadow,width=2)
+        else:
+            for radius in (190,245,300,355,410):
+                draw.ellipse((width//2-radius,height//2-int(radius*.58),width//2+radius,height//2+int(radius*.58)),outline=muted,width=2)
+            for y in (112,145,530,563): draw.line((95,y,1105,y),fill=shadow,width=2)
 
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
                                    progress: int, target: int, reward_role_name: str | None):
@@ -434,6 +466,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "Lifetime Champion": 4,
             "Lifetime Icon": 5,
             "Lifetime Legend": 6,
+            "Lifetime Mythic": 7,
+            "Lifetime Eternal": 8,
         }
         tier = tier_by_name.get(milestone, 0)
         palettes = [
@@ -444,10 +478,24 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             ((43, 32, 19), (236, 198, 116), (151, 105, 43)),
             ((20, 22, 55), (190, 180, 255), (91, 83, 174)),
             ((30, 17, 24), (242, 190, 164), (161, 70, 83)),
+            ((8, 7, 17), (205, 181, 255), (111, 62, 190)),
+            ((12, 12, 16), (248, 229, 185), (181, 145, 78)),
         ]
         background, accent, shadow = palettes[tier]
         image = Image.new("RGB", (width, height), background)
         draw = ImageDraw.Draw(image)
+        if tier in (7, 8):
+            top=(5,5,12) if tier==7 else (8,9,13)
+            if tier == 7:
+                stops=((0.0,(5,5,12)),(0.58,(28,12,49)),(1.0,(67,25,105)))
+            else:
+                stops=((0.0,(8,9,13)),(0.52,(104,78,43)),(1.0,(236,232,222)))
+            for y in range(height):
+                ratio=y/max(1,height-1)
+                left,right=(stops[0],stops[1]) if ratio<=stops[1][0] else (stops[1],stops[2])
+                local=(ratio-left[0])/(right[0]-left[0])
+                color=tuple(int(left[1][i]*(1-local)+right[1][i]*local) for i in range(3))
+                draw.line((0,y,width,y),fill=color)
         self._draw_lifetime_texture(draw, tier, width, height, accent, shadow)
 
         # Tier-specific framing: higher tiers gain more precise, ceremonial detailing.
@@ -468,8 +516,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 45)
             small = ImageFont.truetype("DejaVuSans.ttf", 19)
             micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 15)
+            tier_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 44 if tier >= 7 else 36)
         except OSError:
-            regular = bold = hero = small = micro = ImageFont.load_default()
+            regular = bold = hero = small = micro = tier_title = ImageFont.load_default()
 
         def centered(label, y, font, fill):
             bounds = draw.textbbox((0, 0), label, font=font)
@@ -563,9 +612,22 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "Your dedication has helped build a community others are proud to join.",
                 "You have earned the respect reserved for our most valued contributors.",
             ],
+            7: [
+                "You are no longer just part of this community. You have become part of its legacy.",
+                "Your dedication has reached a level few could ever imagine. Your presence speaks louder than words.",
+                "Beyond loyalty, beyond contribution. You have become one of the pillars of this community.",
+                "Time has turned your commitment into something extraordinary. Your legacy will not be easily forgotten.",
+                "Not everyone can reach this height. You earned your place through unwavering dedication.",
+            ],
+            8: [
+                "Some members leave memories. Others build legacies. You have become a part of this community's history.",
+                "Your dedication has stood the test of time. Your contribution will remain long after the moments have passed.",
+                "You gave more than your time. You gave half a lifetime to building this community.",
+                "An achievement beyond recognition. A legacy beyond measurement. You are truly one of a kind.",
+                "A million moments, countless contributions, and an unwavering commitment. Your legacy is eternal.",
+            ],
         }
-        # Each tier combines ten distinct openings with ten distinct continuations,
-        # producing 100 curated, non-statistical recognition messages per tier.
+        # Older tiers retain their existing 100 curated combinations.
         recognition_extensions = {
             0: [
                 "Keep your curiosity alive and see where it leads.",
@@ -652,18 +714,26 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 "We are proud to recognise the example you have set.",
             ],
         }
-        personal_line = random.choice([
-            f"{opening} {ending}" + (" Thank you." if tier == 6 else "")
-            for opening in recognition[tier]
-            for ending in recognition_extensions[tier]
-        ])
+        if tier >= 7:
+            personal_line = random.choice(recognition[tier])
+        else:
+            personal_line = random.choice([
+                f"{opening} {ending}" + (" Thank you." if tier == 6 else "")
+                for opening in recognition[tier]
+                for ending in recognition_extensions[tier]
+            ])
 
 
         # Brand and tier emblem.
         centered("Vreeo.Id  /  COMMUNITY ACHIEVEMENT", 48, small, accent)
         self._draw_lifetime_emblem(draw, tier, width // 2, 143)
 
-        # Avatar remains the primary focal point.
+        # New-tier halo is drawn behind the avatar, never over the face.
+        if tier in (7,8):
+            halo=(190,143,255) if tier==7 else (255,232,183)
+            for radius,factor in ((116,.30),(108,.48),(100,.72)):
+                color=tuple(int(ch*factor) for ch in halo)
+                draw.ellipse((600-radius,281-radius,600+radius,281+radius),outline=color,width=7)
         try:
             raw = await member.display_avatar.replace(size=256, static_format="png").read()
             avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
@@ -679,7 +749,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         # Discord account username, never the server nickname.
         username = f"@{member.name}"[:32]
         centered(username, 389, hero, (247, 246, 242))
-        centered(milestone.upper(), 445, bold, accent)
+        centered(milestone.upper(), 440 if tier >= 7 else 445, tier_title, accent)
         centered(f"{progress:,} / {target:,} MESSAGES", 495, regular, (220, 222, 229))
 
         # Fit recognition into a fixed two-line area without colliding with the footer.
@@ -1038,6 +1108,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         app_commands.Choice(name="Lifetime Champion", value="Lifetime Champion"),
         app_commands.Choice(name="Lifetime Icon", value="Lifetime Icon"),
         app_commands.Choice(name="Lifetime Legend", value="Lifetime Legend"),
+        app_commands.Choice(name="Lifetime Mythic", value="Lifetime Mythic"),
+        app_commands.Choice(name="Lifetime Eternal", value="Lifetime Eternal"),
     ])
     async def preview_card(self, interaction: discord.Interaction, tier: str):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
@@ -1063,6 +1135,108 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await interaction.followup.send(
                 "Preview kartu gagal dibuat. Cek log bot untuk detailnya.", ephemeral=True)
 
+    @app_commands.command(name="check", description="Lihat progress Weekly dan Lifetime milestone kamu")
+    async def check(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        today = datetime.now(WIB).date()
+        week_start = _activity_week_start(today)
+        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc&limit=10000")
+        weekly_history = Counter()
+        lifetime_total = 0
+        for row in rows:
+            count = int(row.get("message_count") or 0)
+            if count > 0:
+                activity_day = date.fromisoformat(str(row.get("day")))
+                weekly_history[_activity_week_key(activity_day)] += count
+                lifetime_total += count
+        current_week = weekly_history.get(week_start.isoformat(), 0)
+        cfg = await self._settings(str(interaction.guild.id))
+        configured = cfg.get("thresholds") or {}
+        effective = cfg.get("thresholds_effective_week")
+        pending = cfg.get("pending_thresholds")
+        if effective and pending and week_start >= date.fromisoformat(str(effective)):
+            configured = pending
+        weekly_tiers = tuple((int(configured.get(f"weekly_{n}", n)), name) for n, name in WEEKLY_STAR)
+        lifetime_tiers = tuple((int(configured.get(f"lifetime_{n}", n)), name) for n, name in LIFETIME_STAR)
+        def progress_line(tiers, value):
+            achieved = [name for threshold, name in tiers if threshold > 0 and value >= threshold]
+            next_tier = next(((threshold, name) for threshold, name in tiers if threshold > 0 and value < threshold), None)
+            highest = achieved[-1] if achieved else "Belum mencapai tier"
+            if next_tier:
+                return f"**Tier:** {highest}\n**Progress:** {value:,} pesan\n**Berikutnya:** {next_tier[1]} — kurang **{next_tier[0]-value:,} pesan**"
+            return f"**Tier:** {highest}\n**Progress:** {value:,} pesan\n**Berikutnya:** Tier maksimum tercapai"
+        embed = discord.Embed(title="Milestone Progress", color=discord.Color.gold())
+        embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+        embed.add_field(name="Weekly", value=progress_line(weekly_tiers, current_week), inline=False)
+        embed.add_field(name="Lifetime", value=progress_line(lifetime_tiers, lifetime_total), inline=False)
+        history_lines = []
+        for week, count in sorted(weekly_history.items(), reverse=True)[:8]:
+            start = date.fromisoformat(week)
+            history_lines.append(f"• {start.strftime('%d %b %Y')} – {(start+timedelta(days=5)).strftime('%d %b')}: **{count:,} pesan**")
+        embed.add_field(name="Riwayat Weekly (8 minggu terakhir)", value="\n".join(history_lines) or "Belum ada data aktivitas.", inline=False)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    members = app_commands.Group(name="members", description="Daftar member berdasarkan tier milestone")
+
+    @members.command(name="list", description="Daftar member yang mencapai setiap tier milestone")
+    async def members_list(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await interaction.response.send_message("Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
+            return
+        await interaction.response.defer(thinking=True)
+        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc&limit=10000")
+        today = datetime.now(WIB).date()
+        week_start = _activity_week_start(today)
+        weekly_totals, lifetime_totals = Counter(), Counter()
+        for row in rows:
+            uid = str(row.get("user_id")); count = int(row.get("message_count") or 0)
+            lifetime_totals[uid] += count
+            if _activity_week_key(date.fromisoformat(str(row.get("day")))) == week_start.isoformat():
+                weekly_totals[uid] += count
+        cfg = await self._settings(str(interaction.guild.id))
+        configured = cfg.get("thresholds") or {}
+        effective = cfg.get("thresholds_effective_week")
+        pending = cfg.get("pending_thresholds")
+        if effective and pending and week_start >= date.fromisoformat(str(effective)):
+            configured = pending
+        blocks = []
+        for label, tiers, totals, prefix in (("WEEKLY — MINGGU INI", WEEKLY_STAR, weekly_totals, "weekly"), ("LIFETIME — TOTAL", LIFETIME_STAR, lifetime_totals, "lifetime")):
+            blocks.append(f"**{label}**")
+            for threshold, name in tiers:
+                target = int(configured.get(f"{prefix}_{threshold}", threshold))
+                names = []
+                for uid, total in totals.items():
+                    member = interaction.guild.get_member(int(uid))
+                    if member and not member.bot and target > 0 and total >= target:
+                        names.append(discord.utils.escape_markdown(member.display_name))
+                names.sort(key=str.casefold)
+                header = f"**{name} ({target:,})**"
+                if not names:
+                    blocks.append(header + "\nBelum ada member")
+                else:
+                    segment = ""
+                    for member_name in names:
+                        candidate = (segment + ", " + member_name).strip(", ")
+                        if len(candidate) > 1500 and segment:
+                            blocks.append(header + "\n" + segment)
+                            header = f"**{name} ({target:,}) — lanjut**"
+                            segment = member_name
+                        else:
+                            segment = candidate
+                    if segment:
+                        blocks.append(header + "\n" + segment)
+        pages, current = [], ""
+        for block in blocks:
+            if current and len(current)+len(block)+2 > 1800:
+                pages.append(current); current = block
+            else:
+                current = (current+"\n\n"+block).strip()
+        if current: pages.append(current)
+        for index, page in enumerate(pages, 1):
+            await interaction.followup.send(f"**Milestone Members — {index}/{len(pages)}**\n{page}", allowed_mentions=discord.AllowedMentions.none())
     @app_commands.command(name="history", description="Lihat riwayat milestone member")
     async def history(self, interaction: discord.Interaction, member: discord.Member | None = None):
         if not interaction.guild:
