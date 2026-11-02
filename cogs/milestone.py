@@ -328,48 +328,72 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "Lifetime Legend": 6,
         }
         tier = tier_by_name.get(milestone, 0)
+        # Each tier has its own deep background, not merely a different accent.
         palettes = [
-            ((190, 196, 204), (91, 101, 113)),
-            ((166, 203, 226), (73, 117, 145)),
-            ((135, 190, 174), (63, 112, 96)),
-            ((201, 157, 104), (126, 83, 48)),
-            ((226, 190, 105), (145, 105, 43)),
-            ((190, 174, 226), (105, 87, 151)),
-            ((239, 207, 132), (157, 117, 49)),
+            ((22, 29, 39), (190, 201, 215), (91, 108, 128)),       # graphite / silver
+            ((13, 29, 49), (139, 190, 232), (48, 104, 151)),       # midnight navy / blue
+            ((15, 39, 34), (133, 207, 174), (48, 119, 91)),        # forest / emerald
+            ((34, 22, 48), (196, 160, 231), (112, 76, 151)),       # aubergine / violet
+            ((43, 32, 19), (236, 198, 116), (151, 105, 43)),       # bronze / gold
+            ((20, 22, 55), (190, 180, 255), (91, 83, 174)),        # cosmic indigo
+            ((30, 17, 24), (242, 190, 164), (161, 70, 83)),        # obsidian / crimson
         ]
-        accent, shadow = palettes[tier]
-        image = Image.new("RGB", (width, height), (12, 14, 19))
+        background, accent, shadow = palettes[tier]
+        image = Image.new("RGB", (width, height), background)
         draw = ImageDraw.Draw(image)
-        # Matte charcoal base with restrained tier-colored edge details.
-        for y in range(height):
-            shade = int(13 + 8 * y / height)
-            draw.line((0, y, width, y), fill=(shade, shade + 1, shade + 4))
-        draw.rectangle((22, 22, 1178, 653), outline=shadow, width=2)
-        draw.rectangle((32, 32, 1168, 643), outline=(54, 57, 64), width=1)
-        draw.line((90, 90, 1110, 90), fill=(54, 57, 64), width=2)
-        draw.line((90, 585, 1110, 585), fill=(54, 57, 64), width=2)
-        # Small corner marks grow in detail with tier, without filling the canvas.
-        for inset in range(min(tier + 1, 4)):
-            offset = 46 + inset * 9
-            draw.line((48, offset, 48 + 26, offset), fill=accent, width=2)
-            draw.line((width - 48 - 26, height - offset, width - 48, height - offset),
-                      fill=accent, width=2)
+
+        # Subtle tier-tinted architectural texture: restrained diagonal lines,
+        # fine grid, and layered corner geometry. Keep the center quiet for the avatar.
+        for offset in range(-height, width, 42):
+            draw.line((offset, 0, offset + height, height),
+                      fill=tuple(max(0, int(c * 0.16)) for c in accent), width=1)
+        for x in range(70, width, 90):
+            draw.line((x, 105, x, 570),
+                      fill=tuple(max(0, int(c * 0.075)) for c in accent), width=1)
+        for y in range(110, 571, 72):
+            draw.line((70, y, 1130, y),
+                      fill=tuple(max(0, int(c * 0.075)) for c in accent), width=1)
+
+        # A distinct tier treatment through frame weight and ornament density.
+        draw.rounded_rectangle((22, 22, 1178, 653), radius=22,
+                               outline=shadow, width=3 if tier >= 4 else 2)
+        draw.rounded_rectangle((34, 34, 1166, 641), radius=17,
+                               outline=tuple(int(c * 0.42) for c in accent), width=1)
+        draw.line((86, 91, 1114, 91), fill=shadow, width=2)
+        draw.line((86, 584, 1114, 584), fill=shadow, width=2)
+
+        # Progressively richer corner insignia; never add visual noise to the focal area.
+        corner_levels = tier + 1
+        for level in range(corner_levels):
+            inset = 48 + level * 10
+            length = 22 if tier < 3 else 30
+            width_line = 2 if tier < 4 else 3
+            draw.line((inset, 48, inset + length, 48), fill=accent, width=width_line)
+            draw.line((48, inset, 48, inset + length), fill=accent, width=width_line)
+            draw.line((width - inset - length, height - 48,
+                       width - inset, height - 48), fill=accent, width=width_line)
+            draw.line((width - 48, height - inset - length,
+                       width - 48, height - inset), fill=accent, width=width_line)
+
         try:
             regular = ImageFont.truetype("DejaVuSans.ttf", 27)
             bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 39)
             hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 49)
             small = ImageFont.truetype("DejaVuSans.ttf", 20)
+            micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 16)
         except OSError:
-            regular = bold = hero = small = ImageFont.load_default()
+            regular = bold = hero = small = micro = ImageFont.load_default()
 
         def centered(label, y, font, fill):
             bounds = draw.textbbox((0, 0), label, font=font)
             draw.text(((width - (bounds[2] - bounds[0])) / 2, y),
                       label, font=font, fill=fill)
 
-        centered("VREEOBOT  /  COMMUNITY ACHIEVEMENT", 52, small, (174, 178, 187))
+        # Brand and tier emblem
+        centered("Vreeo.Id  /  COMMUNITY ACHIEVEMENT", 52, small, accent)
         self._draw_lifetime_emblem(draw, tier, width // 2, 153)
-        # Avatar stays the visual focus; the tier emblem sits above it.
+
+        # Avatar remains the primary focal point.
         try:
             raw = await member.display_avatar.replace(size=256, static_format="png").read()
             avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
@@ -379,15 +403,24 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             image.paste(avatar, (512, 205), mask)
         except Exception as exc:
             print(f"Milestone avatar render failed user={member.id}: {exc}")
-        draw.ellipse((502, 195, 698, 391), outline=accent, width=5)
-        draw.ellipse((494, 187, 706, 399), outline=shadow, width=2)
-        centered(member.display_name[:28], 410, hero, (244, 242, 235))
+        draw.ellipse((502, 195, 698, 391), outline=accent, width=6 if tier >= 5 else 5)
+        draw.ellipse((494, 187, 706, 399), outline=shadow, width=3 if tier >= 4 else 2)
+
+        # Discord account username, deliberately not server nickname/display_name.
+        username = f"@{member.name}"[:32]
+        centered(username, 410, hero, (247, 246, 242))
         centered(milestone.upper(), 474, bold, accent)
-        centered(f"{progress:,} / {target:,} MESSAGES", 530, regular, (215, 216, 220))
+        centered(f"{progress:,} / {target:,} MESSAGES", 530, regular, (220, 222, 229))
         if reward_role_name:
-            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:32]}", 596, small, (183, 211, 174))
+            centered(f"REWARD ROLE UNLOCKED: {reward_role_name[:32]}", 596, small, accent)
         else:
-            centered("RECOGNIZED FOR YOUR CONTRIBUTION", 596, small, (151, 155, 164))
+            centered("RECOGNIZED FOR YOUR CONTRIBUTION", 596, small, (174, 180, 193))
+
+        # Higher tiers receive a restrained prestige marker count.
+        for index in range(tier + 1):
+            x = width // 2 - (tier * 13) + index * 26
+            draw.ellipse((x - 3, 630, x + 3, 636), fill=accent)
+
         output = io.BytesIO()
         image.save(output, format="PNG", optimize=True)
         output.seek(0)
