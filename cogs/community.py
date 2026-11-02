@@ -371,7 +371,7 @@ class ActivityGroup(commands.GroupCog, name="activity"):
                 achievement_lines.append(f"• <@{uid}> — **{item.get('milestone_name', 'Achievement')}**")
         if achievement_lines:
             embed.add_field(name="Milestones & Member Achievements",
-                            value="\\n".join(achievement_lines[:15]), inline=False)
+                            value="\n".join(achievement_lines[:15]), inline=False)
 
         record_rows = await asyncio.to_thread(
             sheets.supabase_select,
