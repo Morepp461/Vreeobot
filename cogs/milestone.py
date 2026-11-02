@@ -165,10 +165,11 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                      target: int, metadata: dict | None = None):
         guild_id = str(guild.id)
         user_id = str(member.id) if member else "0"
-        cfg = await self._settings(guild_id)
+        cfg = None
         reward = False
         role_failure = None
         if key.startswith("lifetime_") and member:
+            cfg = await self._settings(guild_id)
             role_map = cfg.get("lifetime_role_ids") or {}
             configured_ids = role_map.get(key) or []
             if isinstance(configured_ids, (str, int)):
@@ -198,6 +199,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     ", ".join(str(r.id) for r in roles) or "configured tier roles", role_failure)
         if await self._history_exists(guild_id, user_id, key, period_key):
             return
+        if cfg is None:
+            cfg = await self._settings(guild_id)
         row = {
             "guild_id": guild_id, "user_id": user_id, "milestone_key": key,
             "milestone_name": name, "period_key": period_key,
