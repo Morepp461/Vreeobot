@@ -47,7 +47,7 @@ def _render_message(template: str, member: discord.Member, name: str,
 class MilestoneGroup(commands.GroupCog, name="milestone"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self._pending = defaultdict(Counter)
+        self._pending = defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
         self._lock = asyncio.Lock()
         super().__init__()
         self._worker.start()
@@ -80,7 +80,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             return
         now = datetime.now(WIB)
         key = (str(message.guild.id), now.date().isoformat(), str(message.author.id))
-        self._pending[key][str(message.channel.id)] += 1
+        self._pending[key]["channels"][str(message.channel.id)] += 1\n        self._pending[key]["hours"][str(now.hour)] += 1
         if sum(sum(v.values()) for v in self._pending.values()) >= 30:
             asyncio.create_task(self._flush())
 
@@ -102,7 +102,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         async with self._lock:
             if not self._pending:
                 return
-            pending, self._pending = self._pending, defaultdict(Counter)
+            pending, self._pending = self._pending, defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
             for (guild_id, day, user_id), channel_counts in pending.items():
                 rows = await self._select(
                     "community_member_activity_daily",
@@ -115,7 +115,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 hours[hour] += sum(channel_counts.values())
                 await self._upsert("community_member_activity_daily", [{
                     "guild_id": guild_id, "day": day, "user_id": user_id,
-                    "message_count": int(row.get("message_count") or 0) + sum(channel_counts.values()),
+                    "message_count": int(row.get("message_count") or 0) + sum(channel_counts["channels"].values()),
                     "hour_counts": dict(hours), "channel_counts": dict(channels),
                 }], "guild_id,day,user_id")
 
@@ -131,7 +131,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                      key: str, name: str, period_key: str, progress: int,
                      target: int, metadata: dict | None = None):
         guild_id = str(guild.id)
-        user_id = str(member.id) if member else None
+        user_id = str(member.id) if member else "0"
         if await self._history_exists(guild_id, user_id, key, period_key):
             return
         cfg = await self._settings(guild_id)
