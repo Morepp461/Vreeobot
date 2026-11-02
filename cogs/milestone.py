@@ -498,7 +498,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 15)
             tier_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 44 if tier >= 7 else 36)
         except OSError:
-            regular = bold = hero = small = micro = ImageFont.load_default()
+            regular = bold = hero = small = micro = tier_title = ImageFont.load_default()
 
         def centered(label, y, font, fill):
             bounds = draw.textbbox((0, 0), label, font=font)
