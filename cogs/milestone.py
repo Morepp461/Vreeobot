@@ -1157,7 +1157,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             base = special[0]
             stops = [tuple(max(0,min(255,c + ((seed >> (i*3)) & 15)-7)) for c in color)
                      for i,color in enumerate(base)]
-            pattern = "special"
+            pattern = ("rings", "diagonal", "orbit", "contour", "grid", "wave", "hex")[seed % 7]
             copy = reason or special[2]
             label = "SPECIAL RECOGNITION"
             metric = "ADMINISTRATOR AWARDED"
