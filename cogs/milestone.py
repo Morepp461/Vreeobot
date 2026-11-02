@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+from uuid import uuid4
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -1254,7 +1255,19 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         centered(f"@{member.name}"[:30],326,name_font,(248,247,243))
         centered(milestone.upper()[:38],385,title,accent)
         centered(metric,455,small,(235,236,241))
-        centered(copy[:100],520,small,(232,232,238))
+        copy_lines, line = [], ""
+        for word in copy.split():
+            candidate = f"{line} {word}".strip()
+            if draw.textbbox((0,0),candidate,font=small)[2] <= 1000:
+                line = candidate
+            else:
+                if line:
+                    copy_lines.append(line)
+                line = word
+        if line:
+            copy_lines.append(line)
+        for index, copy_line in enumerate(copy_lines[:2]):
+            centered(copy_line,515+index*27,small,(232,232,238))
         centered(label,610,micro,accent)
         output=io.BytesIO(); image.save(output,format="PNG",optimize=True); output.seek(0)
         return output
@@ -1500,8 +1513,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await interaction.response.defer(ephemeral=True, thinking=True)
         safe_name = discord.utils.escape_markdown(milestone_name.strip())
         safe_reason = discord.utils.escape_markdown(reason.strip())
-        stamp = int(datetime.now(WIB).timestamp())
-        key = f"special_{member.id}_{stamp}"
+        key = f"special_{member.id}_{uuid4().hex[:12]}"
         await self._award(interaction.guild, member, key, safe_name, "manual", 1, 1,
                           {"reason": safe_reason, "awarded_by": str(interaction.user.id)})
         await interaction.followup.send(
