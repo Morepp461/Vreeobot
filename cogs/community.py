@@ -232,8 +232,9 @@ class ActivityGroup(commands.GroupCog, name="activity"):
         # Digest always covers the most recently completed Monday-Saturday period (WIB).
         today = datetime.now(WIB).date()
         this_monday = today - timedelta(days=today.weekday())
-        end_day = this_monday - timedelta(days=1)
-        start_day = end_day - timedelta(days=5)
+        period_monday = this_monday if today.weekday() == 6 else this_monday - timedelta(days=7)
+        start_day = period_monday
+        end_day = period_monday + timedelta(days=5)
         previous_end = start_day - timedelta(days=1)
         previous_start = previous_end - timedelta(days=5)
 
