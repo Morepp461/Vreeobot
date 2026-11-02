@@ -131,7 +131,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 migrated = [migrated]
             for role_id in configured:
                 role = guild.get_role(int(role_id))
-                if role and role.name.casefold() == reward_name:
+                canonical_name = "lifetime champion" if lifetime_key == "lifetime_10000" else "lifetime mythic"
+                if role and role.name.casefold() not in {canonical_name}:
+                    # The only legacy extras on these two tiers were Staff and Moderator.
                     migrated.append(str(role.id))
                 else:
                     retained.append(str(role_id))
