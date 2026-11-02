@@ -1,0 +1,43 @@
+name: Community milestone review
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cogs/milestone.py"
+      - "cogs/community.py"
+      - "main.py"
+      - "supabase/migrations/*community*"
+      - "supabase/migrations/*milestone*"
+      - ".github/workflows/community-review.yml"
+jobs:
+  static-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile changed modules
+        run: python -m py_compile main.py cogs/community.py cogs/milestone.py
+      - name: Load milestone extension and inspect command tree
+        run: |
+          python - <<'PY'
+          import asyncio
+          import discord
+          from discord.ext import commands
+
+          async def main():
+              bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
+              await bot.load_extension("cogs.milestone")
+              root = next((item for item in bot.tree.get_commands() if item.name == "milestone"), None)
+              assert root is not None, "Missing /milestone command group"
+              names = {item.name for item in root.commands}
+              expected = {"setup", "status", "preview", "history"}
+              assert expected.issubset(names), f"Missing milestone commands: {expected - names}"
+              await bot.close()
+
+          asyncio.run(main())
+          print("milestone extension and command tree OK")
+          PY
