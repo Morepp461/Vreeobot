@@ -398,6 +398,11 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             if len(custom_message) > 1800:
                 await interaction.response.send_message("Custom message maksimal 1.800 karakter.", ephemeral=True)
                 return
+            emoji_ids = re.findall(r"<a?:[A-Za-z0-9_]+:(\d+)>", custom_message)
+            missing = [emoji_id for emoji_id in emoji_ids if interaction.guild.get_emoji(int(emoji_id)) is None]
+            if missing:
+                await interaction.response.send_message("Custom emoji tidak ditemukan di server ini atau bot tidak dapat mengaksesnya.", ephemeral=True)
+                return
             payload["custom_message"] = custom_message
         await self._upsert("community_milestone_settings", [payload], "guild_id")
         await interaction.response.send_message("Konfigurasi milestone berhasil disimpan.", ephemeral=True)
@@ -413,8 +418,11 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         cfg = await self._settings(str(interaction.guild.id))
         channel = f"<#{cfg['announcement_channel_id']}>" if cfg.get("announcement_channel_id") else "Belum diatur"
         role = f"<@&{cfg['reward_role_id']}>" if cfg.get("reward_role_id") else "Belum diatur"
-        thresholds = cfg.get("thresholds") or DEFAULT_THRESHOLDS
-        text = "\n".join(f"• {k}: {int(v):,} pesan/member/minggu" for k, v in thresholds.items())
+        thresholds = {**DEFAULT_SERVER_THRESHOLDS, **DEFAULT_THRESHOLDS,
+                      **(cfg.get("thresholds") or {})}
+        text = "\n".join(f"• {k}: {int(v):,}" for k, v in thresholds.items())
+        if cfg.get("pending_thresholds"):
+            text += "\nPerubahan berikutnya aktif: " + str(cfg.get("thresholds_effective_week"))
         embed = discord.Embed(title="Milestone Settings", color=discord.Color.gold())
         embed.add_field(name="Announcement Channel", value=channel, inline=False)
         embed.add_field(name="Reward Role", value=role, inline=True)
