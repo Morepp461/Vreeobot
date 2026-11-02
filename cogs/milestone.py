@@ -117,6 +117,24 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         cfg = await self._settings(str(guild.id))
         lifetime = dict(cfg.get("lifetime_role_ids") or {})
         general = dict(cfg.get("milestone_role_ids") or {})
+        # Move legacy bonus rewards out of Lifetime tiers into independent combined rewards.
+        for lifetime_key, reward_key, reward_name in (
+            ("lifetime_10000", "staff_role", "staff"),
+            ("lifetime_500000", "moderator_role", "moderator"),
+        ):
+            configured = lifetime.get(lifetime_key) or []
+            if isinstance(configured, (str, int)):
+                configured = [configured]
+            retained, migrated = [], list(general.get(reward_key) or [])
+            for role_id in configured:
+                role = guild.get_role(int(role_id))
+                if role and role.name.casefold() == reward_name:
+                    migrated.append(str(role.id))
+                else:
+                    retained.append(str(role_id))
+            if len(retained) != len(configured):
+                lifetime[lifetime_key] = list(dict.fromkeys(retained))
+                general[reward_key] = list(dict.fromkeys(migrated))
         definitions = [(f"lifetime_{n}", name, lifetime) for n, name in LIFETIME_STAR]
         definitions += [(f"activity_days_{n}", name, general) for n, name in ((7,"Activity: First Week"),(30,"Activity: One Month"),(90,"Activity: Three Months"),(180,"Activity: Half Year"),(365,"Activity: One Year"))]
         definitions += [(f"voice_hours_{n}", name, general) for n, name in ((5,"Voice Presence I"),(25,"Voice Presence II"),(100,"Voice Presence III"),(250,"Voice Presence IV"),(500,"Voice Presence V"))]
@@ -147,6 +165,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             target[key] = list(dict.fromkeys(valid_ids + [str(role.id)]))
             if target is lifetime: changed_lifetime = True
             else: changed_general = True
+        if lifetime != (cfg.get("lifetime_role_ids") or {}):
+            changed_lifetime = True
+        if general != (cfg.get("milestone_role_ids") or {}):
+            changed_general = True
         if changed_lifetime: cfg["lifetime_role_ids"] = lifetime
         if changed_general: cfg["milestone_role_ids"] = general
         if changed_lifetime or changed_general:
@@ -343,6 +365,62 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             offset += 1000
         self._role_sync_done.add(guild.id)
 
+    async def _grant_permanent_combined_role(self, guild: discord.Guild,
+                                              member: discord.Member, key: str, label: str):
+        cfg = await self._settings(str(guild.id))
+        configured = (cfg.get("milestone_role_ids") or {}).get(key) or []
+        if isinstance(configured, (str, int)):
+            configured = [configured]
+        roles = [guild.get_role(int(role_id)) for role_id in configured]
+        missing = [role_id for role_id, role in zip(configured, roles) if role is None]
+        pending = [role for role in roles if role and role not in member.roles]
+        if not pending:
+            return
+        me = guild.me
+        reason = None
+        if missing:
+            reason = "Role ID tidak ditemukan: " + ", ".join(map(str, missing))
+        elif not me or not me.guild_permissions.manage_roles:
+            reason = "Bot tidak memiliki permission Manage Roles."
+        elif any(role >= me.top_role for role in pending):
+            reason = "Role reward sama/lebih tinggi dari role tertinggi bot."
+        else:
+            try:
+                await member.add_roles(*pending, reason=f"Combined milestone reward: {label}")
+                return
+            except discord.HTTPException as exc:
+                reason = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
+        await self._notify_admin_role_failure(guild, member, label,
+            ", ".join(map(str, configured)), reason or "Unknown role assignment error")
+
+    async def _evaluate_combined_role_rewards(self, guild: discord.Guild):
+        rows, offset = [], 0
+        while True:
+            page = await self._select("community_milestone_activity_daily",
+                f"?guild_id=eq.{guild.id}&order=day.asc&limit=1000&offset={offset}")
+            rows.extend(page)
+            if len(page) < 1000:
+                break
+            offset += 1000
+        totals, active_days = Counter(), defaultdict(set)
+        for row in rows:
+            uid = str(row.get("user_id") or "")
+            count = int(row.get("message_count") or 0)
+            if uid and count > 0:
+                totals[uid] += count
+                active_days[uid].add(str(row.get("day")))
+        today = datetime.now(WIB).date()
+        for member in guild.members:
+            if member.bot or not member.joined_at:
+                continue
+            uid = str(member.id)
+            joined = member.joined_at.astimezone(WIB).date() if member.joined_at.tzinfo else member.joined_at.date()
+            lifetime, days = totals.get(uid, 0), len(active_days.get(uid, set()))
+            if lifetime >= 10000 and days >= 180 and today >= self._add_months(joined, 9):
+                await self._grant_permanent_combined_role(guild, member, "staff_role", "Staff")
+            if lifetime >= 50000 and days >= 365 and today >= self._add_months(joined, 12):
+                await self._grant_permanent_combined_role(guild, member, "moderator_role", "Moderator")
+
     async def _evaluate_tenure_milestones(self, guild: discord.Guild):
         today = datetime.now(WIB).date()
         for member in guild.members:
@@ -381,8 +459,25 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
-        if not member.bot:
-            await self._member_event(member.guild.id, member.id, "leave")
+        if member.bot:
+            return
+        guild_id, user_id = str(member.guild.id), str(member.id)
+        # Prevent queued message batches from recreating progress after deletion.
+        async with self._lock:
+            for pending_key in list(self._pending):
+                if pending_key[0] == guild_id and pending_key[2] == user_id:
+                    self._pending.pop(pending_key, None)
+        await self._delete("community_milestone_activity_daily",
+            f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}")
+        await self._delete("community_milestone_history",
+            f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}")
+        await self._delete("community_member_events",
+            f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}&event_type=in.(voice_start,voice_heartbeat,voice_end)")
+        self._last_evaluated = {
+            marker: value for marker, value in self._last_evaluated.items()
+            if marker[0] != guild_id or marker[2] != user_id
+        }
+        await self._member_event(member.guild.id, member.id, "leave")
 
     async def _member_event(self, guild_id: int, user_id: int, event: str):
         await self._upsert("community_member_events", [{
@@ -397,18 +492,21 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             pending, self._pending = self._pending, defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
             for (guild_id, day, user_id), channel_counts in pending.items():
                 rows = await self._select(
-                    "community_member_activity_daily",
+                    "community_milestone_activity_daily",
                     f"?guild_id=eq.{guild_id}&day=eq.{day}&user_id=eq.{user_id}&limit=1")
                 row = rows[0] if rows else {}
                 channels = Counter({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
                 channels.update(channel_counts["channels"])
                 hours = Counter({str(k): int(v) for k, v in (row.get("hour_counts") or {}).items()})
                 hours.update(channel_counts["hours"])
-                await self._upsert("community_member_activity_daily", [{
+                updated_row = {
                     "guild_id": guild_id, "day": day, "user_id": user_id,
                     "message_count": int(row.get("message_count") or 0) + sum(channel_counts["channels"].values()),
                     "hour_counts": dict(hours), "channel_counts": dict(channels),
-                }], "guild_id,day,user_id")
+                }
+                # Keep /activity history while maintaining independently purgeable milestone progress.
+                await self._upsert("community_member_activity_daily", [updated_row], "guild_id,day,user_id")
+                await self._upsert("community_milestone_activity_daily", [updated_row], "guild_id,day,user_id")
 
     async def _history_exists(self, guild_id: str, user_id: str | None,
                               key: str, period_key: str) -> bool:
@@ -430,14 +528,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             {*(f"activity_days_{n}" for n in (7,30,90,180,365)),
              *(f"voice_hours_{n}" for n in (5,25,100,250,500)),
              *(f"og_months_{n}" for n,_ in OG_TENURE_TIERS), "founding_member"})
+        roles = []
         if member and reward_keys:
             cfg = await self._settings(guild_id)
             role_map = (cfg.get("lifetime_role_ids") or {}) if key.startswith("lifetime_") else (cfg.get("milestone_role_ids") or {})
             configured_ids = role_map.get(key) or []
             if isinstance(configured_ids, (str, int)): configured_ids = [configured_ids]
-            roles = [guild.get_role(int(rid)) for rid in configured_ids]
-            missing = [rid for rid, role in zip(configured_ids, roles) if role is None]
-            roles = [role for role in roles if role and role not in member.roles]
+            configured_roles = [guild.get_role(int(rid)) for rid in configured_ids]
+            missing = [rid for rid, role in zip(configured_ids, configured_roles) if role is None]
+            roles = [role for role in configured_roles if role and role not in member.roles]
             me = guild.me
             if missing: role_failure = "Role ID tidak ditemukan: " + ", ".join(map(str, missing))
             if roles and (not me or not me.guild_permissions.manage_roles):
@@ -447,12 +546,53 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             elif roles:
                 try:
                     await member.add_roles(*roles, reason=f"Milestone reward: {name}")
-                    reward = True
                 except discord.HTTPException as exc:
                     role_failure = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
+            reward = bool(configured_ids) and not missing and all(
+                role in member.roles or role in roles for role in configured_roles if role
+            )
+            family = None
+            tiers = None
+            if key.startswith("lifetime_"):
+                family, tiers = [(f"lifetime_{n}", f"Lifetime {label}") for n, label in
+                    ((500,"Initiate"),(1000,"Contributor"),(2500,"Achiever"),(5000,"Veteran"),
+                     (10000,"Champion"),(25000,"Icon"),(50000,"Legend"),(500000,"Mythic"),(1000000,"Eternal"))], "lifetime"
+            elif key.startswith("activity_days_"):
+                family, tiers = "activity", [(f"activity_days_{n}", label) for n, label in
+                    ((7,"Activity: First Week"),(30,"Activity: One Month"),(90,"Activity: Three Months"),
+                     (180,"Activity: Half Year"),(365,"Activity: One Year"))]
+            elif key.startswith("voice_hours_"):
+                family, tiers = "voice", [(f"voice_hours_{n}", label) for n, label in
+                    ((5,"Voice Presence I"),(25,"Voice Presence II"),(100,"Voice Presence III"),
+                     (250,"Voice Presence IV"),(500,"Voice Presence V"))]
+            elif key.startswith("og_months_"):
+                family, tiers = "og", [(f"og_months_{n}", label) for n, label in OG_TENURE_TIERS]
+            if family and reward:
+                current_index = next((i for i, (tier_key, _) in enumerate(tiers) if tier_key == key), None)
+                if current_index is not None:
+                    current_name = tiers[current_index][1].casefold()
+                    higher_names = {label.casefold() for _, label in tiers[current_index + 1:]}
+                    higher_present = any(role.name.casefold() in higher_names for role in member.roles)
+                    current_present = any(role and role.name.casefold() == current_name for role in configured_roles)
+                    if not higher_present and current_present:
+                        previous_names = {label.casefold() for _, label in tiers[:current_index]}
+                        previous_roles = [role for role in member.roles if role.name.casefold() in previous_names]
+                        if previous_roles and me and me.guild_permissions.manage_roles:
+                            try:
+                                await member.remove_roles(*previous_roles, reason=f"Milestone progression: {name}")
+                            except discord.HTTPException as exc:
+                                print(f"Milestone previous role removal failed guild={guild.id} member={member.id}: {exc}")
             if role_failure:
                 await self._notify_admin_role_failure(guild, member, name, ", ".join(map(str, configured_ids)), role_failure)
-        if await self._history_exists(guild_id, user_id, key, period_key):
+        existing_history = await self._select(
+            "community_milestone_history",
+            f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}&milestone_key=eq.{key}&period_key=eq.{period_key}&limit=1")
+        if existing_history:
+            existing = existing_history[0]
+            if reward and not existing.get("reward_role_granted"):
+                existing["reward_role_granted"] = True
+                await self._upsert("community_milestone_history", [existing],
+                                   "guild_id,user_id,milestone_key,period_key")
             return
         if cfg is None:
             cfg = await self._settings(guild_id)
@@ -1087,7 +1227,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     async def _member_metrics(self, guild_id: str, user_id: str, start: date, end: date):
         rows = await self._select(
-            "community_member_activity_daily",
+            "community_milestone_activity_daily",
             f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}&day=gte.{start.isoformat()}&day=lte.{end.isoformat()}&order=day.asc")
         total = sum(int(r.get("message_count") or 0) for r in rows)
         days = {str(r.get("day")) for r in rows if int(r.get("message_count") or 0) > 0}
@@ -1104,7 +1244,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await self._update_record(str(guild.id), "most_active_member_weekly",
                                   total, str(member.id), week_start.isoformat(),
                                   {"member_name": member.display_name})
-        all_rows = await self._select("community_member_activity_daily",
+        all_rows = await self._select("community_milestone_activity_daily",
             f"?guild_id=eq.{guild.id}&user_id=eq.{member.id}&order=day.asc")
         streak = best_streak = 0
         previous_day = None
@@ -1160,10 +1300,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                               {"previous_week": previous})
         if day.weekday() == 6 and total >= 50 and total > previous:
             current_rows = await self._select(
-                "community_member_activity_daily",
+                "community_milestone_activity_daily",
                 f"?guild_id=eq.{guild.id}&day=gte.{week_start.isoformat()}&day=lte.{min(day, week_end).isoformat()}")
             previous_rows = await self._select(
-                "community_member_activity_daily",
+                "community_milestone_activity_daily",
                 f"?guild_id=eq.{guild.id}&day=gte.{prev_start.isoformat()}&day=lte.{prev_end.isoformat()}")
             current_totals, previous_totals = Counter(), Counter()
             for row in current_rows:
@@ -1707,6 +1847,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 await self._ensure_milestone_roles(guild)
                 await self._sync_existing_member_rewards(guild)
                 await self._evaluate_tenure_milestones(guild)
+                await self._evaluate_combined_role_rewards(guild)
                 await self._heartbeat_voice_sessions(guild)
                 await self._snapshot_members(guild, today)
                 await self._retry_announcements(guild)
@@ -1715,7 +1856,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     await self._evaluate_voice_milestones(guild)
                     self._last_voice_eval[guild.id] = datetime.now(WIB)
                 activity_rows = await self._select(
-                    "community_member_activity_daily",
+                    "community_milestone_activity_daily",
                     f"?guild_id=eq.{guild.id}&day=gte.{start.isoformat()}&day=lte.{min(today, end).isoformat()}")
                 member_totals = Counter()
                 for row in activity_rows:
@@ -1767,15 +1908,17 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "lifetime_1000": [lifetime_contributor_role],
             "lifetime_2500": [lifetime_achiever_role],
             "lifetime_5000": [lifetime_veteran_role],
-            "lifetime_10000": [lifetime_champion_role, staff_role],
+            "lifetime_10000": [lifetime_champion_role],
             "lifetime_25000": [lifetime_icon_role],
             "lifetime_50000": [lifetime_legend_role, junior_moderator_role],
-            "lifetime_500000": [lifetime_mythic_role, moderator_role],
+            "lifetime_500000": [lifetime_mythic_role],
             "lifetime_1000000": [lifetime_eternal_role],
         }
-        if any(role is not None for roles in tier_roles.values() for role in roles):
+        selected_combined_roles = [role for role in (staff_role, moderator_role) if role is not None]
+        if any(role is not None for roles in tier_roles.values() for role in roles) or selected_combined_roles:
             me = interaction.guild.me
             selected_roles = [role for roles in tier_roles.values() for role in roles if role is not None]
+            selected_roles.extend(selected_combined_roles)
             if not me or not me.guild_permissions.manage_roles:
                 await interaction.response.send_message("Vreeobot membutuhkan permission Manage Roles.", ephemeral=True)
                 return
@@ -1791,6 +1934,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 if supplied:
                     role_map[milestone_key] = supplied
             payload["lifetime_role_ids"] = role_map
+        if selected_combined_roles:
+            combined_map = dict(payload.get("milestone_role_ids") or {})
+            if staff_role is not None:
+                combined_map["staff_role"] = [str(staff_role.id)]
+            if moderator_role is not None:
+                combined_map["moderator_role"] = [str(moderator_role.id)]
+            payload["milestone_role_ids"] = combined_map
         if threshold is not None and threshold_value is not None:
             values = {**DEFAULT_SERVER_THRESHOLDS, **DEFAULT_THRESHOLDS,
                       **(payload.get("pending_thresholds") or payload.get("thresholds") or {})}
@@ -2001,7 +2151,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await interaction.response.defer(ephemeral=True, thinking=True)
         today = datetime.now(WIB).date()
         week_start = _activity_week_start(today)
-        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc&limit=10000")
+        rows = await self._select("community_milestone_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc&limit=10000")
         weekly_history = Counter()
         lifetime_total = 0
         for row in rows:
@@ -2051,7 +2201,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await interaction.response.send_message("Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
             return
         await interaction.response.defer(thinking=True)
-        rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc&limit=10000")
+        rows = await self._select("community_milestone_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc&limit=10000")
         today = datetime.now(WIB).date()
         week_start = _activity_week_start(today)
         weekly_totals, lifetime_totals = Counter(), Counter()
