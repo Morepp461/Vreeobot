@@ -81,6 +81,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         self._lock = asyncio.Lock()
         self._last_evaluated: dict[tuple[str, str, str], int] = {}
         self._voice_reconcile_lock = asyncio.Lock()
+        self._last_voice_eval: dict[int, datetime] = {}
         super().__init__()
         self._worker.start()
 
@@ -93,6 +94,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     async def _upsert(self, table: str, rows: list[dict], conflict: str):
         return await asyncio.to_thread(sheets.supabase_upsert, table, rows, conflict)
+
+    async def _delete(self, table: str, query: str):
+        return await asyncio.to_thread(sheets.supabase_delete, table, query)
 
     async def _settings(self, guild_id: str) -> dict:
         rows = await self._select("community_milestone_settings",
@@ -132,6 +136,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             "guild_id": str(member.guild.id), "user_id": str(member.id),
             "event_type": event_type, "occurred_at": datetime.now(WIB).isoformat(),
         }], "guild_id,user_id,event_type,occurred_at")
+        if event_type == "voice_end":
+            await self._delete("community_member_events",
+                f"?guild_id=eq.{member.guild.id}&user_id=eq.{member.id}&event_type=eq.voice_heartbeat")
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -185,6 +192,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                         "guild_id": str(guild.id), "user_id": uid,
                         "event_type": "voice_end", "occurred_at": end_at.isoformat(),
                     }], "guild_id,user_id,event_type,occurred_at")
+                    await self._delete("community_member_events",
+                        f"?guild_id=eq.{guild.id}&user_id=eq.{uid}&event_type=eq.voice_heartbeat")
                 for member in guild.members:
                     afk_id = guild.afk_channel.id if guild.afk_channel else None
                     if member.bot or not member.voice or not member.voice.channel:
@@ -1305,7 +1314,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 await self._heartbeat_voice_sessions(guild)
                 await self._snapshot_members(guild, today)
                 await self._retry_announcements(guild)
-                await self._evaluate_voice_milestones(guild)
+                last_voice_eval = self._last_voice_eval.get(guild.id)
+                if not last_voice_eval or datetime.now(WIB) - last_voice_eval >= timedelta(minutes=5):
+                    await self._evaluate_voice_milestones(guild)
+                    self._last_voice_eval[guild.id] = datetime.now(WIB)
                 activity_rows = await self._select(
                     "community_member_activity_daily",
                     f"?guild_id=eq.{guild.id}&day=gte.{start.isoformat()}&day=lte.{min(today, end).isoformat()}")
