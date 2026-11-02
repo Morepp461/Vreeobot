@@ -229,12 +229,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             })
         # Replace heartbeat snapshots only for members still connected. A missed
         # disconnect event therefore retains its last_seen marker for safe recovery.
-        if rows:
-            active_ids = ",".join(row["user_id"] for row in rows)
+        for start in range(0, len(rows), 100):
+            batch = rows[start:start + 100]
+            active_ids = ",".join(row["user_id"] for row in batch)
             deleted = await self._delete("community_member_events",
                 f"?guild_id=eq.{guild.id}&user_id=in.({active_ids})&event_type=eq.voice_heartbeat")
             if deleted:
-                await self._upsert("community_member_events", rows,
+                await self._upsert("community_member_events", batch,
                                    "guild_id,user_id,event_type,occurred_at")
 
     async def _voice_totals(self, guild: discord.Guild):
