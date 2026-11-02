@@ -55,7 +55,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._pending = defaultdict(lambda: {"channels": Counter(), "hours": Counter()})
-        self._lock = asyncio.Lock()\n        self._last_evaluated: dict[tuple[str, str], int] = {}
+        self._lock = asyncio.Lock()
+        self._last_evaluated: dict[tuple[str, str], int] = {}
         super().__init__()
         self._worker.start()
 
@@ -87,7 +88,8 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             return
         now = datetime.now(WIB)
         key = (str(message.guild.id), now.date().isoformat(), str(message.author.id))
-        self._pending[key]["channels"][str(message.channel.id)] += 1\n        self._pending[key]["hours"][str(now.hour)] += 1
+        self._pending[key]["channels"][str(message.channel.id)] += 1
+        self._pending[key]["hours"][str(now.hour)] += 1
         if sum(sum(counter.values()) for bucket in self._pending.values() for counter in bucket.values()) >= 30:
             asyncio.create_task(self._flush())
 
@@ -116,10 +118,9 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     f"?guild_id=eq.{guild_id}&day=eq.{day}&user_id=eq.{user_id}&limit=1")
                 row = rows[0] if rows else {}
                 channels = Counter({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
-                channels.update(channel_counts)
+                channels.update(channel_counts["channels"])
                 hours = Counter({str(k): int(v) for k, v in (row.get("hour_counts") or {}).items()})
-                hour = str(datetime.now(WIB).hour)
-                hours[hour] += sum(channel_counts.values())
+                hours.update(channel_counts["hours"])
                 await self._upsert("community_member_activity_daily", [{
                     "guild_id": guild_id, "day": day, "user_id": user_id,
                     "message_count": int(row.get("message_count") or 0) + sum(channel_counts["channels"].values()),
@@ -131,7 +132,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         uid = "null" if user_id is None else f"eq.{user_id}"
         rows = await self._select(
             "community_milestone_history",
-            f"?guild_id=eq.{guild_id}&user_id=is.{uid}&milestone_key=eq.{key}&period_key=eq.{period_key}&limit=1")
+            f"?guild_id=eq.{guild_id}&user_id=eq.{user_id}&milestone_key=eq.{key}&period_key=eq.{period_key}&limit=1")
         return bool(rows)
 
     async def _award(self, guild: discord.Guild, member: discord.Member | None,
@@ -331,17 +332,26 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         try:
             await self._flush()
             today = datetime.now(WIB).date()
-            start, end = _period(today)
+            if today.weekday() == 6:
+                start, end = today - timedelta(days=6), today - timedelta(days=1)
+            else:
+                start, end = _period(today)
             for guild in self.bot.guilds:
                 await self._snapshot_members(guild, today)
-                try:
-                    await guild.chunk(cache=True)
-                except (discord.HTTPException, discord.Forbidden):
-                    pass
-                for member in guild.members:
-                    if member.bot:
+                activity_rows = await self._select(
+                    "community_member_activity_daily",
+                    f"?guild_id=eq.{guild.id}&day=gte.{start.isoformat()}&day=lte.{min(today, end).isoformat()}")
+                member_totals = Counter()
+                for row in activity_rows:
+                    member_totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
+                for user_id, current_total in member_totals.items():
+                    marker = (str(guild.id), user_id)
+                    if self._last_evaluated.get(marker) == current_total:
                         continue
-                    await self._evaluate_member(guild, member, today, start, end)
+                    member = guild.get_member(int(user_id))
+                    if member and not member.bot:
+                        await self._evaluate_member(guild, member, today, start, end)
+                        self._last_evaluated[marker] = current_total
                 await self._evaluate_server(guild, today, start, end)
         except Exception as exc:
             print(f"Milestone worker error: {type(exc).__name__}: {exc}")
