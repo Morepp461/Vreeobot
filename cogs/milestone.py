@@ -499,13 +499,27 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 channels.update(channel_counts["channels"])
                 hours = Counter({str(k): int(v) for k, v in (row.get("hour_counts") or {}).items()})
                 hours.update(channel_counts["hours"])
+                increment = sum(channel_counts["channels"].values())
                 updated_row = {
                     "guild_id": guild_id, "day": day, "user_id": user_id,
-                    "message_count": int(row.get("message_count") or 0) + sum(channel_counts["channels"].values()),
+                    "message_count": int(row.get("message_count") or 0) + increment,
                     "hour_counts": dict(hours), "channel_counts": dict(channels),
                 }
-                # Keep /activity history while maintaining independently purgeable milestone progress.
-                await self._upsert("community_member_activity_daily", [updated_row], "guild_id,day,user_id")
+                # Preserve the long-lived /activity dataset independently from resettable milestone progress.
+                legacy_rows = await self._select(
+                    "community_member_activity_daily",
+                    f"?guild_id=eq.{guild_id}&day=eq.{day}&user_id=eq.{user_id}&limit=1")
+                legacy = legacy_rows[0] if legacy_rows else {}
+                legacy_channels = Counter({str(k): int(v) for k, v in (legacy.get("channel_counts") or {}).items()})
+                legacy_channels.update(channel_counts["channels"])
+                legacy_hours = Counter({str(k): int(v) for k, v in (legacy.get("hour_counts") or {}).items()})
+                legacy_hours.update(channel_counts["hours"])
+                legacy_row = {
+                    "guild_id": guild_id, "day": day, "user_id": user_id,
+                    "message_count": int(legacy.get("message_count") or 0) + increment,
+                    "hour_counts": dict(legacy_hours), "channel_counts": dict(legacy_channels),
+                }
+                await self._upsert("community_member_activity_daily", [legacy_row], "guild_id,day,user_id")
                 await self._upsert("community_milestone_activity_daily", [updated_row], "guild_id,day,user_id")
 
     async def _history_exists(self, guild_id: str, user_id: str | None,
@@ -539,6 +553,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             roles = [role for role in configured_roles if role and role not in member.roles]
             me = guild.me
             if missing: role_failure = "Role ID tidak ditemukan: " + ", ".join(map(str, missing))
+            assignment_ok = not roles
             if roles and (not me or not me.guild_permissions.manage_roles):
                 role_failure = "Bot tidak memiliki permission Manage Roles."
             elif roles and any(role >= me.top_role for role in roles):
@@ -546,11 +561,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             elif roles:
                 try:
                     await member.add_roles(*roles, reason=f"Milestone reward: {name}")
+                    assignment_ok = True
                 except discord.HTTPException as exc:
                     role_failure = f"Discord API {type(exc).__name__}: {str(exc)[:400]}"
-            reward = bool(configured_ids) and not missing and all(
-                role in member.roles or role in roles for role in configured_roles if role
-            )
+            reward = bool(configured_ids) and not missing and assignment_ok
             family = None
             tiers = None
             if key.startswith("lifetime_"):
