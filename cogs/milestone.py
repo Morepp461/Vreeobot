@@ -224,23 +224,61 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 await self._award(guild, member, "rising_star", "Rising Star", week, total, 50,
                                   {"previous_week": previous})
 
+    async def _update_record(self, guild_id: str, key: str, value: int,
+                             holder_id: str | None, period_key: str, metadata: dict | None = None):
+        rows = await self._select("community_records",
+                                  f"?guild_id=eq.{guild_id}&record_key=eq.{key}&limit=1")
+        old = int(rows[0].get("record_value") or 0) if rows else -1
+        if value > old:
+            await self._upsert("community_records", [{
+                "guild_id": guild_id, "record_key": key, "record_value": value,
+                "holder_id": holder_id, "period_key": period_key,
+                "metadata": metadata or {},
+            }], "guild_id,record_key")
+
     async def _evaluate_server(self, guild: discord.Guild, day: date, start: date, end: date):
         guild_id = str(guild.id)
         rows = await self._select("community_activity_daily",
-                                  f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{day.isoformat()}")
+            f"?guild_id=eq.{guild_id}&day=gte.{start.isoformat()}&day=lte.{min(day, end).isoformat()}&order=day.asc")
         total = sum(int(r.get("message_count") or 0) for r in rows)
-        weekly_key = _week_key(day)
-        cfg = await self._settings(guild_id)
+        week = _week_key(day)
         for target in WEEKLY_THRESHOLDS:
             if total >= target:
-                await self._award(guild, None, f"server_weekly_{target}", f"Server Weekly Milestone {target:,}", weekly_key, total, target)
-        if int(rows[-1].get("message_count") or 0) >= 1000 if rows else False:
-            await self._award(guild, None, "daily_surge_1000", "Daily Surge: 1,000 pesan", day.isoformat(), int(rows[-1]["message_count"]), 1000)
-        # Membership growth is based on recorded join events, not cache guesses.
+                await self._award(guild, None, f"server_weekly_{target}",
+                                  f"Server Weekly Milestone {target:,}", week, total, target)
+        daily_row = next((r for r in rows if str(r.get("day")) == day.isoformat()), None)
+        if daily_row and int(daily_row.get("message_count") or 0) >= 1000:
+            await self._award(guild, None, "daily_surge_1000", "Daily Surge: 1,000 pesan",
+                              day.isoformat(), int(daily_row["message_count"]), 1000)
+        if daily_row:
+            await self._update_record(guild_id, "highest_daily_messages",
+                int(daily_row.get("message_count") or 0), None, day.isoformat())
+        await self._update_record(guild_id, "highest_weekly_messages", total, None, week)
+
+        channel_totals = Counter()
+        for row in rows:
+            channel_totals.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
+        if channel_totals:
+            channel_id, count = channel_totals.most_common(1)[0]
+            await self._update_record(guild_id, "most_active_channel", count, channel_id, week)
+        if daily_row:
+            previous_start = start - timedelta(days=7)
+            previous_end = start - timedelta(days=1)
+            previous_rows = await self._select("community_activity_daily",
+                f"?guild_id=eq.{guild_id}&day=gte.{previous_start.isoformat()}&day=lte.{previous_end.isoformat()}")
+            previous_channels = Counter()
+            for row in previous_rows:
+                previous_channels.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
+            for channel_id, count in channel_totals.items():
+                if count >= 100 and previous_channels.get(channel_id, 0) == 0:
+                    await self._award(guild, None, f"channel_revival_{channel_id}",
+                        "Channel Revival", week, count, 100, {"channel_id": channel_id})
+
         joins = await self._select("community_member_events",
-                                   f"?guild_id=eq.{guild_id}&event_type=eq.join&occurred_at=gte.{start.isoformat()}T00:00:00%2B07:00&occurred_at=lte.{day.isoformat()}T23:59:59%2B07:00")
+            f"?guild_id=eq.{guild_id}&event_type=eq.join&occurred_at=gte.{start.isoformat()}T00:00:00%2B07:00&occurred_at=lte.{min(day, end).isoformat()}T23:59:59%2B07:00")
         if len(joins) >= 10:
-            await self._award(guild, None, "community_growth_10", "Community Growth (+10 members)", weekly_key, len(joins), 10)
+            await self._award(guild, None, "community_growth_10",
+                "Community Growth (+10 members)", week, len(joins), 10)
 
     async def _snapshot_members(self, guild: discord.Guild, today: date):
         await self._upsert("community_member_snapshots", [{
