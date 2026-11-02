@@ -86,6 +86,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         self._last_evaluated: dict[tuple[str, str, str], int] = {}
         self._voice_reconcile_lock = asyncio.Lock()
         self._last_voice_eval: dict[int, datetime] = {}
+        self._role_sync_done: set[int] = set()
         super().__init__()
         self._worker.start()
 
@@ -310,6 +311,30 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             totals[uid] += max(0, int((end_at - started).total_seconds()))
         return totals
 
+    async def _sync_existing_member_rewards(self, guild: discord.Guild):
+        if guild.id in self._role_sync_done:
+            return
+        offset = 0
+        while True:
+            rows = await self._select("community_milestone_history",
+                f"?guild_id=eq.{guild.id}&order=achieved_at.asc&limit=1000&offset={offset}")
+            for row in rows:
+                key = str(row.get("milestone_key") or "")
+                if not (key.startswith("lifetime_") or key.startswith("activity_days_")
+                        or key.startswith("voice_hours_") or key.startswith("og_months_")
+                        or key == "founding_member"):
+                    continue
+                uid = str(row.get("user_id") or "0")
+                member = guild.get_member(int(uid)) if uid.isdigit() and uid != "0" else None
+                if member and not member.bot:
+                    await self._award(guild, member, key, str(row.get("milestone_name") or key),
+                        str(row.get("period_key") or "lifetime"), int(row.get("progress") or 0),
+                        int(row.get("target") or 0), row.get("metadata") or {})
+            if len(rows) < 1000:
+                break
+            offset += 1000
+        self._role_sync_done.add(guild.id)
+
     async def _evaluate_tenure_milestones(self, guild: discord.Guild):
         today = datetime.now(WIB).date()
         for member in guild.members:
@@ -480,7 +505,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                                           milestone: str, role_id: str, reason: str):
         admin_ids = {guild.owner_id} if guild.owner_id else set()
         admin_ids.update(m.id for m in guild.members if m.guild_permissions.administrator)
-        notice = (f"⚠️ Vreeobot: Lifetime reward role gagal diberikan\n"
+        notice = (f"⚠️ Vreeobot: Milestone reward role gagal diberikan\n"
                   f"Server: {guild.name} ({guild.id})\n"
                   f"Member: {member} ({member.id})\nMilestone: {milestone}\n"
                   f"Reward role: {role_id}\nPenyebab: {reason}\n"
@@ -1672,6 +1697,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                 start, end = _period(today)
             for guild in self.bot.guilds:
                 await self._ensure_milestone_roles(guild)
+                await self._sync_existing_member_rewards(guild)
                 await self._evaluate_tenure_milestones(guild)
                 await self._heartbeat_voice_sessions(guild)
                 await self._snapshot_members(guild, today)
