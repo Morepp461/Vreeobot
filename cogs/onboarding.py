@@ -42,6 +42,12 @@ class Onboarding(commands.GroupCog, name="onboarding"):
         if member.bot:
             return
         try:
+            welcome_rows = await asyncio.to_thread(
+                sheets.supabase_select, "welcome_configs",
+                f"?guild_id=eq.{member.guild.id}&enabled=eq.true&limit=1"
+            )
+            if isinstance(welcome_rows, list) and welcome_rows:
+                return
             cfg = await asyncio.to_thread(sheets.get_guild_config, str(member.guild.id))
         except Exception as e:
             print(f"Gagal ambil config onboarding: {e}")

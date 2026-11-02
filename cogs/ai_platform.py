@@ -590,6 +590,14 @@ class AIGroup(commands.GroupCog, name="ai"):
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
+        if member.bot:
+            return
+        welcome_rows = await asyncio.to_thread(
+            sheets.supabase_select, "welcome_configs",
+            f"?guild_id=eq.{member.guild.id}&enabled=eq.true&limit=1"
+        )
+        if isinstance(welcome_rows, list) and welcome_rows:
+            return
         rows = await asyncio.to_thread(
             sheets.supabase_select, "ai_settings",
             f"?guild_id=eq.{member.guild.id}&onboarding_enabled=eq.true&limit=1"
