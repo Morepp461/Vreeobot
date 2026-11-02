@@ -37,6 +37,19 @@ def _week_key(day: date) -> str:
     return monday.isoformat()
 
 
+def _activity_week_key(day: date) -> str:
+    # The milestone worker closes a week on Saturday; Sunday is the boundary day.
+    if day.weekday() == 6:
+        day -= timedelta(days=1)
+    return _week_key(day)
+
+
+def _activity_week_start(day: date) -> date:
+    if day.weekday() == 6:
+        return day - timedelta(days=6)
+    return day - timedelta(days=day.weekday())
+
+
 def _period(day: date) -> tuple[date, date]:
     start = day - timedelta(days=day.weekday())
     return start, start + timedelta(days=5)
@@ -1129,7 +1142,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         today = datetime.now(WIB).date()
-        week_start = today - timedelta(days=today.weekday())
+        week_start = _activity_week_start(today)
         rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&user_id=eq.{interaction.user.id}&order=day.asc&limit=10000")
         weekly_history = Counter()
         lifetime_total = 0
@@ -1137,20 +1150,28 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             count = int(row.get("message_count") or 0)
             if count > 0:
                 activity_day = date.fromisoformat(str(row.get("day")))
-                weekly_history[_week_key(activity_day)] += count
+                weekly_history[_activity_week_key(activity_day)] += count
                 lifetime_total += count
         current_week = weekly_history.get(week_start.isoformat(), 0)
+        cfg = await self._settings(str(interaction.guild.id))
+        configured = cfg.get("thresholds") or {}
+        effective = cfg.get("thresholds_effective_week")
+        pending = cfg.get("pending_thresholds")
+        if effective and pending and week_start >= date.fromisoformat(str(effective)):
+            configured = pending
+        weekly_tiers = tuple((int(configured.get(f"weekly_{n}", n)), name) for n, name in WEEKLY_STAR)
+        lifetime_tiers = tuple((int(configured.get(f"lifetime_{n}", n)), name) for n, name in LIFETIME_STAR)
         def progress_line(tiers, value):
-            achieved = [name for threshold, name in tiers if value >= threshold]
-            next_tier = next(((threshold, name) for threshold, name in tiers if value < threshold), None)
+            achieved = [name for threshold, name in tiers if threshold > 0 and value >= threshold]
+            next_tier = next(((threshold, name) for threshold, name in tiers if threshold > 0 and value < threshold), None)
             highest = achieved[-1] if achieved else "Belum mencapai tier"
             if next_tier:
                 return f"**Tier:** {highest}\n**Progress:** {value:,} pesan\n**Berikutnya:** {next_tier[1]} — kurang **{next_tier[0]-value:,} pesan**"
             return f"**Tier:** {highest}\n**Progress:** {value:,} pesan\n**Berikutnya:** Tier maksimum tercapai"
         embed = discord.Embed(title="Milestone Progress", color=discord.Color.gold())
         embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
-        embed.add_field(name="Weekly", value=progress_line(WEEKLY_STAR, current_week), inline=False)
-        embed.add_field(name="Lifetime", value=progress_line(LIFETIME_STAR, lifetime_total), inline=False)
+        embed.add_field(name="Weekly", value=progress_line(weekly_tiers, current_week), inline=False)
+        embed.add_field(name="Lifetime", value=progress_line(lifetime_tiers, lifetime_total), inline=False)
         history_lines = []
         for week, count in sorted(weekly_history.items(), reverse=True)[:8]:
             start = date.fromisoformat(week)
@@ -1168,15 +1189,19 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         await interaction.response.defer(thinking=True)
         rows = await self._select("community_member_activity_daily", f"?guild_id=eq.{interaction.guild.id}&order=day.asc&limit=10000")
         today = datetime.now(WIB).date()
-        week_start = today - timedelta(days=today.weekday())
+        week_start = _activity_week_start(today)
         weekly_totals, lifetime_totals = Counter(), Counter()
         for row in rows:
             uid = str(row.get("user_id")); count = int(row.get("message_count") or 0)
             lifetime_totals[uid] += count
-            if _week_key(date.fromisoformat(str(row.get("day")))) == week_start.isoformat():
+            if _activity_week_key(date.fromisoformat(str(row.get("day")))) == week_start.isoformat():
                 weekly_totals[uid] += count
         cfg = await self._settings(str(interaction.guild.id))
         configured = cfg.get("thresholds") or {}
+        effective = cfg.get("thresholds_effective_week")
+        pending = cfg.get("pending_thresholds")
+        if effective and pending and week_start >= date.fromisoformat(str(effective)):
+            configured = pending
         blocks = []
         for label, tiers, totals, prefix in (("WEEKLY — MINGGU INI", WEEKLY_STAR, weekly_totals, "weekly"), ("LIFETIME — TOTAL", LIFETIME_STAR, lifetime_totals, "lifetime")):
             blocks.append(f"**{label}**")
