@@ -125,7 +125,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             configured = lifetime.get(lifetime_key) or []
             if isinstance(configured, (str, int)):
                 configured = [configured]
-            retained, migrated = [], list(general.get(reward_key) or [])
+            retained = []
+            migrated = general.get(reward_key) or []
+            if isinstance(migrated, (str, int)):
+                migrated = [migrated]
             for role_id in configured:
                 role = guild.get_role(int(role_id))
                 if role and role.name.casefold() == reward_name:
@@ -374,6 +377,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             if member.bot:
                 continue
             for names in tier_families:
+                held = [role for role in member.roles if role.name in names]
+                if len(held) < 2:
+                    continue
+                try:
+                    member = await guild.fetch_member(member.id)
+                except discord.HTTPException:
+                    pass
                 held = [role for role in member.roles if role.name in names]
                 if len(held) < 2:
                     continue
