@@ -342,12 +342,12 @@ class ActivityGroup(commands.GroupCog, name="activity"):
             if spikes:
                 spike_day, spike_count = max(spikes, key=lambda item: item[1])
                 highlights.append(
-                    f"**Lonjakan aktivitas:** {datetime.fromisoformat(spike_day).strftime('%A')} "
+                    f"**Lonjakan aktivitas:** {{'Monday': 'Senin', 'Tuesday': 'Selasa', 'Wednesday': 'Rabu', 'Thursday': 'Kamis', 'Friday': 'Jumat', 'Saturday': 'Sabtu', 'Sunday': 'Minggu'}[datetime.fromisoformat(spike_day).strftime('%A')]} "
                     f"mencapai {spike_count:,} pesan (≥50% di atas rata-rata minggu sebelumnya)"
                 )
         embed.add_field(
             name="Weekly Highlights",
-            value="\\n".join(highlights) if highlights else "Belum ada milestone atau highlight yang bisa diverifikasi dari data.",
+            value="\n".join(highlights) if highlights else "Belum ada milestone atau highlight yang bisa diverifikasi dari data.",
             inline=False,
         )
         delta = total - previous_total
