@@ -13,8 +13,9 @@ from discord.ext import commands, tasks
 import sheets
 
 WIB = ZoneInfo("Asia/Jakarta")
-DEFAULT_THRESHOLDS = {"100": 100, "250": 250, "500": 500, "1000": 1000,
-                      "2500": 2500, "5000": 5000, "10000": 10000}
+WEEKLY_STAR = ((20, "Rising Spark"), (50, "Active Star"), (100, "Shining Star"), (250, "Elite Star"), (500, "Legendary Star"), (750, "Supernova"))
+LIFETIME_STAR = ((500, "Lifetime Initiate"), (1000, "Lifetime Contributor"), (2500, "Lifetime Achiever"), (5000, "Lifetime Veteran"), (10000, "Lifetime Champion"), (25000, "Lifetime Icon"), (50000, "Lifetime Legend"))
+DEFAULT_THRESHOLDS = {str(n): n for n, _ in WEEKLY_STAR}
 WEEKLY_THRESHOLDS = (1000, 2500, 5000, 10000, 25000, 50000)
 DEFAULT_SERVER_THRESHOLDS = {f"weekly_{n}": n for n in WEEKLY_THRESHOLDS}
 DEFAULT_SERVER_THRESHOLDS.update({"daily_1000": 1000, "growth_10": 10, "channel_100": 100})
