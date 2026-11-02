@@ -283,14 +283,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             if target > 0 and total >= target:
                 await self._award(guild, None, f"server_{key}",
                                   f"Server Weekly Milestone {target:,}", week, total, target)
-        daily_row = next((r for r in rows if str(r.get("day")) == day.isoformat()), None)
+        target_day = min(day, end)
+        daily_row = next((r for r in rows if str(r.get("day")) == target_day.isoformat()), None)
         daily_target = int(thresholds.get("daily_1000", 1000))
         if daily_row and daily_target > 0 and int(daily_row.get("message_count") or 0) >= daily_target:
             await self._award(guild, None, "daily_surge_1000", f"Daily Surge: {daily_target:,} pesan",
-                              day.isoformat(), int(daily_row["message_count"]), daily_target)
-        if daily_row:
+                              target_day.isoformat(), int(daily_row["message_count"]), daily_target)
+        for daily_record in rows:
             await self._update_record(guild_id, "highest_daily_messages",
-                int(daily_row.get("message_count") or 0), None, day.isoformat())
+                int(daily_record.get("message_count") or 0), None, str(daily_record.get("day")))
         await self._update_record(guild_id, "highest_weekly_messages", total, None, week)
 
         channel_totals = Counter()
@@ -299,19 +300,18 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         if channel_totals:
             channel_id, count = channel_totals.most_common(1)[0]
             await self._update_record(guild_id, "most_active_channel", count, channel_id, week)
-        if daily_row:
-            previous_start = start - timedelta(days=7)
+        previous_start = start - timedelta(days=7)
             previous_end = start - timedelta(days=2)
             previous_rows = await self._select("community_activity_daily",
                 f"?guild_id=eq.{guild_id}&day=gte.{previous_start.isoformat()}&day=lte.{previous_end.isoformat()}")
             previous_channels = Counter()
             for row in previous_rows:
                 previous_channels.update({str(k): int(v) for k, v in (row.get("channel_counts") or {}).items()})
-            for channel_id, count in channel_totals.items():
-                channel_target = int(thresholds.get("channel_100", 100))
-                if count >= channel_target and previous_channels.get(channel_id, 0) == 0:
-                    await self._award(guild, None, f"channel_revival_{channel_id}",
-                        "Channel Revival", week, count, channel_target, {"channel_id": channel_id})
+        for channel_id, count in channel_totals.items():
+            channel_target = int(thresholds.get("channel_100", 100))
+            if count >= channel_target and previous_channels.get(channel_id, 0) == 0:
+                await self._award(guild, None, f"channel_revival_{channel_id}",
+                    "Channel Revival", week, count, channel_target, {"channel_id": channel_id})
 
         joins = await self._select("community_member_events",
             f"?guild_id=eq.{guild_id}&event_type=eq.join&occurred_at=gte.{start.isoformat()}T00:00:00%2B07:00&occurred_at=lte.{min(day, end).isoformat()}T23:59:59%2B07:00")
