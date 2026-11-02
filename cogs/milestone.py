@@ -669,6 +669,10 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     )
                     await channel.send(text, file=discord.File(card, filename="lifetime-achievement.png"),
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                elif member and key.startswith("weekly_"):
+                    card = await self._build_weekly_card(member, name, progress, target)
+                    await channel.send(text, file=discord.File(card, filename="weekly-milestone.png"),
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
                 elif member and key.startswith("og_months_"):
                     card = await self._build_og_tenure_card(member, name, int(key.rsplit("_",1)[1]))
                     await channel.send(text, file=discord.File(card, filename="og-member-milestone.png"),
@@ -931,6 +935,138 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             for radius in (190,245,300,355,410):
                 draw.ellipse((width//2-radius,height//2-int(radius*.58),width//2+radius,height//2+int(radius*.58)),outline=muted,width=2)
             for y in (112,145,530,563): draw.line((95,y,1105,y),fill=shadow,width=2)
+
+    async def _build_weekly_card(self, member: discord.Member, milestone: str,
+                                 progress: int, target: int):
+        """Render a game-themed Weekly Milestone card, visually separate from Lifetime."""
+        width, height = 1200, 675
+        tiers = {
+            "Rising Spark": (0, (8, 18, 39), (69, 190, 255), "ARCADE / LEVEL 01"),
+            "Active Star": (1, (10, 28, 43), (72, 245, 204), "NEON CIRCUIT / LEVEL 02"),
+            "Shining Star": (2, (22, 17, 54), (174, 124, 255), "CYBER GRID / LEVEL 03"),
+            "Elite Star": (3, (43, 17, 22), (255, 112, 74), "INFERNO RUN / LEVEL 04"),
+            "Legendary Star": (4, (32, 24, 12), (255, 207, 91), "COSMIC RAID / LEVEL 05"),
+            "Supernova": (5, (12, 10, 31), (255, 239, 170), "FINAL BOSS / LEVEL 06"),
+        }
+        tier, background, accent, stage = tiers.get(
+            milestone, (0, (8, 18, 39), (69, 190, 255), "ARCADE / LEVEL 01"))
+        image = Image.new("RGB", (width, height), background)
+        draw = ImageDraw.Draw(image)
+
+        # Layered game-style atmosphere with a distinct visual motif per tier.
+        for y in range(height):
+            factor = y / max(1, height - 1)
+            glow = tuple(min(255, int(background[i] * (1-factor) +
+                                      (accent[i] * 0.12) * factor)) for i in range(3))
+            draw.line((0, y, width, y), fill=glow)
+        if tier == 0:  # Pixel arcade
+            for x in range(70, width, 48):
+                for y in range(100, height, 48):
+                    if ((x // 48) + (y // 48)) % 3 == 0:
+                        draw.rectangle((x, y, x+7, y+7), fill=accent)
+            for x, y in ((150,170),(1030,150),(190,500),(1000,490)):
+                draw.rectangle((x,y,x+28,y+28), outline=accent, width=4)
+                draw.rectangle((x+9,y+9,x+19,y+19), fill=accent)
+        elif tier == 1:  # Neon circuit board
+            for x in range(90, width, 180):
+                draw.line((x, 110, x, 210), fill=accent, width=3)
+                draw.line((x, 210, x+70, 250), fill=accent, width=3)
+                draw.ellipse((x-6,104,x+6,116), fill=accent)
+            for y in (430, 490, 550):
+                draw.line((70,y,250,y), fill=accent, width=2)
+                draw.line((950,y,1130,y), fill=accent, width=2)
+        elif tier == 2:  # Cyber grid and scan rings
+            for x in range(-300, width+300, 70):
+                draw.line((x, 90, x+250, 610), fill=accent, width=1)
+            for y in range(130, 610, 65):
+                draw.line((70,y,1130,y), fill=(72,55,116), width=1)
+            for radius in (220, 270, 320):
+                draw.arc((600-radius,280-radius,600+radius,280+radius),
+                         205, 335, fill=accent, width=3)
+        elif tier == 3:  # Inferno speed lanes
+            for offset in range(-500, 1500, 95):
+                draw.line((offset, 610, offset+390, 65), fill=(112,42,38), width=4)
+            for x, y in ((120,180),(1040,160),(160,490),(1040,500)):
+                draw.polygon(((x,y-30),(x+18,y),(x,y+30),(x-18,y)),
+                             outline=accent, fill=(75,25,25))
+        elif tier == 4:  # Cosmic raid orbits
+            for radius in (185, 245, 310):
+                draw.ellipse((600-radius,280-radius,600+radius,280+radius),
+                             outline=(115,83,35), width=3)
+            for x,y in ((130,160),(1060,180),(170,510),(1030,500)):
+                draw.ellipse((x-12,y-12,x+12,y+12), fill=accent)
+                draw.ellipse((x-28,y-28,x+28,y+28), outline=accent, width=2)
+        else:  # Supernova final boss
+            import math
+            for angle in range(0, 360, 12):
+                radians = math.radians(angle)
+                x1 = 600 + int(255 * math.cos(radians))
+                y1 = 280 + int(255 * math.sin(radians))
+                x2 = 600 + int(570 * math.cos(radians))
+                y2 = 280 + int(570 * math.sin(radians))
+                draw.line((x1,y1,x2,y2), fill=(105,83,53), width=2)
+            for radius in (285, 300, 315):
+                draw.ellipse((600-radius,280-radius,600+radius,280+radius),
+                             outline=accent, width=2)
+
+        # HUD frame, corner brackets, and arcade-style status labels.
+        draw.rounded_rectangle((22,22,1178,653), radius=24,
+                               outline=accent, width=4)
+        draw.rounded_rectangle((38,38,1162,637), radius=18,
+                               outline=tuple(int(c*0.48) for c in accent), width=2)
+        for x,y,sx,sy in ((58,58,1,1),(1142,58,-1,1),
+                          (58,617,1,-1),(1142,617,-1,-1)):
+            draw.line((x,y,x+sx*42,y), fill=accent, width=5)
+            draw.line((x,y,x,y+sy*42), fill=accent, width=5)
+
+        try:
+            micro = ImageFont.truetype("DejaVuSans-Bold.ttf", 16)
+            small = ImageFont.truetype("DejaVuSans.ttf", 20)
+            side = ImageFont.truetype("DejaVuSans-Bold.ttf", 31)
+            hero = ImageFont.truetype("DejaVuSans-Bold.ttf", 39)
+            title = ImageFont.truetype("DejaVuSans-Bold.ttf", 45)
+        except OSError:
+            micro = small = side = hero = title = ImageFont.load_default()
+
+        def centered(label, y, font, fill):
+            bounds = draw.textbbox((0,0), label, font=font)
+            draw.text(((width-(bounds[2]-bounds[0]))/2,y), label,
+                      font=font, fill=fill)
+
+        centered("VREEO.ID  //  WEEKLY QUEST SYSTEM", 54, micro, accent)
+        # Required split wordmark: WEEKLY left, MILESTONE right of the avatar.
+        left_box = draw.textbbox((0,0), "WEEKLY", font=side)
+        right_box = draw.textbbox((0,0), "MILESTONE", font=side)
+        draw.text((365-(left_box[2]-left_box[0])/2, 260), "WEEKLY",
+                  font=side, fill=accent)
+        draw.text((835-(right_box[2]-right_box[0])/2, 260), "MILESTONE",
+                  font=side, fill=accent)
+
+        try:
+            raw = await member.display_avatar.replace(size=256, static_format="png").read()
+            avatar = Image.open(io.BytesIO(raw)).convert("RGBA")
+            avatar = ImageOps.fit(avatar, (166,166))
+            mask = Image.new("L", (166,166), 0)
+            ImageDraw.Draw(mask).ellipse((0,0,165,165), fill=255)
+            image.paste(avatar, (517,198), mask)
+        except Exception as exc:
+            print(f"Weekly milestone avatar render failed user={member.id}: {exc}")
+        draw.ellipse((507,188,693,374), outline=accent, width=7)
+        draw.ellipse((498,179,702,383), outline=(235,235,245), width=2)
+
+        username = f"@{member.name}"[:32]
+        centered(username, 397, hero, (248,248,255))
+        centered(milestone.upper(), 450, title, accent)
+        centered(f"{progress:,} / {target:,} MESSAGES THIS WEEK", 512, small,
+                 (225,230,245))
+        centered(stage, 574, micro, accent)
+        centered("WEEKLY COMMUNITY CHALLENGE  •  KEEP PLAYING, KEEP CONTRIBUTING",
+                 610, micro, (205,210,225))
+
+        output = io.BytesIO()
+        image.save(output, format="PNG", optimize=True)
+        output.seek(0)
+        return output
 
     async def _build_lifetime_card(self, member: discord.Member, milestone: str,
                                    progress: int, target: int, reward_role_name: str | None):
@@ -2147,9 +2283,15 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             _render_message(template, interaction.user, "Community Star", 500, 500, _week_key(datetime.now(WIB).date())),
             ephemeral=True, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
 
-    @app_commands.command(name="preview-card", description="Preview desain kartu Lifetime Community Star")
+    @app_commands.command(name="preview-card", description="Preview desain kartu Weekly atau Lifetime Milestone")
     @app_commands.describe(tier="Pilih tier kartu yang ingin dilihat")
     @app_commands.choices(tier=[
+        app_commands.Choice(name="Weekly — Rising Spark", value="Rising Spark"),
+        app_commands.Choice(name="Weekly — Active Star", value="Active Star"),
+        app_commands.Choice(name="Weekly — Shining Star", value="Shining Star"),
+        app_commands.Choice(name="Weekly — Elite Star", value="Elite Star"),
+        app_commands.Choice(name="Weekly — Legendary Star", value="Legendary Star"),
+        app_commands.Choice(name="Weekly — Supernova", value="Supernova"),
         app_commands.Choice(name="Lifetime Initiate", value="Lifetime Initiate"),
         app_commands.Choice(name="Lifetime Contributor", value="Lifetime Contributor"),
         app_commands.Choice(name="Lifetime Achiever", value="Lifetime Achiever"),
@@ -2165,18 +2307,23 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
             await interaction.response.send_message(
                 "Command ini hanya bisa digunakan di dalam server.", ephemeral=True)
             return
-        targets = {name: count for count, name in LIFETIME_STAR}
+        targets = {name: count for count, name in (*WEEKLY_STAR, *LIFETIME_STAR)}
         target = targets.get(tier)
         if target is None:
             await interaction.response.send_message("Tier kartu tidak valid.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            card = await self._build_lifetime_card(
-                interaction.user, tier, target, target, None)
+            if tier in {name for _, name in WEEKLY_STAR}:
+                card = await self._build_weekly_card(interaction.user, tier, target, target)
+                filename = "weekly-milestone-preview.png"
+            else:
+                card = await self._build_lifetime_card(
+                    interaction.user, tier, target, target, None)
+                filename = "lifetime-milestone-preview.png"
             await interaction.followup.send(
                 content=f"**Preview desain — {tier}**\\nContoh ini memakai avatar dan username lu. Tidak ada reward role yang diberikan.",
-                file=discord.File(card, filename="community-star-preview.png"),
+                file=discord.File(card, filename=filename),
                 ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none())
         except Exception as exc:
