@@ -95,11 +95,13 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
-        await self._member_event(member.guild.id, member.id, "join")
+        if not member.bot:
+            await self._member_event(member.guild.id, member.id, "join")
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
-        await self._member_event(member.guild.id, member.id, "leave")
+        if not member.bot:
+            await self._member_event(member.guild.id, member.id, "leave")
 
     async def _member_event(self, guild_id: int, user_id: int, event: str):
         await self._upsert("community_member_events", [{
@@ -240,7 +242,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
         if previous >= 20 and total >= previous * 2 and total - previous >= 50:
             await self._award(guild, member, "comeback", "Comeback Award", week, total, previous * 2,
                               {"previous_week": previous})
-        if total >= 50 and total > previous:
+        if day.weekday() == 6 and total >= 50 and total > previous:
             current_rows = await self._select(
                 "community_member_activity_daily",
                 f"?guild_id=eq.{guild.id}&day=gte.{week_start.isoformat()}&day=lte.{min(day, week_end).isoformat()}")
@@ -352,7 +354,7 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
                     member_totals[str(row.get("user_id"))] += int(row.get("message_count") or 0)
                 for user_id, current_total in member_totals.items():
                     marker = (str(guild.id), user_id)
-                    if self._last_evaluated.get(marker) == current_total:
+                    if today.weekday() != 6 and self._last_evaluated.get(marker) == current_total:
                         continue
                     member = guild.get_member(int(user_id))
                     if member and not member.bot:
