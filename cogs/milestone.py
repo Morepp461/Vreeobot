@@ -188,7 +188,24 @@ class MilestoneGroup(commands.GroupCog, name="milestone"):
     async def _evaluate_member(self, guild: discord.Guild, member: discord.Member,
                                day: date, week_start: date, week_end: date):
         total, active_days, hours, channels = await self._member_metrics(
-            str(guild.id), str(member.id), week_start, day)
+            str(guild.id), str(member.id), week_start, min(day, week_end))
+        await self._update_record(str(guild.id), "most_active_member_weekly",
+                                  total, str(member.id), _week_key(day),
+                                  {"member_name": member.display_name})
+        all_rows = await self._select("community_member_activity_daily",
+            f"?guild_id=eq.{guild.id}&user_id=eq.{member.id}&order=day.asc")
+        streak = best_streak = 0
+        previous_day = None
+        for item in all_rows:
+            active_day = date.fromisoformat(str(item.get("day")))
+            if int(item.get("message_count") or 0) <= 0:
+                continue
+            streak = streak + 1 if previous_day and active_day == previous_day + timedelta(days=1) else 1
+            best_streak = max(best_streak, streak)
+            previous_day = active_day
+        await self._update_record(str(guild.id), "longest_active_streak",
+                                  best_streak, str(member.id), day.isoformat(),
+                                  {"member_name": member.display_name})
         cfg = await self._settings(str(guild.id))
         thresholds = cfg.get("thresholds") or DEFAULT_THRESHOLDS
         week = _week_key(day)
