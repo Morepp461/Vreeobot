@@ -528,6 +528,7 @@ async def _dispatch_poller(bot: discord.Client) -> None:
         print("VML DISPATCH POLLER DISABLED: VML_DISPATCH_SECRET is not configured.")
         return
 
+    print(f"VML DISPATCH POLLER STARTED: url_configured={bool(DISPATCH_URL)}, secret_configured=True, interval_seconds=30")
     while not bot.is_closed():
         try:
             status, body = await asyncio.to_thread(_post_dispatch)
@@ -539,12 +540,14 @@ async def _dispatch_poller(bot: discord.Client) -> None:
                 except json.JSONDecodeError:
                     result = {}
                 processed = int(result.get("processed") or 0)
-                if processed:
-                    print(
-                        "VML DISPATCH POLLER: "
-                        f"processed={processed}, delivered={result.get('delivered', 0)}, "
-                        f"failed={result.get('failed', 0)}"
-                    )
+                delivered = int(result.get("delivered") or 0)
+                failed = int(result.get("failed") or 0)
+                print(
+                    "VML DISPATCH POLLER HEARTBEAT: "
+                    f"http={status}, processed={processed}, delivered={delivered}, failed={failed}"
+                )
+                if not isinstance(result, dict) or "processed" not in result:
+                    print("VML DISPATCH POLLER WARNING: dispatcher returned HTTP success without a processed field.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
