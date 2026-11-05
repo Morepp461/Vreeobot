@@ -88,9 +88,15 @@ async def setup_hook():
 async def on_ready():
     print(f"Bot login sebagai {bot.user} (ID: {bot.user.id})")
     print(f"Aktif di {len(bot.guilds)} server.")
-    # Market Value formulas are Sheet-owned source-of-truth; on_ready never rewrites them.
-    await resume_news_workers(bot)
+
+    # Start VML delivery independently from optional Google Sheets news recovery.
+    # A slow or failed news queue must never prevent registration DMs from dispatching.
     start_vml_dispatch_poller(bot)
+
+    try:
+        await resume_news_workers(bot)
+    except Exception as exc:
+        print(f"RACE NEWS WORKER RECOVERY FAILED: {type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":
