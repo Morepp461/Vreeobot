@@ -16,6 +16,8 @@ The receiver validates the HMAC-SHA256 signature against the exact raw request b
 Set these variables on the existing Vreeobot worker:
 
 - VML_WEBHOOK_SECRET: shared HMAC secret. It must exactly match Vercel's DISCORD_BOT_WEBHOOK_SECRET.
+- VML_DISPATCH_SECRET: same value as Vercel's DISCORD_DISPATCH_SECRET; used by the bot's 30-second outbox poller.
+- VML_DISPATCH_URL: optional; defaults to https://vreeo-monoposto-league.vercel.app/api/discord/dispatch.
 - SUPABASE_URL: existing VML Supabase project URL.
 - SUPABASE_SERVICE_ROLE_KEY: server-only Supabase service-role key, never a public/browser key.
 - VML_SITE_URL: optional; defaults to https://vreeo-monoposto-league.vercel.app.
@@ -54,6 +56,6 @@ Schedule creation and match rescheduling also create personal schedule notificat
 
 ## Deployment notes
 
-The receiver is added to the existing cogs/web_dashboard.py aiohttp app, so it uses the existing Railway worker and port. Do not run a second aiohttp server on a separate port.
+The receiver is added to the existing cogs/web_dashboard.py aiohttp app, so it uses the existing Railway worker and port. Do not run a second aiohttp server on a separate port. The bot also polls the VML dispatch endpoint every 30 seconds so social, registration, and other member notifications are delivered even when the original UI action does not invoke dispatch directly.
 
 The Supabase migration creates the delivery log and new notification triggers. Apply it only after the corresponding VML change is reviewed and merged. Existing notifications and old outbox rows are not backfilled.
