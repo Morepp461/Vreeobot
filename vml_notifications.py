@@ -136,7 +136,7 @@ async def _claim_delivery(event_id: str, event_type: str) -> str:
             return "claimed"
 
     if status == "processing":
-        stale_before = (now - timedelta(minutes=5)).isoformat()
+        stale_before = (now - timedelta(seconds=75)).isoformat()
         patch = await asyncio.to_thread(
             _db_request,
             "PATCH",
