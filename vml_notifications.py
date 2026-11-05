@@ -7,6 +7,8 @@ import json
 import os
 import re
 import uuid
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -18,6 +20,9 @@ import sheets
 
 SITE_URL = os.getenv("VML_SITE_URL", "https://vreeo-monoposto-league.vercel.app").rstrip("/")
 WEBHOOK_SECRET = os.getenv("VML_WEBHOOK_SECRET", "").strip()
+DISPATCH_URL = os.getenv("VML_DISPATCH_URL", "https://vreeo-monoposto-league.vercel.app/api/discord/dispatch").strip()
+DISPATCH_SECRET = os.getenv("VML_DISPATCH_SECRET", "").strip()
+_DISPATCH_POLLER_TASK: asyncio.Task | None = None
 
 CHANNELS = {
     "announcements": int(os.getenv("VML_ANNOUNCEMENT_CHANNEL_ID", "1567973586906386543")),
@@ -442,3 +447,56 @@ async def handle_vml_webhook(bot: discord.Client, request: web.Request) -> web.R
         )
         print(f"VML WEBHOOK FAILED [{event_id}] {reason}")
         return web.json_response({"error": "Notification delivery failed"}, status=503)
+
+
+def _post_dispatch() -> tuple[int, str]:
+    request = Request(
+        DISPATCH_URL,
+        data=b"",
+        headers={"x-vml-dispatch-secret": DISPATCH_SECRET},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            return response.status, response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace")
+    except URLError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+async def _dispatch_poller(bot: discord.Client) -> None:
+    await bot.wait_until_ready()
+    if not DISPATCH_SECRET:
+        print("VML DISPATCH POLLER DISABLED: VML_DISPATCH_SECRET is not configured.")
+        return
+
+    while not bot.is_closed():
+        try:
+            status, body = await asyncio.to_thread(_post_dispatch)
+            if status >= 400:
+                print(f"VML DISPATCH POLLER HTTP {status}: {body[:500]}")
+            else:
+                try:
+                    result = json.loads(body)
+                except json.JSONDecodeError:
+                    result = {}
+                processed = int(result.get("processed") or 0)
+                if processed:
+                    print(
+                        "VML DISPATCH POLLER: "
+                        f"processed={processed}, delivered={result.get('delivered', 0)}, "
+                        f"failed={result.get('failed', 0)}"
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"VML DISPATCH POLLER ERROR: {type(exc).__name__}: {exc}")
+
+        await asyncio.sleep(30)
+
+
+def start_vml_dispatch_poller(bot: discord.Client) -> None:
+    global _DISPATCH_POLLER_TASK
+    if _DISPATCH_POLLER_TASK is None or _DISPATCH_POLLER_TASK.done():
+        _DISPATCH_POLLER_TASK = asyncio.create_task(_dispatch_poller(bot))
