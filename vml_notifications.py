@@ -377,15 +377,10 @@ async def _send_member_notification(bot: discord.Client, data: dict) -> str | No
     if not UUID_RE.fullmatch(user_id):
         raise ValueError("Personal notification is missing a valid VML user ID")
 
-    rows = await asyncio.to_thread(
-        sheets.supabase_select,
-        "member_profiles",
-        f"?user_id=eq.{quote(user_id, safe='')}&select=discord_id&limit=2",
-    )
-    if not isinstance(rows, list) or len(rows) != 1:
-        return None
-
-    discord_id = str(rows[0].get("discord_id") or "")
+    # VML resolves the Discord OAuth identity in its own database and sends
+    # the verified snowflake inside the signed webhook. Vreeobot must not
+    # query VML member data from its separate Supabase project.
+    discord_id = str(data.get("recipient_discord_id") or "")
     if not discord_id.isdigit() or not 16 <= len(discord_id) <= 22:
         return None
 
