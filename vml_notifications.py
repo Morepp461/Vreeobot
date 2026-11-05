@@ -213,15 +213,72 @@ async def _public_embed(event_type: str, data: dict) -> discord.Embed:
         description = f"**{data.get('display_name') or 'Driver baru'}** telah terdaftar di VML."
 
     elif event_type == "schedule_updated":
-        season = await _season_name(str(data.get("season_id") or ""))
-        title = "Jadwal Pertandingan Diperbarui"
-        description = (
-            f"**{season}**\n"
-            f"{int(data.get('drivers') or 0)} driver · "
-            f"{int(data.get('matches_created') or 0)} pertandingan\n\n"
-            f"Jadwal lengkap tersedia di VML."
-        )
+        season_id = str(data.get("season_id") or "")
+        season = await _season_name(season_id)
+        matches = []
+        if UUID_RE.fullmatch(season_id):
+            matches = await asyncio.to_thread(
+                sheets.supabase_select,
+                "matches",
+                (
+                    f"?season_id=eq.{quote(season_id, safe='')}"
+                    "&select=round_number,match_number,scheduled_at,circuit,status,home_driver_id,away_driver_id"
+                    "&order=round_number.asc,match_number.asc&limit=100"
+                ),
+            )
+        matches = matches if isinstance(matches, list) else []
+        driver_ids = [
+            str(row.get(key) or "")
+            for row in matches
+            for key in ("home_driver_id", "away_driver_id")
+        ]
+        names = await _profile_names(driver_ids)
+        lines = []
+        truncated = False
+        for match in matches:
+            home_id = str(match.get("home_driver_id") or "")
+            away_id = str(match.get("away_driver_id") or "")
+            scheduled_at = str(match.get("scheduled_at") or "")
+            if scheduled_at:
+                try:
+                    parsed = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=timezone.utc)
+                    time_label = parsed.astimezone(timezone(timedelta(hours=7))).strftime(
+                        "%d %b %Y, %H:%M WIB"
+                    )
+                except ValueError:
+                    time_label = "Waktu TBA"
+            else:
+                time_label = "Waktu TBA"
 
+            status = str(match.get("status") or "")
+            if status == "cancelled":
+                time_label = "DIBATALKAN"
+
+            line = (
+                f"R{int(match.get('round_number') or 0):02d} · "
+                f"M{int(match.get('match_number') or 0):02d} | "
+                f"{time_label} | {match.get('circuit') or 'Circuit TBA'}\n"
+                f"{names.get(home_id, 'Driver')} vs {names.get(away_id, 'Driver')}"
+            )
+            candidate = "\n".join(lines + [line])
+            if len(candidate) > 3500:
+                truncated = True
+                break
+            lines.append(line)
+
+        title = "Jadwal Lengkap Pertandingan"
+        description = (
+            f"**{season}** · {int(data.get('drivers') or 0)} driver · "
+            f"{int(data.get('matches_created') or len(matches))} pertandingan"
+        )
+        if lines:
+            description += "\n\n" + "\n\n".join(lines)
+        else:
+            description += "\n\nJadwal lengkap tersedia di VML."
+        if truncated:
+            description += "\n\n… Jadwal lainnya dapat dilihat di website VML."
     elif event_type == "match_rescheduled":
         match_id = str(data.get("match_id") or "")
         rows = []
