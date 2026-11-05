@@ -16,6 +16,7 @@ from discord.ext import commands
 from admin_checks import require_admin
 
 import sheets
+from vml_notifications import handle_vml_webhook
 
 
 def _hash(token: str) -> str:
@@ -97,6 +98,7 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
         self.app.router.add_post("/dashboard/{guild_id}/login", self.login)
         self.app.router.add_post("/dashboard/{guild_id}/logout", self.logout)
         self.app.router.add_get("/health", self.health)
+        self.app.router.add_post("/webhooks/vml", self.vml_webhook)
         self.runner = web.AppRunner(self.app, access_log=None)
         await self.runner.setup()
         self.site = web.TCPSite(self.runner, self.host, self.port)
@@ -115,6 +117,9 @@ class DashboardGroup(commands.GroupCog, name="webdashboard"):
 
     async def health(self, request):
         return _security_headers(web.json_response({"ok": True, "service": "vreeobot"}))
+
+    async def vml_webhook(self, request):
+        return await handle_vml_webhook(self.bot, request)
 
     async def _config(self, guild_id: str):
         rows = await asyncio.to_thread(

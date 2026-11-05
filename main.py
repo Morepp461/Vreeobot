@@ -5,6 +5,7 @@ from discord.ext import commands
 
 from config import DISCORD_TOKEN
 from race_news import resume_news_workers
+from vml_notifications import start_vml_dispatch_poller
 import sheets
 
 intents = discord.Intents.default()
@@ -89,6 +90,7 @@ async def on_ready():
     print(f"Aktif di {len(bot.guilds)} server.")
     # Market Value formulas are Sheet-owned source-of-truth; on_ready never rewrites them.
     await resume_news_workers(bot)
+    start_vml_dispatch_poller(bot)
 
 
 if __name__ == "__main__":
