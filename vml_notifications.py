@@ -375,10 +375,38 @@ async def _send_public_event(bot: discord.Client, event_type: str, data: dict) -
     channel = await _get_channel(bot, CHANNELS[channel_key])
     embed = await _public_embed(event_type, data)
     href = PUBLIC_EVENT_HREFS.get(event_type, "/dashboard")
+
+    content = None
+    allowed_mentions = discord.AllowedMentions.none()
+    if event_type in {"schedule_updated", "match_rescheduled"}:
+        guild = getattr(channel, "guild", None)
+        roster_role = next(
+            (
+                role for role in getattr(guild, "roles", [])
+                if role.name.strip().casefold() == "roster"
+            ),
+            None,
+        )
+        if roster_role is not None:
+            content = roster_role.mention
+            allowed_mentions = discord.AllowedMentions(
+                roles=[roster_role],
+                users=False,
+                everyone=False,
+            )
+        else:
+            await _system_log(
+                bot,
+                "Role Roster tidak ditemukan",
+                "Notifikasi jadwal VML dikirim tanpa mention karena role bernama Roster tidak ditemukan di server tujuan.",
+                color=0xD97706,
+            )
+
     await channel.send(
+        content=content,
         embed=embed,
         view=_vml_link_view(href),
-        allowed_mentions=discord.AllowedMentions.none(),
+        allowed_mentions=allowed_mentions,
     )
     return f"#{channel_key}"
 
