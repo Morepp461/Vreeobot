@@ -42,6 +42,31 @@ PUBLIC_EVENT_CHANNELS = {
     "round_completed": "results",
 }
 
+PUBLIC_EVENT_HREFS = {
+    "driver_registered": "/driver-list",
+    "playoff_event_closed": "/playoff-bracket",
+    "champion_crowned": "/standings",
+    "schedule_updated": "/schedule",
+    "match_rescheduled": "/schedule",
+    "match_result_confirmed": "/standings",
+    "playoff_result_confirmed": "/playoff-bracket",
+    "round_completed": "/standings",
+}
+
+
+def _vml_link_view(href: str) -> discord.ui.View:
+    # Only allow same-site relative paths; event payloads must never supply arbitrary URLs.
+    safe_href = href if href.startswith("/") and not href.startswith("//") else "/dashboard"
+    view = discord.ui.View(timeout=None)
+    view.add_item(
+        discord.ui.Button(
+            label="Buka di VML",
+            style=discord.ButtonStyle.link,
+            url=f"{SITE_URL}{safe_href}",
+        )
+    )
+    return view
+
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -360,7 +385,8 @@ async def _public_embed(event_type: str, data: dict) -> discord.Embed:
 
     embed = discord.Embed(title=title, description=description, color=color)
     embed.set_footer(text="VREEO MONOPOSTO LEAGUE")
-    embed.url = SITE_URL
+    href = PUBLIC_EVENT_HREFS.get(event_type, "/dashboard")
+    embed.url = f"{SITE_URL}{href}"
     return embed
 
 
@@ -368,7 +394,12 @@ async def _send_public_event(bot: discord.Client, event_type: str, data: dict) -
     channel_key = PUBLIC_EVENT_CHANNELS[event_type]
     channel = await _get_channel(bot, CHANNELS[channel_key])
     embed = await _public_embed(event_type, data)
-    await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    href = PUBLIC_EVENT_HREFS.get(event_type, "/dashboard")
+    await channel.send(
+        embed=embed,
+        view=_vml_link_view(href),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
     return f"#{channel_key}"
 
 
@@ -391,10 +422,15 @@ async def _send_member_notification(bot: discord.Client, data: dict) -> str | No
     category = str(data.get("category") or "VML").replace("_", " ").title()
     embed.set_author(name=f"VML · {category}")
     href = str(data.get("href") or "")
-    if href.startswith("/") and not href.startswith("//"):
-        embed.url = SITE_URL + href
+    if not (href.startswith("/") and not href.startswith("//")):
+        href = "/dashboard"
+    embed.url = SITE_URL + href
     embed.set_footer(text="Notifikasi personal VML · VWorld")
-    await user.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    await user.send(
+        embed=embed,
+        view=_vml_link_view(href),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
     return f"DM:{discord_id}"
 
 
