@@ -412,6 +412,11 @@ async def _manage_event_driver_role(
         role = guild.get_role(role_id)
         if role is None:
             continue
+        bot_member = guild.me
+        if bot_member is None or not bot_member.guild_permissions.manage_roles:
+            raise PermissionError(f"Vreeobot lacks Manage Roles in guild {guild.id}")
+        if role >= bot_member.top_role:
+            raise PermissionError(f"Driver role {role_id} is not below Vreeobot's highest role")
         try:
             member = await guild.fetch_member(int(discord_id))
         except discord.NotFound:
