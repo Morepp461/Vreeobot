@@ -239,30 +239,15 @@ async def _public_embed(event_type: str, data: dict) -> discord.Embed:
 
     elif event_type == "schedule_updated":
         season_id = str(data.get("season_id") or "")
-        season = await _season_name(season_id)
-        matches = []
-        if UUID_RE.fullmatch(season_id):
-            matches = await asyncio.to_thread(
-                sheets.supabase_select,
-                "matches",
-                (
-                    f"?season_id=eq.{quote(season_id, safe='')}"
-                    "&select=round_number,match_number,scheduled_at,circuit,status,home_driver_id,away_driver_id"
-                    "&order=round_number.asc,match_number.asc&limit=100"
-                ),
-            )
-        matches = matches if isinstance(matches, list) else []
-        driver_ids = [
-            str(row.get(key) or "")
-            for row in matches
-            for key in ("home_driver_id", "away_driver_id")
-        ]
-        names = await _profile_names(driver_ids)
+        season = str(data.get("season_name") or await _season_name(season_id))
+        matches = data.get("matches")
+        if not isinstance(matches, list):
+            matches = []
         lines = []
         truncated = False
         for match in matches:
-            home_id = str(match.get("home_driver_id") or "")
-            away_id = str(match.get("away_driver_id") or "")
+            if not isinstance(match, dict):
+                continue
             scheduled_at = str(match.get("scheduled_at") or "")
             if scheduled_at:
                 try:
@@ -276,89 +261,65 @@ async def _public_embed(event_type: str, data: dict) -> discord.Embed:
                     time_label = "Waktu TBA"
             else:
                 time_label = "Waktu TBA"
-
-            status = str(match.get("status") or "")
-            if status == "cancelled":
+            if str(match.get("status") or "") == "cancelled":
                 time_label = "DIBATALKAN"
-
             line = (
-                f"R{int(match.get('round_number') or 0):02d} · "
-                f"M{int(match.get('match_number') or 0):02d} | "
+                f"R{int(match.get('round') or match.get('round_number') or 0):02d} · "
+                f"M{int(match.get('match') or match.get('match_number') or 0):02d} | "
                 f"{time_label} | {match.get('circuit') or 'Circuit TBA'}\n"
-                f"{names.get(home_id, 'Driver')} vs {names.get(away_id, 'Driver')}"
+                f"{match.get('home_driver_name') or 'Driver'} vs "
+                f"{match.get('away_driver_name') or 'Driver'}"
             )
             candidate = "\n".join(lines + [line])
             if len(candidate) > 3500:
                 truncated = True
                 break
             lines.append(line)
-
         title = "Jadwal Lengkap Pertandingan"
-        description = (
-            f"**{season}** · {int(data.get('drivers') or 0)} driver · "
-            f"{int(data.get('matches_created') or len(matches))} pertandingan"
-        )
+        driver_count = int(data.get("drivers") or 0)
+        match_count = int(data.get("matches_created") or len(matches))
+        description = f"**{season}** · {driver_count} driver · {match_count} pertandingan"
         if lines:
             description += "\n\n" + "\n\n".join(lines)
         else:
             description += "\n\nJadwal lengkap tersedia di VML."
         if truncated:
             description += "\n\n… Jadwal lainnya dapat dilihat di website VML."
+
     elif event_type == "match_rescheduled":
-        match_id = str(data.get("match_id") or "")
-        rows = []
-        if UUID_RE.fullmatch(match_id):
-            rows = await asyncio.to_thread(
-                sheets.supabase_select,
-                "matches",
-                f"?id=eq.{quote(match_id, safe='')}&select=round_number,match_number,home_driver_id,away_driver_id&limit=1",
-            )
-        match = rows[0] if isinstance(rows, list) and rows else {}
-        names = await _profile_names([
-            str(match.get("home_driver_id") or ""),
-            str(match.get("away_driver_id") or ""),
-        ])
         title = "Jadwal Pertandingan Berubah"
         description = (
-            f"Round {match.get('round_number', '?')} · Match {match.get('match_number', '?')}\n"
-            f"{names.get(str(match.get('home_driver_id')), 'Driver')} vs "
-            f"{names.get(str(match.get('away_driver_id')), 'Driver')}\n"
+            f"Round {data.get('round', '?')} · Match {data.get('match', '?')}\n"
+            f"{data.get('home_driver_name') or 'Driver'} vs "
+            f"{data.get('away_driver_name') or 'Driver'}\n"
             f"Waktu baru: {data.get('scheduled_at') or 'Periksa jadwal VML'}\n"
             f"Circuit: {data.get('circuit') or 'TBA'}"
         )
 
     elif event_type == "match_result_confirmed":
-        ids = [
-            str(data.get("home_driver_id") or ""),
-            str(data.get("away_driver_id") or ""),
-            str(data.get("winner_id") or ""),
-        ]
-        names = await _profile_names(ids)
-        home_id, away_id, winner_id = ids
+        home_name = str(data.get("home_driver_name") or "Driver")
+        away_name = str(data.get("away_driver_name") or "Driver")
+        winner_name = str(data.get("winner_name") or "TBD")
         title = "Hasil Pertandingan Resmi"
         description = (
             f"Round {data.get('round', '?')} · Match {data.get('match', '?')}\n"
-            f"**{names.get(home_id, 'Driver')} "
+            f"**{home_name} "
             f"{data.get('home_game_wins', 0)}–{data.get('away_game_wins', 0)} "
-            f"{names.get(away_id, 'Driver')}**\n"
-            f"Pemenang: **{names.get(winner_id, 'TBD')}**"
+            f"{away_name}**\n"
+            f"Pemenang: **{winner_name}**"
         )
 
     elif event_type == "playoff_result_confirmed":
-        ids = [
-            str(data.get("player_a_id") or ""),
-            str(data.get("player_b_id") or ""),
-            str(data.get("winner_id") or ""),
-        ]
-        names = await _profile_names(ids)
-        a_id, b_id, winner_id = ids
+        a_name = str(data.get("player_a_name") or "Driver")
+        b_name = str(data.get("player_b_name") or "Driver")
+        winner_name = str(data.get("winner_name") or "TBD")
         title = "Hasil Playoff Resmi"
         description = (
             f"**{data.get('match_code') or 'Playoff'} · {data.get('round') or 'Round'}**\n"
-            f"{names.get(a_id, 'Driver')} "
+            f"{a_name} "
             f"{data.get('player_a_game_wins', 0)}–{data.get('player_b_game_wins', 0)} "
-            f"{names.get(b_id, 'Driver')}\n"
-            f"Pemenang: **{names.get(winner_id, 'TBD')}**"
+            f"{b_name}\n"
+            f"Pemenang: **{winner_name}**"
         )
 
     elif event_type == "round_completed":
@@ -434,6 +395,39 @@ async def _send_member_notification(bot: discord.Client, data: dict) -> str | No
     return f"DM:{discord_id}"
 
 
+
+
+async def _manage_event_driver_role(
+    bot: discord.Client, data: dict, *, add: bool
+) -> str | None:
+    discord_id = str(data.get("discord_id") or "")
+    role_value = str(data.get("role_id") or "")
+    if not discord_id.isdigit() or not 16 <= len(discord_id) <= 22:
+        raise ValueError("Event driver role event has no valid Discord member ID")
+    if not role_value.isdigit():
+        raise ValueError("Event driver role event has no valid role ID")
+    role_id = int(role_value)
+
+    for guild in bot.guilds:
+        role = guild.get_role(role_id)
+        if role is None:
+            continue
+        try:
+            member = await guild.fetch_member(int(discord_id))
+        except discord.NotFound:
+            return None
+        if add:
+            if role in member.roles:
+                return f"{guild.name} (role already assigned)"
+            await member.add_roles(role, reason="VML event registration approved")
+            return f"{guild.name} (role assigned)"
+        if role not in member.roles:
+            return f"{guild.name} (role already absent)"
+        await member.remove_roles(role, reason="VML event completed")
+        return f"{guild.name} (role removed)"
+    return None
+
+
 async def handle_vml_webhook(bot: discord.Client, request: web.Request) -> web.Response:
     if not WEBHOOK_SECRET:
         return web.json_response({"error": "VML webhook secret is not configured"}, status=503)
@@ -491,6 +485,25 @@ async def handle_vml_webhook(bot: discord.Client, request: web.Request) -> web.R
                     f"Event: {event_id}\nJenis: {event_type}\nAlasan: akun Discord belum terhubung atau identitas tidak valid.",
                 )
                 return web.json_response({"ok": True, "status": "skipped", "reason": "discord_not_linked"})
+
+        elif event_type in {"event_driver_role_add", "event_driver_role_remove"}:
+            target = await _manage_event_driver_role(
+                bot,
+                data,
+                add=event_type == "event_driver_role_add",
+            )
+            if target is None:
+                await _update_delivery(
+                    event_id,
+                    "skipped",
+                    error="The Discord member or configured driver role was not found in the bot's guilds.",
+                )
+                await _system_log(
+                    bot,
+                    "Discord Driver Role dilewati",
+                    f"Event: {event_id}\nJenis: {event_type}\nDiscord ID: {data.get('discord_id') or 'missing'}\nRole ID: {data.get('role_id') or 'missing'}",
+                )
+                return web.json_response({"ok": True, "status": "skipped", "reason": "member_or_role_not_found"})
 
         elif event_type == "standings_changed":
             await _update_delivery(
