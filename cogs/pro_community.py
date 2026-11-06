@@ -21,81 +21,177 @@ def gid(i: discord.Interaction) -> str:
     return str(i.guild_id)
 
 def render(text: str, member: discord.Member) -> str:
-    return text.replace("{user}", member.mention).replace("{user_name}", member.display_name).replace("{server}", member.guild.name)[:2000]
+    replacements = {
+        "{user}": member.mention,
+        "{user_name}": member.display_name,
+        "{server}": member.guild.name,
+        "{member_count}": str(member.guild.member_count or 0),
+    }
+    for key, value in replacements.items():
+        text = text.replace(key, value)
+    return text[:2000]
+
 
 class WelcomeGroup(commands.GroupCog, name="welcome"):
+    """Single-command premium welcome configuration."""
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
 
-    @app_commands.command(name="setup", description="Konfigurasi Welcome System Pro")
+    @app_commands.command(name="set", description="Atur greeting premium Vreeobot")
     @require_admin(manage_guild=True)
-    async def setup(
+    async def set_welcome(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
-        message: str,
-        dm_message: str = "",
-        enabled: bool = True,
-        role: discord.Role | None = None,
+        welcome_text: str,
+        title: str,
+        description: str,
+        rules: discord.TextChannel | None = None,
+        introduction: discord.TextChannel | None = None,
+        general: discord.TextChannel | None = None,
+        announcements: discord.TextChannel | None = None,
+        game_roles: discord.TextChannel | None = None,
+        events: discord.TextChannel | None = None,
+        support: discord.TextChannel | None = None,
     ):
-        if len(message) > 2000 or len(dm_message) > 2000:
-            await interaction.response.send_message("Pesan maksimal 2000 karakter.", ephemeral=True)
+        if len(welcome_text) > 1800 or len(title) > 256 or len(description) > 3000:
+            await interaction.response.send_message(
+                "Batas: welcome text 1800 karakter, judul 256, deskripsi 3000.",
+                ephemeral=True,
+            )
             return
+        if not isinstance(interaction.guild, discord.Guild):
+            await interaction.response.send_message("Command ini hanya bisa dipakai di server.", ephemeral=True)
+            return
+
+        guide = []
+        for label, target in (
+            ("Rules", rules),
+            ("Introduction", introduction),
+            ("General", general),
+            ("Announcements", announcements),
+            ("Game Roles", game_roles),
+            ("Events", events),
+            ("Support", support),
+        ):
+            if target is not None:
+                if target.guild.id != interaction.guild.id:
+                    await interaction.response.send_message("Semua channel harus berasal dari server ini.", ephemeral=True)
+                    return
+                guide.append({"label": label, "channel_id": str(target.id)})
+
         row = {
             "guild_id": gid(interaction),
             "channel_id": str(channel.id),
-            "message": message,
-            "dm_message": dm_message or None,
-            "role_ids": [str(role.id)] if role else [],
-            "enabled": enabled,
+            "message": welcome_text,
+            "welcome_text": welcome_text,
+            "embed_title": title,
+            "embed_description": description,
+            "guide_channels": guide,
+            "dm_message": None,
+            "role_ids": [],
+            "enabled": True,
             "updated_by": str(interaction.user.id),
         }
-        ok = await asyncio.to_thread(sheets.supabase_upsert, "welcome_configs", [row], "guild_id")
-        await interaction.response.send_message("Welcome System disimpan." if ok else "Gagal menyimpan.", ephemeral=True)
-
-    @app_commands.command(name="off", description="Matikan Welcome System")
-    @require_admin(manage_guild=True)
-    async def off(self, interaction: discord.Interaction):
-        row = {"guild_id": gid(interaction), "enabled": False, "updated_by": str(interaction.user.id)}
-        ok = await asyncio.to_thread(sheets.supabase_upsert, "welcome_configs", [row], "guild_id")
-        await interaction.response.send_message("Welcome dimatikan." if ok else "Gagal.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        ok = await asyncio.to_thread(
+            sheets.supabase_upsert, "welcome_configs", [row], "guild_id"
+        )
+        if not ok:
+            await interaction.followup.send(
+                "Gagal menyimpan konfigurasi. Pastikan koneksi Supabase dan migration welcome sudah aktif.",
+                ephemeral=True,
+            )
+            return
+        await interaction.followup.send(
+            f"Welcome premium aktif di {channel.mention}. Banner acak dan informasi member menggunakan default Vreeobot.",
+            ephemeral=True,
+        )
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
-        rows = await asyncio.to_thread(
-            sheets.supabase_select, "welcome_configs",
-            f"?guild_id=eq.{q(member.guild.id)}&enabled=eq.true&limit=1"
-        )
-        if not isinstance(rows, list) or not rows:
+        if member.bot:
             return
-        cfg = rows[0]
-        channel = member.guild.get_channel(int(cfg["channel_id"])) if cfg.get("channel_id") else None
-        if isinstance(channel, discord.TextChannel):
+        try:
+            rows = await asyncio.to_thread(
+                sheets.supabase_select,
+                "welcome_configs",
+                f"?guild_id=eq.{q(member.guild.id)}&enabled=eq.true&limit=1",
+            )
+            if not isinstance(rows, list) or not rows:
+                return
+            cfg = rows[0]
+            channel = member.guild.get_channel(int(cfg.get("channel_id") or 0))
+            if not isinstance(channel, discord.TextChannel):
+                return
+
+            from welcome_banner import build_welcome_banner
+
+            welcome_text = str(cfg.get("welcome_text") or cfg.get("message") or "Welcome {user} to {server}!")
+            title = str(cfg.get("embed_title") or "Welcome to {server}!")
+            description = str(cfg.get("embed_description") or "Please check the important channels below.")
+            guide = cfg.get("guide_channels") or []
+            if isinstance(guide, str):
+                import json
+                try:
+                    guide = json.loads(guide)
+                except (TypeError, ValueError):
+                    guide = []
+
+            guide_lines = []
+            for item in guide[:7] if isinstance(guide, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                target = member.guild.get_channel(int(item.get("channel_id") or 0))
+                if isinstance(target, discord.TextChannel):
+                    guide_lines.append(f"**{str(item.get('label') or 'Info')[:40]}:** {target.mention}")
+
+            description = render(description, member)
+            if guide_lines:
+                description = (description + "\n\n" + "\n".join(guide_lines))[:4096]
+
+            embed = discord.Embed(
+                title=render(title, member)[:256],
+                description=description[:4096],
+                color=discord.Color.from_rgb(205, 20, 45),
+                timestamp=datetime.now(timezone.utc),
+            )
+            if member.guild.icon:
+                embed.set_author(name=member.guild.name, icon_url=member.guild.icon.url)
+            else:
+                embed.set_author(name=member.guild.name)
+            embed.set_thumbnail(url=member.display_avatar.url)
+            embed.set_footer(text=f"Member #{member.guild.member_count or 0} • VREEO COMMUNITY")
+            embed.add_field(name="Account Created", value=discord.utils.format_dt(member.created_at, style="D"), inline=True)
+            if member.joined_at:
+                embed.add_field(name="Joined Server", value=discord.utils.format_dt(member.joined_at, style="D"), inline=True)
+            embed.add_field(name="Total Members", value=str(member.guild.member_count or 0), inline=True)
+
+            content = render(welcome_text, member)
             try:
-                await channel.send(render(str(cfg.get("message") or ""), member))
-            except discord.HTTPException:
-                pass
-        if cfg.get("dm_message"):
-            onboarding_cfg = await asyncio.to_thread(
-                sheets.get_guild_config,
-                str(member.guild.id),
-            )
-            onboarding_enabled = bool(
-                onboarding_cfg and onboarding_cfg.get("onboarding_enabled") == "TRUE"
-            )
-            if not onboarding_enabled:
-                try:
-                    await member.send(render(str(cfg["dm_message"]), member))
-                except discord.HTTPException:
-                    pass
-        for role_id in cfg.get("role_ids", []):
-            role = member.guild.get_role(int(role_id))
-            if role:
-                try:
-                    await member.add_roles(role, reason="Vreeobot Welcome System")
-                except discord.HTTPException:
-                    pass
+                avatar_bytes = await member.display_avatar.read()
+            except (discord.HTTPException, OSError):
+                avatar_bytes = None
+            banner = await asyncio.to_thread(build_welcome_banner, member, avatar_bytes)
+            if banner:
+                file = discord.File(banner, filename="vreeo-welcome.png")
+                embed.set_image(url="attachment://vreeo-welcome.png")
+                await channel.send(
+                    content=content,
+                    embed=embed,
+                    file=file,
+                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+                )
+            else:
+                await channel.send(
+                    content=content,
+                    embed=embed,
+                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+                )
+        except Exception as exc:
+            print(f"VREEO WELCOME ERROR guild={member.guild.id} member={member.id}: {type(exc).__name__}: {exc}")
 
 class EmbedGroup(commands.GroupCog, name="embed"):
     def __init__(self, bot: commands.Bot):
