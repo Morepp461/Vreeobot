@@ -34,6 +34,7 @@ CHANNELS = {
 PUBLIC_EVENT_CHANNELS = {
     "driver_registered": "announcements",
     "playoff_event_closed": "announcements",
+    "playoff_bracket_published": "announcements",
     "champion_crowned": "announcements",
     "schedule_updated": "schedule",
     "match_rescheduled": "schedule",
@@ -45,6 +46,7 @@ PUBLIC_EVENT_CHANNELS = {
 PUBLIC_EVENT_HREFS = {
     "driver_registered": "/driver-list",
     "playoff_event_closed": "/playoff-bracket",
+    "playoff_bracket_published": "/playoff-bracket",
     "champion_crowned": "/standings",
     "schedule_updated": "/schedule",
     "match_rescheduled": "/schedule",
@@ -336,6 +338,23 @@ async def _public_embed(event_type: str, data: dict) -> discord.Embed:
         season = await _season_name(str(data.get("season_id") or ""))
         title = "VML Champion Crowned"
         description = f"**{champion}** resmi menjadi juara {season}. 🏆"
+
+    elif event_type == "playoff_bracket_published":
+        season = str(data.get("season_name") or "VML")[:120]
+        template = str(data.get("template_name") or "Custom Bracket")[:100]
+        qualifiers = data.get("qualifiers")
+        match_count = data.get("match_count")
+        title = "Official Playoff Bracket Published"
+        details = [f"Format: **{template}**"]
+        if qualifiers not in (None, ""):
+            details.append(f"Qualifiers: **{qualifiers} driver**")
+        if match_count not in (None, ""):
+            details.append(f"Bagan: **{match_count} pertandingan**")
+        description = (
+            f"Bracket playoff untuk **{season}** telah resmi dipublikasikan oleh Admin.\n\n"
+            + " · ".join(details)
+            + "\n\nBagan sudah dapat dilihat oleh seluruh member melalui website VML."
+        )
 
     elif event_type == "playoff_event_closed":
         title = "Playoff Resmi Ditutup"
