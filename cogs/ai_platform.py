@@ -132,7 +132,7 @@ def is_vml_question(question: str) -> bool:
     q = str(question).casefold()
     return any(term in q for term in (
         "vml", "vreeo monoposto", "monoposto league",
-        "saldo", "balance", "¢p", "rupiah", "wallet",
+        "saldo", "¢p", "rupiah",
     ))
 
 
@@ -624,7 +624,7 @@ async def ai_server_context(guild: discord.Guild, question: str, requester_disco
         vml = await vml_context(question, requester_discord_id)
         if vml:
             parts.append("[VML OFFICIAL CONTEXT]\n" + vml)
-    if vreeobot_question(question):
+    if vreeobot_question(question) and not is_vml_question(question):
         parts.append("[LIVE DISCORD SERVER]\n" + await server_context(guild, question))
         db = await full_vreeobot_context(str(guild.id))
         if db:
@@ -654,7 +654,7 @@ class AIGroup(commands.GroupCog, name="ai"):
         try:
             if vreeobot_question(question) or is_vml_question(question):
                 context = await ai_server_context(interaction.guild, question, str(interaction.user.id))
-                if vreeobot_question(question):
+                if vreeobot_question(question) and not is_vml_question(question):
                     exact = await exact_database_facts(question)
                     if exact:
                         context = exact + "\n\n" + context
