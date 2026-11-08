@@ -161,7 +161,7 @@ def _vml_balance_target(question: str) -> dict[str, str]:
     if mention:
         return {"target_discord_id": mention.group(1)}
     target = re.sub(
-        r"\b(berapa|saldo|balance|cek|lihat|punya|milik|untuk|member|anggota|admin|vml|rupiah|rp|saya|aku|gw|gue|sendiri|si|user|of|for|the|my|me|own)\b",
+        r"\b(berapa|saldo|balance|cek|lihat|punya|milik|untuk|member|anggota|admin|vml|rupiah|rp|saya|aku|gw|gue|sendiri|diri|si|user|of|for|the|my|me|own)\b",
         " ",
         str(question),
         flags=re.IGNORECASE,
